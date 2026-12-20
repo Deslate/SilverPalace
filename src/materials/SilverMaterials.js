@@ -132,6 +132,8 @@ export function createSharedAtmosphereUniforms() {
     uMistDepth: { value: 26.0 },
     uMistStrength: { value: 0.58 },
     uFogCamYOverride: { value: -1e9 },
+    // c82 Uniform mirror-pass flag (0.0 in MAIN, 1.0 in PlanarMirrorSystem): zero extra shader programs & 100% SIMD-uniform!
+    uIsMirrorPass: { value: 0.0 },
     // Precomputed per-pass camera-elevation fog constants: (fogCamY, startDensity, aerialAtten, highVantage)
     // Eliminates exp() + 3x smoothstep() across ~30M fragments/frame with 0.000 visual difference!
     uFogCamParams: { value: new THREE.Vector4(6.0, 2.13, 1.0, 0.0) }
@@ -200,6 +202,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     shader.uniforms.uMistStrength = sharedUniforms.uMistStrength;
     shader.uniforms.uFogCamYOverride = sharedUniforms.uFogCamYOverride;
     shader.uniforms.uFogCamParams = sharedUniforms.uFogCamParams;
+    shader.uniforms.uIsMirrorPass = sharedUniforms.uIsMirrorPass;
 
     if (wireMode) {
       shader.uniforms.uWireMode = { value: wireModeId };
@@ -410,6 +413,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        uniform float uMistStrength;
        uniform float uFogCamYOverride;
        uniform vec4 uFogCamParams;
+       uniform float uIsMirrorPass;
        uniform float uSoftCapEnabled;
        ${gridHelperGlsl}
        ${wireUniformsGlsl}
@@ -509,17 +513,65 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            if (uMetalPatina > 0.5) {
              _mPat = spFbm(vSilverWorldPos.xz * 0.085 + vec2(vSilverWorldPos.y * 0.145));
              vec3 wn = normalize(vSilverWorldNorm);
-             float mMicro = spNoise(vSilverWorldPos.xz * 0.65 + vec2(vSilverWorldPos.y * 1.15));
              float vertWeight = mix(0.82, 1.06, wn.y * 0.5 + 0.5);
+             #ifndef USE_ALPHATEST
+               float mMicro = uIsMirrorPass < 0.5 ? spNoise(vSilverWorldPos.xz * 0.65 + vec2(vSilverWorldPos.y * 1.15)) : 0.5;
+             #else
+               float mMicro = spNoise(vSilverWorldPos.xz * 0.65 + vec2(vSilverWorldPos.y * 1.15));
+             #endif
              diffuseColor.rgb *= mix(0.91, 1.05, _mPat * 0.75 + mMicro * 0.25) * vertWeight;
            }`
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
+          `#ifndef USE_ALPHATEST
+             float roughnessFactor = roughness;
+             #ifdef USE_ROUGHNESSMAP
+               if (uIsMirrorPass < 0.5) {
+                 vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
+                 roughnessFactor *= texelRoughness.g;
+               } else {
+                 roughnessFactor *= 0.255;
+               }
+             #endif
+           #else
+             #include <roughnessmap_fragment>
+           #endif
            if (uMetalPatina > 0.5) {
              roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
            }`
+        )
+        .replace(
+          '#include <normal_fragment_begin>',
+          `#ifndef USE_ALPHATEST
+             float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
+             vec3 normal = normalize( vNormal );
+             #ifdef DOUBLE_SIDED
+               normal *= faceDirection;
+             #endif
+             vec3 nonPerturbedNormal = normal;
+           #else
+             #include <normal_fragment_begin>
+           #endif`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#ifndef USE_ALPHATEST
+             #if defined( USE_NORMALMAP_TANGENTSPACE )
+               if (uIsMirrorPass < 0.5) {
+                 mat3 tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
+                 #ifdef DOUBLE_SIDED
+                   tbn[0] *= faceDirection;
+                   tbn[1] *= faceDirection;
+                 #endif
+                 vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+                 mapN.xy *= normalScale;
+                 normal = normalize( tbn * mapN );
+               }
+             #endif
+           #else
+             #include <normal_fragment_maps>
+           #endif`
         );
     } else if (surfaceMode === 'farRoof') {
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -613,12 +665,10 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       );
     }
 
-    // Kaplanyan / Toksvig Geometric + Normal-Map Specular Anti-Aliasing (skipped on Lambert far* & analytical-AA wireMode!)
+    // Kaplanyan / Toksvig Geometric + Normal-Map Specular Anti-Aliasing (kept ON in Mirrors too so curved reflected columns stay anti-aliased & tone-matched!)
     if (surfaceMode !== 'farRoof' && surfaceMode !== 'farPlinth' && surfaceMode !== 'farCompound' && !wireMode) {
-      shader.fragmentShader = shader.fragmentShader.replace(
-        '#include <normal_fragment_maps>',
-        `#include <normal_fragment_maps>
-         {
+      const toksvigSnippet =
+        `{
            vec3 dndu = dFdx(normal);
            vec3 dndv = dFdy(normal);
            float normalVar = dot(dndu, dndu) + dot(dndv, dndv);
@@ -626,9 +676,55 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            float farRoughBoost = smoothstep(64.0, 280.0, distAA) * 0.22;
            float kernelRough2 = min(3.6 * normalVar, 0.54);
            roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + kernelRough2 + farRoughBoost, 0.044, 1.0));
-         }`
-      );
+         }`;
+      if (surfaceMode === 'metal') {
+        // c82: surfaceMode === 'metal' expanded #include <normal_fragment_maps> inside #ifndef USE_ALPHATEST/#else;
+        // inject Toksvig AA strictly AFTER #endif so BOTH solid metal & alphaTest filigree get Toksvig in MAIN!
+        shader.fragmentShader = shader.fragmentShader.replace(
+          'normal = normalize( tbn * mapN );\n               }\n             #endif\n           #else\n             #include <normal_fragment_maps>\n           #endif',
+          `normal = normalize( tbn * mapN );\n               }\n             #endif\n           #else\n             #include <normal_fragment_maps>\n           #endif\n           ${toksvigSnippet}`
+        );
+      } else {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <normal_fragment_maps>',
+          `#include <normal_fragment_maps>\n${toksvigSnippet}`
+        );
+      }
     }
+
+    // c82 Fast Rotated-Vogel Shadow PCF (MAIN: 1x sin/cos instead of 5x sqrt/sin/cos = 0.000 MAE!)
+    // + 1-Tap Hardware 2x2 Bilinear PCF in Planar Mirror Passes (-80% mirror shadow fetches & ALU!)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <shadowmap_pars_fragment>',
+      `#include <shadowmap_pars_fragment>
+       #if defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF )
+         float getShadowFastSilver( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {
+           float shadow = 1.0;
+           shadowCoord.xyz /= shadowCoord.w;
+           shadowCoord.z += shadowBias;
+           if ( shadowCoord.x >= 0.0 && shadowCoord.x <= 1.0 && shadowCoord.y >= 0.0 && shadowCoord.y <= 1.0 && shadowCoord.z <= 1.0 ) {
+             if ( uIsMirrorPass > 0.5 ) {
+               shadow = texture( shadowMap, shadowCoord.xyz );
+             } else {
+               float radius = shadowRadius / shadowMapSize.x;
+               float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+               float s = sin( phi );
+               float c = cos( phi );
+               mat2 rot = mat2( c, s, -s, c ) * radius;
+               shadow = (
+                 texture( shadowMap, vec3( shadowCoord.xy + rot * vec2( 0.316228,  0.000000 ), shadowCoord.z ) ) +
+                 texture( shadowMap, vec3( shadowCoord.xy + rot * vec2(-0.403874,  0.369981 ), shadowCoord.z ) ) +
+                 texture( shadowMap, vec3( shadowCoord.xy + rot * vec2( 0.061819, -0.704399 ), shadowCoord.z ) ) +
+                 texture( shadowMap, vec3( shadowCoord.xy + rot * vec2( 0.509056,  0.663974 ), shadowCoord.z ) ) +
+                 texture( shadowMap, vec3( shadowCoord.xy + rot * vec2(-0.934178, -0.165262 ), shadowCoord.z ) )
+               ) * 0.2;
+             }
+           }
+           return mix( 1.0, shadow, shadowIntensity );
+         }
+         #define getShadow getShadowFastSilver
+       #endif`
+    );
 
     // c79 Zero-Cost PointLight Early-Out: skips 2x sqrt + pow(d,1.8) + pow4 + 2x div on 95-100% of PBR pixels
     // whenever activeAccentLight.intensity==0 OR fragment lies beyond cutoff distance (0.0000 MAE!)
@@ -814,7 +910,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
 /**
  * Full cohesive palette of hyper-realistic silver-filigree architectural materials.
  */
-export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textureScale = 1.0 } = {}) {
+export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textureScale = 1.0, wireSinglePass = true } = {}) {
   setProceduralAnisotropy(anisotropy);
   setProceduralTextureScale(textureScale);
   const tex = createAllProceduralTextures();
@@ -1006,7 +1102,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       metalness: 0.78,
       roughness: 0.31,
       side: THREE.DoubleSide,
-      forceSinglePass: true,
+      forceSinglePass: wireSinglePass,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,
@@ -1023,7 +1119,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       metalness: 0.78,
       roughness: 0.32,
       side: THREE.DoubleSide,
-      forceSinglePass: true,
+      forceSinglePass: wireSinglePass,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,
@@ -1040,7 +1136,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       metalness: 0.78,
       roughness: 0.31,
       side: THREE.DoubleSide,
-      forceSinglePass: true,
+      forceSinglePass: wireSinglePass,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,

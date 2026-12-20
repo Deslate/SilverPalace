@@ -18,12 +18,21 @@ import {
   emitEaveValance
 } from '../geometry/PartsKit.js';
 
+let _farBalustradeMode = 'lean'; // 'lean' (c82 sculpted hero LOD1 + lean midRing) | 'c80' (full posts everywhere) | 'c79' (2-bar)
+export function setFarBalustradeMode(mode) {
+  _farBalustradeMode = mode === 'c79' || mode === 'c80' ? mode : 'lean';
+}
+
 /**
- * c77/c80 LOD-Aware Balustrade Helper:
+ * c77/c80/c82 LOD-Aware Balustrade Helper:
  * - detailed=true (LOD0 close-up): emits full carved fretwork / slatted balusters & orb finials (0.000 diff!).
- * - detailed=false (LOD1 >36m, midRing 120-420m, shadow/mirror LOD1): c80 restores authentic Chinese balustrade
- *   rhythm (handrail + mid-rail + curb + spaced vertical posts with finial tops) using ONLY lod1Silver
- *   (0 extra draws, 0 alphaTest discard, ~4x leaner than LOD0 -> closes c77's visual gap with minimal cost!).
+ * - detailed=false:
+ *   - 'c79': crisp 2-bar handrail + curb (24 tris/run).
+ *   - 'c80': 3-bar + boxed posts every 3.2m on ALL LOD1 + 188 midRing buildings (+260K..+300K tris).
+ *   - 'lean' (c82 default): preserves sculpted Chinese handrail + curb + spaced vertical posts on all hero LOD1
+ *     (36..150m) using open-ended 4-sided prisms (8 tris/post vs 12 tris box, no <0.3px mid-rail), while keeping
+ *     120..420m midRing (`opts.farRing`) on crisp 2-bar rails (where 0.18m posts are <0.5px!) -> retains visible
+ *     sculpted far-balustrade rhythm at ~75% lower triangle/tiler cost!
  */
 function emitLodAwareBalustrade(col, x1, y1, z1, x2, y2, z2, height = 1.08, detailed = true, opts = {}) {
   if (detailed) {
@@ -42,8 +51,26 @@ function emitLodAwareBalustrade(col, x1, y1, z1, x2, y2, z2, height = 1.08, deta
   const my = (y1 + y2) * 0.5;
   const mz = (z1 + z2) * 0.5;
   col.addBox('brightSilver', 0.14, 0.12, len, mx, my + height, mz, -pitch, yaw, 0);
-  col.addBox('brushedSilver', 0.10, 0.08, len, mx, my + height * 0.54, mz, -pitch, yaw, 0);
   col.addBox('brushedSilver', 0.14, 0.12, len, mx, my + 0.10, mz, -pitch, yaw, 0);
+  if (_farBalustradeMode === 'c79') return;
+  if (_farBalustradeMode === 'lean') {
+    if (opts.farRing) return;
+    const bays = Math.max(1, Math.min(5, Math.round(horiz / 4.2)));
+    const startI = opts.endPosts === false ? 1 : 0;
+    const endI = opts.endPosts === false ? bays - 1 : bays;
+    const postH = height + 0.20;
+    for (let i = startI; i <= endI; i++) {
+      const t = i / bays;
+      const px = x1 + dx * t;
+      const py = y1 + dy * t;
+      const pz = z1 + dz * t;
+      // Open-ended 4-sided square prism (8 tris vs 12 tris box -> -33% tris, identical exterior silhouette!)
+      col.addCyl('brightSilver', 0.125, 0.125, postH, 4, px, py + postH * 0.5, pz, 0, yaw + Math.PI * 0.25, 0, true);
+    }
+    return;
+  }
+  // 'c80' reference mode
+  col.addBox('brushedSilver', 0.10, 0.08, len, mx, my + height * 0.54, mz, -pitch, yaw, 0);
   const bays = Math.max(1, Math.min(8, Math.round(horiz / 3.2)));
   const startI = opts.endPosts === false ? 1 : 0;
   const endI = opts.endPosts === false ? bays - 1 : bays;
@@ -262,12 +289,12 @@ export function buildHeroXieshanPavilion({
   const gap = 2.1;
   // Front & back rail segments leaving wide central staircase opening
   for (const sz of [-1, 1]) {
-    emitLodAwareBalustrade(col, -rx, 0, sz * rz, -gap, 0, sz * rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed });
-    emitLodAwareBalustrade(col, gap, 0, sz * rz, rx, 0, sz * rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed });
+    emitLodAwareBalustrade(col, -rx, 0, sz * rz, -gap, 0, sz * rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed, farRing: plinthH >= 18.0 });
+    emitLodAwareBalustrade(col, gap, 0, sz * rz, rx, 0, sz * rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed, farRing: plinthH >= 18.0 });
   }
   for (const sx of [-1, 1]) {
-    emitLodAwareBalustrade(col, sx * rx, 0, -rz, sx * rx, 0, -gap, 1.08, detailed, { style: 'slatted', simplePosts: !detailed });
-    emitLodAwareBalustrade(col, sx * rx, 0, gap, sx * rx, 0, rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed });
+    emitLodAwareBalustrade(col, sx * rx, 0, -rz, sx * rx, 0, -gap, 1.08, detailed, { style: 'slatted', simplePosts: !detailed, farRing: plinthH >= 18.0 });
+    emitLodAwareBalustrade(col, sx * rx, 0, gap, sx * rx, 0, rz, 1.08, detailed, { style: 'slatted', simplePosts: !detailed, farRing: plinthH >= 18.0 });
   }
 
   // Iconic Straight-Ridge Xieshan Wire-Mesh Roof with classical ref8/ref3 steep sweeping pitch & wide soaring eaves!
@@ -367,10 +394,10 @@ export function buildGrandImperialHall({ bays = 5, plinthH = 3.4, detailed = tru
 
   // Upper gallery floor ring + fretwork wrap balcony (y~9.5m non-walkable -> clean fretwork panels & simple lotus finials!)
   col.addBox('plinthSlate', upperW + 2.4, 0.35, upperD + 2.4, 0, upperY - 0.18, 0, 0, 0, 0, 0.25);
-  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, uhz + 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true });
-  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, -uhz - 1.1, 1.05, detailed, { simplePosts: true });
-  emitLodAwareBalustrade(col, uhx + 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true });
-  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, -uhz - 1.1, -uhx - 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true });
+  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, uhz + 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true, farRing: plinthH >= 18.0 });
+  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, -uhz - 1.1, 1.05, detailed, { simplePosts: true, farRing: plinthH >= 18.0 });
+  emitLodAwareBalustrade(col, uhx + 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true, farRing: plinthH >= 18.0 });
+  emitLodAwareBalustrade(col, -uhx - 1.1, upperY, -uhz - 1.1, -uhx - 1.1, upperY, uhz + 1.1, 1.05, detailed, { simplePosts: true, farRing: plinthH >= 18.0 });
 
   for (let i = 0; i <= upperBays; i++) {
     const ux = -uhx + i * ubw;
@@ -405,11 +432,11 @@ export function buildGrandImperialHall({ bays = 5, plinthH = 3.4, detailed = tru
   const brz = hz + 2.9;
   const entryHalf = 4.6;
   for (const sz of [-1, 1]) {
-    emitLodAwareBalustrade(col, -brx, 0, sz * brz, -entryHalf, 0, sz * brz, 1.12, detailed, { simplePosts: !detailed });
-    emitLodAwareBalustrade(col, entryHalf, 0, sz * brz, brx, 0, sz * brz, 1.12, detailed, { simplePosts: !detailed });
+    emitLodAwareBalustrade(col, -brx, 0, sz * brz, -entryHalf, 0, sz * brz, 1.12, detailed, { simplePosts: !detailed, farRing: plinthH >= 18.0 });
+    emitLodAwareBalustrade(col, entryHalf, 0, sz * brz, brx, 0, sz * brz, 1.12, detailed, { simplePosts: !detailed, farRing: plinthH >= 18.0 });
   }
-  emitLodAwareBalustrade(col, brx, 0, -brz, brx, 0, brz, 1.12, detailed, { simplePosts: !detailed });
-  emitLodAwareBalustrade(col, -brx, 0, -brz, -brx, 0, brz, 1.12, detailed, { simplePosts: !detailed });
+  emitLodAwareBalustrade(col, brx, 0, -brz, brx, 0, brz, 1.12, detailed, { simplePosts: !detailed, farRing: plinthH >= 18.0 });
+  emitLodAwareBalustrade(col, -brx, 0, -brz, -brx, 0, brz, 1.12, detailed, { simplePosts: !detailed, farRing: plinthH >= 18.0 });
 
   // Monumental central chrome Lotus sculpture + Interior Octagonal Coffered Wire-Mesh Ceiling (大殿藻井内景!)
   if (detailed) {
@@ -481,7 +508,7 @@ export function buildDragonCaissonPavilion({ radius = 7.6, colH = 6.8, plinthH =
     // Balustrade on 4 diagonal faces, leaving 4 cardinal axes open for entry!
     if (i % 2 === 1) {
       const rr = radius + 1.45;
-      emitLodAwareBalustrade(col, Math.cos(a) * rr, 0, Math.sin(a) * rr, Math.cos(aNext) * rr, 0, Math.sin(aNext) * rr, 1.08, detailed, { simplePosts: !detailed });
+      emitLodAwareBalustrade(col, Math.cos(a) * rr, 0, Math.sin(a) * rr, Math.cos(aNext) * rr, 0, Math.sin(aNext) * rr, 1.08, detailed, { simplePosts: !detailed, farRing: plinthH >= 18.0 });
     }
   }
 
@@ -531,7 +558,7 @@ export function buildMultiStoryPagoda({ floors = 4, baseRadius = 6.2, plinthH = 
         if (detailed) {
           col.addBox('brushedSilver', 0.22, 0.22, br, Math.cos(a0) * br * 0.5, curY - 0.16, Math.sin(a0) * br * 0.5, 0, Math.atan2(p0x, p0z), 0);
         }
-        emitLodAwareBalustrade(col, p0x, curY, p0z, p1x, curY, p1z, 0.96, detailed, { style: 'slatted', maxBay: 2.2, endPosts: false, simplePosts: true });
+        emitLodAwareBalustrade(col, p0x, curY, p0z, p1x, curY, p1z, 0.96, detailed, { style: 'slatted', maxBay: 2.2, endPosts: false, simplePosts: true, farRing: plinthH >= 18.0 });
       }
       // Translucent wire-mesh upper deck ceiling so ground visitors look straight up into ethereal silver lattice!
       if (detailed) {

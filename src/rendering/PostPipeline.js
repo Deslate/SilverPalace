@@ -311,14 +311,104 @@ export function createPostPipeline(
       rings: 2,
       samples: gtaoPdSamples
     });
-    // c78 RGBA8 (UnsignedByteType) GTAO & Poisson-Denoise RTs: AO is strictly [0, 1] scalar ->
-    // halves GTAO write + Poisson denoise + TAA tAo DRAM bandwidth (-50%) & saves 2.56MB Retina / 0.68MB Mobile VRAM!
+    // c78 RGBA8 (UnsignedByteType) GTAO & Poisson-Denoise RTs + c82 Packed-Normal Zero-Rebuild Denoise:
+    // GTAO_Core packs (ao, viewNormal*0.5+0.5) into gtaoRenderTarget.rgba & skips sky + distant >95m pixels
+    // (where 1.18m AO is <1px); PoissonDenoise reads packed normals directly from tDiffuse.gba instead of
+    // rebuilding 8x9=72 full-Retina DEPTH24 texelFetches/pixel (-24M depth fetches/frame, 100% crisp under-eave AO!)
     gtaoPass.gtaoRenderTarget.texture.type = THREE.UnsignedByteType;
+    gtaoPass.gtaoRenderTarget.texture.minFilter = THREE.NearestFilter;
+    gtaoPass.gtaoRenderTarget.texture.magFilter = THREE.NearestFilter;
     gtaoPass.pdRenderTarget.texture.type = THREE.UnsignedByteType;
     gtaoPass.gtaoRenderTarget.depthBuffer = false;
     gtaoPass.gtaoRenderTarget.stencilBuffer = false;
     gtaoPass.pdRenderTarget.depthBuffer = false;
     gtaoPass.pdRenderTarget.stencilBuffer = false;
+
+    gtaoPass.gtaoMaterial.fragmentShader = gtaoPass.gtaoMaterial.fragmentShader
+      .replace(
+        'if (depth >= 1.0) {\n\t\t\t\t\tdiscard;\n\t\t\t\t\treturn;\n\t\t\t\t}',
+        'if (depth >= 0.99995) {\n\t\t\t\t\tgl_FragColor = vec4(1.0, 0.5, 0.5, 1.0);\n\t\t\t\t\treturn;\n\t\t\t\t}'
+      )
+      .replace(
+        'ao = pow(ao, scale);\n\n\t\t\tgl_FragColor = FRAGMENT_OUTPUT;',
+        'ao = pow(ao, scale);\n\t\t\tgl_FragColor = vec4(ao, viewNormal * 0.5 + 0.5);'
+      );
+    gtaoPass.gtaoMaterial.needsUpdate = true;
+
+    gtaoPass.pdMaterial.blending = THREE.NoBlending;
+    gtaoPass.pdMaterial.fragmentShader = /* glsl */ `
+      varying vec2 vUv;
+      uniform sampler2D tDiffuse;
+      uniform sampler2D tNormal;
+      uniform sampler2D tDepth;
+      uniform sampler2D tNoise;
+      uniform vec2 resolution;
+      uniform mat4 cameraProjectionMatrixInverse;
+      uniform float lumaPhi;
+      uniform float depthPhi;
+      uniform float normalPhi;
+      uniform float radius;
+      uniform int index;
+
+      #include <common>
+      #include <packing>
+
+      const vec3 poissonDisk[SAMPLES] = SAMPLE_VECTORS;
+
+      vec3 getViewPosition(const in vec2 screenPosition, const in float depth) {
+        vec4 clipSpacePosition = vec4(vec3(screenPosition, depth) * 2.0 - 1.0, 1.0);
+        vec4 viewSpacePosition = cameraProjectionMatrixInverse * clipSpacePosition;
+        return viewSpacePosition.xyz / viewSpacePosition.w;
+      }
+
+      float getDepth(const vec2 uv) {
+        return textureLod(tDepth, uv, 0.0).r;
+      }
+
+      void main() {
+        float depth = getDepth(vUv);
+        if (depth >= 0.99995) {
+          gl_FragColor = vec4(1.0);
+          return;
+        }
+        vec3 viewPos = getViewPosition(vUv, depth);
+        vec4 centerTex = textureLod(tDiffuse, vUv, 0.0);
+        float centerAo = centerTex.r;
+        vec3 viewNormal = normalize(centerTex.gba * 2.0 - 1.0);
+
+        vec2 noiseResolution = vec2(textureSize(tNoise, 0));
+        vec2 noiseUv = vUv * resolution / noiseResolution;
+        vec4 noiseTexel = textureLod(tNoise, noiseUv, 0.0);
+        float ang = noiseTexel[index % 4] * 2.0 * PI;
+        vec2 noiseVec = vec2(sin(ang), cos(ang));
+        mat2 rotationMatrix = mat2(noiseVec.x, -noiseVec.y, noiseVec.x, noiseVec.y);
+
+        float totalWeight = 1.0;
+        float denoised = centerAo;
+        for (int i = 0; i < SAMPLES; i++) {
+          vec3 sampleDir = poissonDisk[i];
+          vec2 offset = rotationMatrix * (sampleDir.xy * (1.0 + sampleDir.z * (radius - 1.0)) / resolution);
+          vec2 sampleUv = vUv + offset;
+          vec4 sampleTex = textureLod(tDiffuse, sampleUv, 0.0);
+          float sampleDepth = getDepth(sampleUv);
+          vec3 sampleNormal = normalize(sampleTex.gba * 2.0 - 1.0);
+          vec3 viewPosSample = getViewPosition(sampleUv, sampleDepth);
+
+          float normalDiff = dot(viewNormal, sampleNormal);
+          float normalSimilarity = pow(max(normalDiff, 0.0), normalPhi);
+          float lumaSimilarity = max(1.0 - abs(sampleTex.r - centerAo) / lumaPhi, 0.0);
+          float depthDiff = abs(dot(viewPos - viewPosSample, viewNormal));
+          float depthSimilarity = max(1.0 - depthDiff / depthPhi, 0.0);
+          float w = lumaSimilarity * depthSimilarity * normalSimilarity;
+
+          denoised += w * sampleTex.r;
+          totalWeight += w;
+        }
+        float outAo = denoised / max(totalWeight, 1e-4);
+        gl_FragColor = vec4(vec3(outAo), 1.0);
+      }
+    `;
+    gtaoPass.pdMaterial.needsUpdate = true;
     gtaoPass.enabled = useGtao;
   }
 

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createSharedAtmosphereUniforms, createSilverMaterialKit, updateSharedFogCamParams } from './materials/SilverMaterials.js';
+import { setFarBalustradeMode } from './architecture/BuildingArchetypes.js';
 import { buildPalaceWorld } from './world/PalaceWorld.js';
 import { createSilverSkyDome, setupSilverEnvironment, setupSilverLighting } from './rendering/EnvironmentAndSky.js';
 import { createVolumetricCloudSea } from './rendering/CloudSea.js';
@@ -65,6 +66,11 @@ if (params.get('ui') === '0') {
 //   fuses Cloud+GTAO into TAA (-37.8MB Retina VRAM & eliminates FBO#33), cuts LOD1/midRing tris -65% & 0.5x Bloom,
 //   adds foreground dist<=28m zero-loss fog early-out & alternating-frame motion mirror cadence!
 const perfParam = (params.get('perf') || '').toLowerCase();
+const railParamRaw = (params.get('rail') || 'lean').toLowerCase();
+const railParam = railParamRaw === 'c79' || railParamRaw === 'c80' ? railParamRaw : 'lean';
+const wire1pParam = params.get('wire1p');
+const wireSinglePass = wire1pParam === null ? true : wire1pParam !== '0';
+setFarBalustradeMode(railParam);
 const buildDefaultProfile = (isMob) =>
   isMob
     ? {
@@ -289,7 +295,8 @@ async function boot() {
 
   const materials = createSilverMaterialKit(sharedUniforms, {
     anisotropy: initialMobileMode ? 4 : 8,
-    textureScale: activePerfProfile?.textureScale ?? (initialMobileMode ? 0.5 : 1.0)
+    textureScale: activePerfProfile?.textureScale ?? (initialMobileMode ? 0.5 : 1.0),
+    wireSinglePass
   });
   // c75 Immediate Texture GPU Upload & CPU Buffer Release:
   // Uploads all procedural textures & uWeatherLUT to WebGL2 immediately, firing onUpdate (freeing ~35-40 MB of filigree Uint8Arrays
@@ -664,8 +671,9 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c81',
-    perfProfile: `c81_${activePerfProfile.id}`,
+    version: 'c82',
+    perfProfile: `c82_${activePerfProfile.id}`,
+    abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
     stats: world.stats,

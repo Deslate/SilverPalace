@@ -271,7 +271,22 @@ function buildCloudSeaHeightmap(walk) {
     tex.onUpdate = null;
   };
 
-  return { tex, topArr, relArr, W, H, X0, X1, Z0, Z1, spanX, spanZ };
+  // c82 Exact Conservative Linear Ceiling Hull (y <= hullC0 + hullC1 * z) over the entire 384x384 heightmap:
+  // Strictly >= topArr(x, z) + 2.0 at every texel -> clips sky & upper-palace rays BEFORE the 18-step coarse loop (0.000 MAE!)
+  const hullC1 = -0.048;
+  let hullC0 = -1e9;
+  for (let iy = 0; iy < H; iy++) {
+    const wz = Z0 + ((iy + 0.5) / H) * spanZ;
+    const row = iy * W;
+    let rowMax = -1e9;
+    for (let ix = 0; ix < W; ix++) {
+      if (topArr[row + ix] > rowMax) rowMax = topArr[row + ix];
+    }
+    const need = rowMax + 2.0 - hullC1 * wz;
+    if (need > hullC0) hullC0 = need;
+  }
+
+  return { tex, topArr, relArr, W, H, X0, X1, Z0, Z1, spanX, spanZ, hullC0, hullC1 };
 }
 
 // =========================================================================
@@ -553,7 +568,8 @@ export function createTiangongVolumetricClouds(
       uInvViewProj: { value: new THREE.Matrix4() },
       uCamPos: { value: new THREE.Vector3() },
       uCloudRes: { value: new THREE.Vector2(1248, 702) },
-      uMapBounds: { value: new THREE.Vector4(hmap.X0, hmap.Z0, 1.0 / hmap.spanX, 1.0 / hmap.spanZ) }
+      uMapBounds: { value: new THREE.Vector4(hmap.X0, hmap.Z0, 1.0 / hmap.spanX, 1.0 / hmap.spanZ) },
+      uCloudHull: { value: new THREE.Vector2(hmap.hullC0, hmap.hullC1) }
     },
     vertexShader: /* glsl */ `
       out vec2 vUv;
@@ -580,6 +596,7 @@ export function createTiangongVolumetricClouds(
       uniform vec3 uCamPos;
       uniform vec2 uCloudRes;
       uniform vec4 uMapBounds; // (X0, Z0, 1/spanX, 1/spanZ)
+      uniform vec2 uCloudHull; // (c0, c1): y <= c0 + c1 * z strictly above every cloud texel!
 
       // Samples (topY, reliefM, edgeMask) from continuous 384x384 safety-clamped heightmap
       vec3 sampleSeaMap(vec2 wxz) {
@@ -680,6 +697,20 @@ export function createTiangongVolumetricClouds(
           tStart = max(tStart, min(tz0, tz1));
           tEnd   = min(tEnd,   max(tz0, tz1));
         } else if (uCamPos.z < -1040.0 || uCamPos.z > 360.0) { outColor = vec4(0.0); return; }
+
+        // c82 Exact Conservative Sloped Ceiling Hull Clip: y(t) <= uCloudHull.x + uCloudHull.y * z(t)
+        // Eliminates 100% of wasted 18-step coarse heightmap fetches on sky & upper-building rays (0.000 MAE!)
+        {
+          float f0 = uCamPos.y - uCloudHull.x - uCloudHull.y * uCamPos.z;
+          float df = rd.y - uCloudHull.y * rd.z;
+          if (abs(df) < 1e-5) {
+            if (f0 > 0.0) { outColor = vec4(0.0); return; }
+          } else {
+            float tHull = -f0 / df;
+            if (df > 0.0) tEnd = min(tEnd, tHull);
+            else tStart = max(tStart, tHull);
+          }
+        }
         if (tEnd <= tStart + 0.15) {
           outColor = vec4(0.0);
           return;

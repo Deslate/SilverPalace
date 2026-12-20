@@ -171,7 +171,6 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   out.setIndex(new THREE.BufferAttribute(indices, 1));
   out.computeBoundingSphere();
   out.computeBoundingBox();
-  GeometryCollector.quantizeArchetypeGeometry(out, { maxHalfExtent: 60 });
   GeometryCollector.releaseGeometryCpuArrays(out);
   return out;
 }
@@ -288,8 +287,6 @@ function createNativeInstancedGroup(
         : 0;
       if (it.transforms.length >= minInstancedCount || (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold)) {
         if (usedSharedGeoms) usedSharedGeoms.add(it.geom);
-        GeometryCollector.quantizeArchetypeGeometry(it.geom, { maxHalfExtent: 60 });
-        const qMat = it.geom.userData?.quantMatrix || null;
         const inst = new THREE.InstancedMesh(it.geom, mat, it.transforms.length);
         for (let i = 0; i < it.transforms.length; i++) {
           const t = it.transforms[i];
@@ -297,7 +294,6 @@ function createNativeInstancedGroup(
           dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
           dummy.scale.set(t.sx ?? t.s ?? 1, t.sy ?? t.s ?? 1, t.sz ?? t.s ?? 1);
           dummy.updateMatrix();
-          if (qMat) dummy.matrix.multiply(qMat);
           inst.setMatrixAt(i, dummy.matrix);
         }
         inst.instanceMatrix.needsUpdate = true;

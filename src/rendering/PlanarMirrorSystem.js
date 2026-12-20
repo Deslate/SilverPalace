@@ -804,6 +804,8 @@ export class PlanarMirrorSystem {
     }
 
     const prevFogOverride = this.sharedUniforms?.uFogCamYOverride ? this.sharedUniforms.uFogCamYOverride.value : -1e9;
+    const prevIsMirror = this.sharedUniforms?.uIsMirrorPass ? this.sharedUniforms.uIsMirrorPass.value : 0.0;
+    if (this.sharedUniforms?.uIsMirrorPass) this.sharedUniforms.uIsMirrorPass.value = 1.0;
     if (group.isHorizontal && this.sharedUniforms?.uFogCamYOverride) {
       this.sharedUniforms.uFogCamYOverride.value = Math.max(camera.position.y, planePos.y + 0.5);
     }
@@ -840,6 +842,9 @@ export class PlanarMirrorSystem {
       this.skyDome.updateMatrixWorld();
     }
 
+    if (this.sharedUniforms?.uIsMirrorPass) {
+      this.sharedUniforms.uIsMirrorPass.value = prevIsMirror;
+    }
     if (this.sharedUniforms?.uFogCamYOverride) {
       this.sharedUniforms.uFogCamYOverride.value = prevFogOverride;
       if (this.sharedUniforms.uFogCamParams) updateSharedFogCamParams(this.sharedUniforms, camera.position.y);
