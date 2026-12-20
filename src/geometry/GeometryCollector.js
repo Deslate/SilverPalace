@@ -84,10 +84,10 @@ class GrowableUint32 {
 
 class StreamBucket {
   constructor() {
-    this.pos = new GrowableFloat32(384);
-    this.norm = new GrowableFloat32(384);
-    this.uv = new GrowableFloat32(256);
-    this.idx = new GrowableUint32(384);
+    this.pos = new GrowableFloat32(1536);
+    this.norm = new GrowableFloat32(1536);
+    this.uv = new GrowableFloat32(1024);
+    this.idx = new GrowableUint32(1536);
     this.vertCount = 0;
   }
   toBufferGeometry() {
@@ -314,7 +314,7 @@ export class GeometryCollector {
         const rnx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
         const rny = nm[1] * nx + nm[4] * ny + nm[7] * nz;
         const rnz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
-        const nLen = Math.hypot(rnx, rny, rnz) || 1.0;
+        const nLen = Math.sqrt(rnx * rnx + rny * rny + rnz * rnz) || 1.0;
         nx = rnx / nLen; ny = rny / nLen; nz = rnz / nLen;
       }
       pOut[pOff++] = vx; pOut[pOff++] = vy; pOut[pOff++] = vz;

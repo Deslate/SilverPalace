@@ -186,6 +186,7 @@ function createNativeInstancedGroup(
     mergeSingleCompound = false,
     minInstancedCount = 2,
     shareHeavyThreshold = 0,
+    maxMergedTotalTris = 0,
     usedSharedGeoms = null,
     mergedGeomCache = null
   } = {}
@@ -282,10 +283,14 @@ function createNativeInstancedGroup(
     let hasMerged = false;
 
     for (const it of items) {
-      const geomTris = shareHeavyThreshold > 0 && it.geom
+      const geomTris = (shareHeavyThreshold > 0 || maxMergedTotalTris > 0) && it.geom
         ? (it.geom.index ? it.geom.index.count : it.geom.attributes.position.count) / 3
         : 0;
-      if (it.transforms.length >= minInstancedCount || (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold)) {
+      const totalEntryTris = geomTris * it.transforms.length;
+      const keepInstanced =
+        (it.transforms.length >= minInstancedCount && (isTransparentWire || maxMergedTotalTris <= 0 || totalEntryTris > maxMergedTotalTris)) ||
+        (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold);
+      if (keepInstanced) {
         if (usedSharedGeoms) usedSharedGeoms.add(it.geom);
         const inst = new THREE.InstancedMesh(it.geom, mat, it.transforms.length);
         for (let i = 0; i < it.transforms.length; i++) {
@@ -2917,11 +2922,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
 
   let heroGlobalSmallGroup = null;
   if (globalSmallEntries.length > 0) {
+    // c84: Merge all ~6K tris of glowing lanternCore bulbs into 1 single draw call instead of 10 InstancedMeshes (-18 draws/frame across MAIN+MIRROR!)
     heroGlobalSmallGroup = createNativeInstancedGroup(globalSmallEntries, materials, {
       castShadow: false,
       receiveShadow: false,
-      minInstancedCount: 2,
-      shareHeavyThreshold: 1200,
+      minInstancedCount: 99999,
+      shareHeavyThreshold: 0,
       usedSharedGeoms,
       mergedGeomCache
     });
@@ -2951,15 +2957,17 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       if (filigreeMap.size > 0) smallFiligreeEntries.push({ compiledMap: filigreeMap, transforms: e.transforms });
     }
     if (instEntries.length > 0) {
+      // c84: Coalesce small multi-instance sub-materials (<=14K total tris) into 1 quantized Int16 static draw/material
+      // & keep per-mesh frustumCulled=true so behind-camera/off-frustum sub-meshes inside active districts cull in MAIN/SHADOW/MIRROR!
       const bg = createNativeInstancedGroup(instEntries, materials, {
         castShadow: true,
         receiveShadow: true,
         minInstancedCount: 3,
         shareHeavyThreshold: 8000,
+        maxMergedTotalTris: 3000,
         usedSharedGeoms,
         mergedGeomCache
       });
-      bg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
       grp.add(bg);
     }
     let smallGroup = null;
@@ -2971,14 +2979,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
         usedSharedGeoms,
         mergedGeomCache
       });
-      smallGroup.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
       grp.add(smallGroup);
     }
     if (medallionCol) {
       const medCompiled = medallionCol.compile();
       if ((Array.isArray(medCompiled) ? medCompiled.length : medCompiled.size) > 0) {
         const medGrp = GeometryCollector.toGroup(medCompiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true });
-        medGrp.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
         grp.add(medGrp);
       }
     }
@@ -2988,7 +2994,6 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       const bakedCompiled = extraDetailCol.compile();
       if ((Array.isArray(bakedCompiled) ? bakedCompiled.length : bakedCompiled.size) > 0) {
         const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
-        mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
         detailShadowGroup.add(mg);
       }
     }
@@ -3007,10 +3012,10 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
           receiveShadow: true,
           minInstancedCount: 2,
           shareHeavyThreshold: 1200,
+          maxMergedTotalTris: 3000,
           usedSharedGeoms,
           mergedGeomCache
         });
-        pg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
         detailShadowGroup.add(pg);
       }
     }

@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 
+const READ_2D_OPTS = { willReadFrequently: true };
+
 function makeCanvas(w, h) {
   const c = document.createElement('canvas');
   c.width = w;
   c.height = h;
   return c;
+}
+
+function getReadCtx(canvas) {
+  return canvas.getContext('2d', READ_2D_OPTS);
 }
 
 let _defaultAnisotropy = 8;
@@ -16,12 +22,12 @@ export function setProceduralTextureScale(scale) {
   _texScale = Math.max(0.25, Math.min(1.0, Number(scale) || 1.0));
 }
 
-function downsampleCanvasIfNeeded(canvas) {
+function downsampleCanvasIfNeeded(canvas, willRead = false) {
   if (_texScale >= 0.99) return canvas;
   const nw = Math.max(64, Math.round(canvas.width * _texScale));
   const nh = Math.max(64, Math.round(canvas.height * _texScale));
   const out = makeCanvas(nw, nh);
-  const ctx = out.getContext('2d');
+  const ctx = willRead ? getReadCtx(out) : out.getContext('2d');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(canvas, 0, 0, nw, nh);
@@ -63,10 +69,10 @@ function finalizeTexture(canvas, { repeatX = 1, repeatY = 1, srgb = false, clamp
  * and halves high-aniso PBR texture fetches across SolidSilver, Stone, Rock & Filigree with 0.000 MAE!
  */
 function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, repeatY = 1, preScaled = false, roughCanvas = null) {
-  const scaledH = preScaled ? heightCanvas : downsampleCanvasIfNeeded(heightCanvas);
+  const scaledH = preScaled ? heightCanvas : downsampleCanvasIfNeeded(heightCanvas, true);
   const w = scaledH.width;
   const h = scaledH.height;
-  const ctx = scaledH.getContext('2d');
+  const ctx = getReadCtx(scaledH);
   const src = ctx.getImageData(0, 0, w, h).data;
   if (scaledH !== heightCanvas) {
     scaledH.width = 0;
@@ -77,8 +83,8 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
 
   let rSrc = null;
   if (roughCanvas) {
-    const scaledR = preScaled ? roughCanvas : downsampleCanvasIfNeeded(roughCanvas);
-    rSrc = scaledR.getContext('2d').getImageData(0, 0, w, h).data;
+    const scaledR = preScaled ? roughCanvas : downsampleCanvasIfNeeded(roughCanvas, true);
+    rSrc = getReadCtx(scaledR).getImageData(0, 0, w, h).data;
     if (scaledR !== roughCanvas) {
       scaledR.width = 0;
       scaledR.height = 0;
@@ -131,12 +137,12 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
  * and 12 fragment sampler fetches with 0.000 visual difference!
  */
 function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45, clamp = true, repeatX = 1, repeatY = 1 } = {}) {
-  const srcAlphaCanvas = downsampleCanvasIfNeeded(alphaCanvas);
+  const srcAlphaCanvas = downsampleCanvasIfNeeded(alphaCanvas, true);
   const effBlur = Math.max(0.8, blurPx * _texScale);
   const w = srcAlphaCanvas.width;
   const h = srcAlphaCanvas.height;
   const hc = makeCanvas(w, h);
-  const hctx = hc.getContext('2d');
+  const hctx = getReadCtx(hc);
   hctx.fillStyle = '#000000';
   hctx.fillRect(0, 0, w, h);
   hctx.filter = `blur(${effBlur.toFixed(2)}px)`;
@@ -151,7 +157,7 @@ function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45,
   const ow = Math.max(32, w >> 2);
   const oh = Math.max(32, h >> 2);
   const occSmall = makeCanvas(ow, oh);
-  const occSmallCtx = occSmall.getContext('2d');
+  const occSmallCtx = getReadCtx(occSmall);
   occSmallCtx.fillStyle = '#000000';
   occSmallCtx.fillRect(0, 0, ow, oh);
   occSmallCtx.filter = `blur(${Math.max(0.6, effBlur * 0.85).toFixed(2)}px)`;
@@ -159,7 +165,7 @@ function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45,
   occSmallCtx.filter = 'none';
   const occSrc = occSmallCtx.getImageData(0, 0, ow, oh).data;
 
-  const aRaw = srcAlphaCanvas.getContext('2d').getImageData(0, 0, w, h).data;
+  const aRaw = getReadCtx(srcAlphaCanvas).getImageData(0, 0, w, h).data;
   const src = hctx.getImageData(0, 0, w, h).data;
   // c75/c80: Immediately release all transient <canvas> backing stores right after pixel extraction
   hc.width = 0; hc.height = 0;
@@ -291,13 +297,13 @@ export function createBrushedSilverTextures() {
   const rand = mulberry32(1017);
 
   const roughCanvas = makeCanvas(size, size);
-  const rctx = roughCanvas.getContext('2d');
+  const rctx = getReadCtx(roughCanvas);
   if (preScaled) rctx.scale(effScale, effScale);
   rctx.fillStyle = 'rgb(64,64,64)';
   rctx.fillRect(0, 0, baseSize, baseSize);
 
   const heightCanvas = makeCanvas(size, size);
-  const hctx = heightCanvas.getContext('2d');
+  const hctx = getReadCtx(heightCanvas);
   if (preScaled) hctx.scale(effScale, effScale);
   hctx.fillStyle = 'rgb(128,128,128)';
   hctx.fillRect(0, 0, baseSize, baseSize);
@@ -360,9 +366,9 @@ export function createTerraceStoneTextures() {
   const colorCanvas = makeCanvas(size, size);
   const cctx = colorCanvas.getContext('2d');
   const roughCanvas = makeCanvas(size, size);
-  const rctx = roughCanvas.getContext('2d');
+  const rctx = getReadCtx(roughCanvas);
   const heightCanvas = makeCanvas(size, size);
-  const hctx = heightCanvas.getContext('2d');
+  const hctx = getReadCtx(heightCanvas);
   if (preScaled) {
     cctx.scale(effScale, effScale);
     rctx.scale(effScale, effScale);
@@ -509,7 +515,7 @@ export function createTerraceStoneTextures() {
 export function createWadangTexture() {
   const s = 512;
   const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, s, s);
   const cx = s / 2;
   const cy = s / 2;
@@ -589,7 +595,7 @@ export function createWadangTexture() {
 export function createDishuiTexture() {
   const s = 512;
   const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, s, s);
 
   ctx.strokeStyle = '#ffffff';
@@ -656,7 +662,7 @@ export function createDishuiTexture() {
 export function createXuanYuTexture() {
   const s = 512;
   const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, s, s);
 
   const cx = 256;
@@ -724,7 +730,7 @@ export function createFretworkRailTexture() {
   const w = 512;
   const h = 256;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -820,7 +826,7 @@ export function createFretworkRailTexture() {
 export function createPaifangMedallionTexture() {
   const s = 512;
   const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, s, s);
 
   const cx = s * 0.5;
@@ -893,7 +899,7 @@ export function createPortalArchTexture() {
   const w = 1024;
   const h = 384;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -969,7 +975,7 @@ export function createPortalArchTexture() {
 export function createChiwenTexture() {
   const s = 512;
   const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, s, s);
 
   ctx.strokeStyle = '#ffffff';
@@ -1052,7 +1058,7 @@ export function createLanternPanelTexture() {
   const w = 256;
   const h = 384;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -1092,7 +1098,7 @@ export function createRidgeBeastsTexture() {
   const w = 1024;
   const h = 256;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -1176,7 +1182,7 @@ export function createBeamFriezeTexture() {
   const w = 1024;
   const h = 256;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -1238,7 +1244,7 @@ export function createPlaqueFrameTexture() {
   const w = 1024;
   const h = 384;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';
@@ -1316,7 +1322,7 @@ export function createImperialRampTextures() {
   const colC = makeCanvas(w, h);
   const cctx = colC.getContext('2d');
   const hgtC = makeCanvas(w, h);
-  const hctx = hgtC.getContext('2d');
+  const hctx = getReadCtx(hgtC);
 
   cctx.fillStyle = '#cfd6df';
   cctx.fillRect(0, 0, w, h);
@@ -1387,7 +1393,7 @@ export function createRafterFriezeTexture() {
   const w = 1024;
   const h = 256;
   const c = makeCanvas(w, h);
-  const ctx = c.getContext('2d');
+  const ctx = getReadCtx(c);
   ctx.clearRect(0, 0, w, h);
 
   ctx.strokeStyle = '#ffffff';

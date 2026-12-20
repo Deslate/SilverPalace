@@ -69,7 +69,10 @@ const perfParam = (params.get('perf') || '').toLowerCase();
 const railParamRaw = (params.get('rail') || 'lean').toLowerCase();
 const railParam = railParamRaw === 'c79' || railParamRaw === 'c80' ? railParamRaw : 'lean';
 const wire1pParam = params.get('wire1p');
-const wireSinglePass = wire1pParam === null ? true : wire1pParam !== '0';
+// c84 Real-Mac Isolated Finding: 2-pass Back+Front transparent wire roofs (wire1p=0) measured -0.93..-1.30ms faster
+// on Apple Silicon Metal AND gives cleaner Back-then-Front alpha sorting on curved silver roofs.
+// Default Desktop/Mac to 2-pass (false); keep Mobile at 1-pass (true) without extrapolating Mac Metal to unmeasured phones!
+const wireSinglePass = wire1pParam === null ? initialMobileMode : wire1pParam !== '0';
 setFarBalustradeMode(railParam);
 const buildDefaultProfile = (isMob) =>
   isMob
@@ -671,8 +674,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c83',
-    perfProfile: `c83_${activePerfProfile.id}`,
+    version: 'c84',
+    perfProfile: `c84_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
