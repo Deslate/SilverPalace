@@ -17,7 +17,7 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
  *   - Denoises interleaved-gradient dithered raymarch steps with zero halo bleed across filigree silhouettes.
  */
 export class VolumetricCloudPass extends Pass {
-  constructor(cloudGroup, cloudMaterials, camera, width, height, { scale = 0.65, seaMaterial = null } = {}) {
+  constructor(cloudGroup, cloudMaterials, camera, width, height, { scale = 0.65, cssScale = null, getDpr = null, seaMaterial = null } = {}) {
     super();
     this.camera = camera;
     this.cloudMaterials = Array.isArray(cloudMaterials) ? cloudMaterials : [cloudMaterials];
@@ -25,14 +25,18 @@ export class VolumetricCloudPass extends Pass {
     this.seaMaterial = seaMaterial;
     this.seaQuad = seaMaterial ? new FullScreenQuad(seaMaterial) : null;
     this.scale = scale;
+    this.cssScale = cssScale;
+    this.getDpr = getDpr;
     this.sceneDepthTexture = null;
     this.needsSwap = true;
 
     this.cloudScene = new THREE.Scene();
     this.cloudScene.add(cloudGroup);
 
-    this.cloudWidth = Math.max(1, Math.round(width * scale));
-    this.cloudHeight = Math.max(1, Math.round(height * scale));
+    const effDpr = this.cssScale && this.getDpr ? Math.max(1, this.getDpr()) : 1;
+    const effScale = this.cssScale ? this.cssScale / effDpr : this.scale;
+    this.cloudWidth = Math.max(1, Math.round(width * effScale));
+    this.cloudHeight = Math.max(1, Math.round(height * effScale));
 
     this.cloudRT = new THREE.WebGLRenderTarget(this.cloudWidth, this.cloudHeight, {
       type: THREE.HalfFloatType,
@@ -56,6 +60,7 @@ export class VolumetricCloudPass extends Pass {
         tSceneDepth: { value: null },
         tAo: { value: null },
         uAoIntensity: { value: 0.0 },
+        uCloudWeight: { value: 1.0 },
         uCloudTexel: { value: new THREE.Vector2(1 / this.cloudWidth, 1 / this.cloudHeight) },
         uCamClip: { value: new THREE.Vector2(camera.near, camera.far) }
       },
@@ -72,6 +77,7 @@ export class VolumetricCloudPass extends Pass {
         uniform sampler2D tSceneDepth;
         uniform sampler2D tAo;
         uniform float uAoIntensity;
+        uniform float uCloudWeight;
         uniform vec2 uCloudTexel;
         uniform vec2 uCamClip;
         varying vec2 vUv;
@@ -88,6 +94,10 @@ export class VolumetricCloudPass extends Pass {
           if (uAoIntensity > 0.001) {
             vec3 ao = texture2D(tAo, vUv).rgb;
             sc.rgb *= mix(vec3(1.0), ao, uAoIntensity);
+          }
+          if (uCloudWeight < 0.01) {
+            gl_FragColor = sc;
+            return;
           }
           float zC = linearizeDepth(texture2D(tSceneDepth, vUv).x);
           float depthTol = max(zC * 0.055, 1.8);
@@ -129,8 +139,10 @@ export class VolumetricCloudPass extends Pass {
   }
 
   setSize(width, height) {
-    this.cloudWidth = Math.max(1, Math.round(width * this.scale));
-    this.cloudHeight = Math.max(1, Math.round(height * this.scale));
+    const effDpr = this.cssScale && this.getDpr ? Math.max(1, this.getDpr()) : 1;
+    const effScale = this.cssScale ? this.cssScale / effDpr : this.scale;
+    this.cloudWidth = Math.max(1, Math.round(width * effScale));
+    this.cloudHeight = Math.max(1, Math.round(height * effScale));
     this.cloudRT.setSize(this.cloudWidth, this.cloudHeight);
     this.compositeMat.uniforms.uCloudTexel.value.set(1 / this.cloudWidth, 1 / this.cloudHeight);
   }
@@ -138,10 +150,12 @@ export class VolumetricCloudPass extends Pass {
   render(renderer, writeBuffer, readBuffer) {
     if (!this.sceneDepthTexture) {
       this.compositeMat.uniforms.tScene.value = readBuffer.texture;
+      this.compositeMat.uniforms.uCloudWeight.value = 0.0;
       renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
       this.fsQuad.render(renderer);
       return;
     }
+    this.compositeMat.uniforms.uCloudWeight.value = 1.0;
 
     this.camera.updateMatrixWorld();
     this._viewProj.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);

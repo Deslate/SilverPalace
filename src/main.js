@@ -58,14 +58,108 @@ if (params.get('ui') === '0') {
   document.body.classList.add('ui-collapsed', 'ui-capture-clean');
 }
 
-// Opt-in isolated experimental performance prototypes (?perf=p1 | ?perf=p2) for side-by-side decision evaluation.
-// Default (no ?perf param) ALWAYS stays 100% c63 zero-visual-loss — NEVER enables any quality tradeoff by default!
+// c67 First-Principles Adaptive Default Profiles (ZERO main-resolution downgrade, 100% live dynamic planar mirrors & crisp under-eave GTAO!):
+// - Default automatically adapts mirror pool & shadow frustum between Desktop/Mac and Mobile for real hardware performance & VRAM safety.
+// - Explicit URL overrides (?perf=ultra | ?perf=p1 | ?perf=p2) remain available for reproducible A/B evaluation.
 const perfParam = (params.get('perf') || '').toLowerCase();
+const buildDefaultProfile = (isMob) =>
+  isMob
+    ? {
+        id: 'default_mobile',
+        label: 'c67 默认移动端 (原生清晰度 / 6+1动态镜 / 2048阴影 / 锐利檐底GTAO / CSS云海)',
+        shadowMapSize: 2048,
+        shadowFrustumSize: 54,
+        mirrorOptions: {
+          maxPlanarSlots: 6,
+          heroSlotCount: 2,
+          sheenSize: 768,
+          heroSize: 640,
+          subSize: 384,
+          sheenSamples: 2,
+          heroSamples: 2,
+          subSamples: 0,
+          distantReflectMaxRank: 1,
+          maxLivePassesPerFrame: 1
+        },
+        cloudOptions: { coarseSteps: 15, fineNear: 13, fineMid: 8, fineFar: 6 },
+        postOptions: {
+          sceneSamples: 2,
+          gtaoEnabled: true,
+          gtaoSamples: 7,
+          gtaoPdSamples: 4,
+          gtaoCssScale: 0.62,
+          gtaoIntensity: 1.12,
+          cloudCssScale: 0.60,
+          bloomEnabled: true
+        },
+        horizonMinCamY: 26
+      }
+    : {
+        id: 'default_desktop',
+        label: 'c67 默认桌面/Mac Retina (原生Retina清晰度 / 10+1动态镜 / 2048阴影 / 锐利檐底GTAO / CSS云海)',
+        shadowMapSize: 2048,
+        shadowFrustumSize: 60,
+        mirrorOptions: {
+          maxPlanarSlots: 10,
+          heroSlotCount: 3,
+          sheenSize: 1024,
+          heroSize: 768,
+          subSize: 512,
+          sheenSamples: 2,
+          heroSamples: 2,
+          subSamples: 0,
+          distantReflectMaxRank: 2,
+          maxLivePassesPerFrame: 1
+        },
+        cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
+        postOptions: {
+          sceneSamples: 4,
+          gtaoEnabled: true,
+          gtaoSamples: 8,
+          gtaoPdSamples: 5,
+          gtaoCssScale: 0.65,
+          gtaoIntensity: 1.12,
+          cloudCssScale: 0.65,
+          bloomEnabled: true
+        },
+        horizonMinCamY: 28
+      };
+
 const PERF_PROFILES = {
+  ultra: {
+    id: 'ultra',
+    label: 'c67 Ultra 对照档 (16+1 4×MSAA镜 / 4096阴影 / 全距四向镜界)',
+    shadowMapSize: 4096,
+    shadowFrustumSize: 76,
+    mirrorOptions: {
+      maxPlanarSlots: 16,
+      heroSlotCount: 4,
+      sheenSize: 1024,
+      heroSize: 768,
+      subSize: 512,
+      sheenSamples: 4,
+      heroSamples: 4,
+      subSamples: 4,
+      distantReflectMaxRank: 999,
+      maxLivePassesPerFrame: null
+    },
+    cloudOptions: { coarseSteps: 22, fineNear: 20, fineMid: 12, fineFar: 8 },
+    postOptions: {
+      sceneSamples: 4,
+      gtaoEnabled: true,
+      gtaoSamples: 10,
+      gtaoPdSamples: 6,
+      gtaoCssScale: 0.65,
+      gtaoIntensity: 1.12,
+      cloudCssScale: 0.65,
+      bloomEnabled: true
+    }
+  },
   p1: {
     id: 'p1',
-    label: 'P1 渐进高保真原型 (8+1 2×MSAA镜 / 2048阴影 / 轻量化GTAO&云步进)',
+    label: 'c67 P1 高保真对齐档 (8+1 2×MSAA镜 / 2048阴影 / 锐利檐底GTAO / CSS云海)',
     shadowMapSize: 2048,
+    shadowFrustumSize: 60,
     mirrorOptions: {
       maxPlanarSlots: 8,
       heroSlotCount: 3,
@@ -74,40 +168,28 @@ const PERF_PROFILES = {
       subSize: 512,
       sheenSamples: 2,
       heroSamples: 2,
-      subSamples: 2,
+      subSamples: 0,
       distantReflectMaxRank: 1,
       maxLivePassesPerFrame: 1
     },
     cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
-    postOptions: { sceneSamples: 4, gtaoEnabled: true, gtaoSamples: 6, gtaoPdSamples: 4, cloudScale: 0.65, bloomEnabled: true },
-    horizonMinCamY: 32
-  },
-  p1_dpr15: {
-    id: 'p1_dpr15',
-    label: 'P1+显式DPR封顶对照 (桌面Retina<=1.5 / 手机<=1.25，全特效保留，仅供画质/帧率决策对照)',
-    maxDprDesktop: 1.5,
-    maxDprMobile: 1.25,
-    shadowMapSize: 2048,
-    mirrorOptions: {
-      maxPlanarSlots: 8,
-      heroSlotCount: 3,
-      sheenSize: 1024,
-      heroSize: 768,
-      subSize: 512,
-      sheenSamples: 2,
-      heroSamples: 2,
-      subSamples: 2,
-      distantReflectMaxRank: 1,
-      maxLivePassesPerFrame: 1
+    postOptions: {
+      sceneSamples: 4,
+      gtaoEnabled: true,
+      gtaoSamples: 8,
+      gtaoPdSamples: 5,
+      gtaoCssScale: 0.65,
+      gtaoIntensity: 1.12,
+      cloudCssScale: 0.65,
+      bloomEnabled: true
     },
-    cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
-    postOptions: { sceneSamples: 4, gtaoEnabled: true, gtaoSamples: 6, gtaoPdSamples: 4, cloudScale: 0.65, bloomEnabled: true },
-    horizonMinCamY: 32
+    horizonMinCamY: 28
   },
   p2: {
     id: 'p2',
-    label: 'P2 移动均衡减负原型 (4+1镜 / 1024阴影 / 2×MSAA主景 / 去GTAO&Bloom)',
+    label: 'c67 P2 轻量化对照档 (4+1镜 / 1024阴影 / 2×MSAA / 去GTAO&Bloom)',
     shadowMapSize: 1024,
+    shadowFrustumSize: 52,
     mirrorOptions: {
       maxPlanarSlots: 4,
       heroSlotCount: 2,
@@ -121,11 +203,11 @@ const PERF_PROFILES = {
       maxLivePassesPerFrame: 1
     },
     cloudOptions: { coarseSteps: 14, fineNear: 12, fineMid: 8, fineFar: 5 },
-    postOptions: { sceneSamples: 2, gtaoEnabled: false, cloudScale: 0.55, bloomEnabled: false },
-    horizonMinCamY: 38
+    postOptions: { sceneSamples: 2, gtaoEnabled: false, cloudCssScale: 0.55, bloomEnabled: false },
+    horizonMinCamY: 36
   }
 };
-const activePerfProfile = PERF_PROFILES[perfParam] || null;
+const activePerfProfile = PERF_PROFILES[perfParam] || buildDefaultProfile(initialMobileMode);
 
 function computeAdaptiveFov(aspect) {
   // Keep PC landscape at exact 48 deg; widen vertical FOV smoothly on tall mobile portrait screens so horizontal view stays natural (~58 deg)!
@@ -185,7 +267,10 @@ async function boot() {
 
   setProgress(0.12, '正在加载银白天光环境与程序化金属贴图…');
   await setupSilverEnvironment(renderer, scene);
-  const lighting = setupSilverLighting(scene, activePerfProfile ? { shadowMapSize: activePerfProfile.shadowMapSize } : {});
+  const lighting = setupSilverLighting(scene, {
+    shadowMapSize: activePerfProfile.shadowMapSize,
+    shadowFrustumSize: activePerfProfile.shadowFrustumSize
+  });
   markStage('envAndSkyMs');
 
   const skyDome = createSilverSkyDome(sharedUniforms, renderer);
@@ -374,7 +459,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    perfProfile: activePerfProfile ? `c66_${activePerfProfile.id}` : 'c66_default',
+    version: 'c67',
+    perfProfile: `c67_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
@@ -495,18 +581,42 @@ async function boot() {
       let totalMidTris = 0;
       let totalDistantTris = 0;
       let totalHorizonTris = 0;
+      let totalBatchedMeshes = 0;
       const tally = (root, bucket) => {
         root.traverse((obj) => {
           if (!obj.isMesh || !obj.geometry) return;
-          const idx = obj.geometry.index;
-          const baseTris = idx ? idx.count / 3 : (obj.geometry.attributes.position?.count || 0) / 3;
-          const count = obj.isInstancedMesh ? obj.count : 1;
-          const tris = Math.round(baseTris * count);
+          let tris = 0;
+          let baseTris = 0;
+          let count = 1;
+          if (obj.isBatchedMesh) {
+            totalBatchedMeshes++;
+            const geoInfo = obj._geometryInfo || [];
+            const instInfo = obj._instanceInfo || [];
+            for (let i = 0; i < geoInfo.length; i++) {
+              if (geoInfo[i]) baseTris += (geoInfo[i].count || 0) / 3;
+            }
+            let activeCount = 0;
+            for (let i = 0; i < instInfo.length; i++) {
+              const inst = instInfo[i];
+              if (!inst || !inst.active) continue;
+              activeCount++;
+              const gi = geoInfo[inst.geometryIndex];
+              if (gi) tris += (gi.count || 0) / 3;
+            }
+            count = activeCount;
+            tris = Math.round(tris);
+            baseTris = Math.round(baseTris);
+          } else {
+            const idx = obj.geometry.index;
+            baseTris = Math.round(idx ? idx.count / 3 : (obj.geometry.attributes.position?.count || 0) / 3);
+            count = obj.isInstancedMesh ? obj.count : 1;
+            tris = Math.round(baseTris * count);
+          }
           if (bucket === 'world') totalWorldTris += tris;
           else if (bucket === 'mid') totalMidTris += tris;
           else if (bucket === 'distant') totalDistantTris += tris;
           else totalHorizonTris += tris;
-          items.push({ bucket, count, baseTris: Math.round(baseTris), tris, castShadow: obj.castShadow });
+          items.push({ bucket, batched: Boolean(obj.isBatchedMesh), count, baseTris, tris, castShadow: obj.castShadow });
         });
       };
       tally(world.worldGroup, 'world');
@@ -514,11 +624,20 @@ async function boot() {
       tally(world.distantRealmGroup, 'distant');
       tally(world.horizonExtGroup, 'horizon');
       items.sort((a, b) => b.tris - a.tris);
+      const mem = performance.memory ? +(performance.memory.usedJSHeapSize / 1048576).toFixed(1) : null;
       return {
         totalWorldTris,
         totalMidTris,
         totalDistantTris,
         totalHorizonTris,
+        totalInstancedTris: totalWorldTris + totalMidTris + totalDistantTris + totalHorizonTris,
+        totalBatchedMeshes,
+        mainPassTriangles: post.sceneStats.triangles,
+        mainPassCalls: post.sceneStats.calls,
+        textures: renderer.info.memory.textures,
+        geometries: renderer.info.memory.geometries,
+        programs: renderer.info.programs ? renderer.info.programs.length : 0,
+        jsHeapMB: mem,
         activeMirrors: world.mirrorSystem.telemetry.activePlanarGroups,
         mirrorTelemetry: { ...world.mirrorSystem.telemetry },
         top12: items.slice(0, 12)

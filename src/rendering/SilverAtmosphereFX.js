@@ -1,5 +1,23 @@
 import * as THREE from 'three';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
+import { GeometryCollector } from '../geometry/GeometryCollector.js';
+
+function addMergedFxGroup(parent, geomsWithMatrices, material, renderOrder = 3) {
+  const col = new GeometryCollector();
+  for (const { geom, matrix, disposeGeom = true } of geomsWithMatrices) {
+    col.add('fx', geom, matrix);
+    if (disposeGeom) geom.dispose();
+  }
+  const compiled = col.compile();
+  const merged = compiled.get('fx');
+  if (!merged) return null;
+  GeometryCollector.releaseGeometryCpuArrays(merged);
+  const mesh = new THREE.Mesh(merged, material);
+  mesh.renderOrder = renderOrder;
+  mesh.frustumCulled = true;
+  parent.add(mesh);
+  return mesh;
+}
 
 /**
  * Celestial Volumetric Silver Light-Shafts (天光云隙丁达尔银束) aligned strictly to CELESTIAL_SUN_DIR,
@@ -83,33 +101,39 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     { x: 22, y: 92, z: -592, rTop: 9.5, rBot: 24.0, h: 140 }    // North Citadel bastion grand stair shaft
   ];
 
+  const shaftItems = [];
+  const _fxDummy = new THREE.Object3D();
   for (const sc of shaftConfigs) {
-    const geom = new THREE.CylinderGeometry(sc.rTop, sc.rBot, sc.h, 24, 1, true);
-    const mesh = new THREE.Mesh(geom, shaftMat);
-    mesh.position.set(sc.x, sc.y, sc.z);
-    mesh.quaternion.copy(shaftQuat);
-    mesh.renderOrder = 3;
-    group.add(mesh);
+    const geom = new THREE.CylinderGeometry(sc.rTop, sc.rBot, sc.h, 16, 1, true);
+    _fxDummy.position.set(sc.x, sc.y, sc.z);
+    _fxDummy.quaternion.copy(shaftQuat);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    shaftItems.push({ geom, matrix: _fxDummy.matrix.clone() });
   }
+  addMergedFxGroup(group, shaftItems, shaftMat, 3);
 
   // 1B. Gossamer Foreground Diagonal Golden Sunbeam Ribbons grazing ABOVE the sunlit East balustrade (keeps cast floor shadows razor-sharp!)
   const grazeShaftMat = shaftMat.clone();
   grazeShaftMat.fragmentShader = shaftMat.fragmentShader
     .replace('smoothstep(14.0, 48.0, dist)', 'smoothstep(6.0, 14.0, dist)')
     .replace('* 0.27;', '* 0.105;');
+  const grazeItems = [];
+  const grazeBaseGeom = new THREE.CylinderGeometry(0.95, 2.05, 22.0, 14, 1, true);
   for (const [gx, gy, gz] of [
     [9.2, 9.4, 178.0],
     [8.8, 9.2, 168.0],
     [8.6, 9.0, 158.0],
     [8.4, 8.8, 148.5]
   ]) {
-    const gGeom = new THREE.CylinderGeometry(0.95, 2.05, 22.0, 18, 1, true);
-    const gMesh = new THREE.Mesh(gGeom, grazeShaftMat);
-    gMesh.position.set(gx, gy, gz);
-    gMesh.quaternion.copy(shaftQuat);
-    gMesh.renderOrder = 3;
-    group.add(gMesh);
+    _fxDummy.position.set(gx, gy, gz);
+    _fxDummy.quaternion.copy(shaftQuat);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    grazeItems.push({ geom: grazeBaseGeom, matrix: _fxDummy.matrix.clone(), disposeGeom: false });
   }
+  addMergedFxGroup(group, grazeItems, grazeShaftMat, 3);
+  grazeBaseGeom.dispose();
 
   // 1C. Radiant Axial Vanishing-Point Celestial Light-Mist Halo behind Receding Paifang Gates 3-4 (concept_user_20261219.png!)
   // Smoothly fades to ZERO when camera approaches within 50m so flying down the arcade & Danbi stairs stays 100% razor-crisp!
@@ -185,29 +209,29 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       }
     `
   });
+  const interGateItems = [];
   for (const [mz, mw, mh, my] of [
     [104.0, 26.0, 9.5, 7.6],
     [72.0, 28.0, 10.5, 8.0],
     [42.0, 32.0, 11.5, 8.8]
   ]) {
-    const mMesh = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), interGateMistMat);
-    mMesh.position.set(0.0, my, mz);
-    mMesh.renderOrder = 3;
-    group.add(mMesh);
+    _fxDummy.position.set(0.0, my, mz);
+    _fxDummy.rotation.set(0, 0, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    interGateItems.push({ geom: new THREE.PlaneGeometry(mw, mh), matrix: _fxDummy.matrix.clone() });
   }
+  addMergedFxGroup(group, interGateItems, interGateMistMat, 3);
 
-  // 1E. Poetic Drifting Ground-Hugging Inter-Building & Courtyard Mist Currents (庭院流岚 / 殿阁间云雾 — c50!)
-  // Soft domain-warped fBm backlit silver mist bands weaving between pavilions, bridges, pools & stairs:
-  // - Smooth Fresnel angle fade (ZERO hard quad edges from oblique angles!)
-  // - Clean near-camera dissolve (<22m -> 0.0) so walking through courtyards keeps foreground silver 100% razor-crisp!
-  // - Warm-ivory backlit Mie scatter toward CELESTIAL_SUN_DIR vs serene pearl-silver in shadow!
+  // 1E. Poetic Drifting Ground-Hugging Inter-Building & Courtyard Mist Currents (庭院流岚 / 殿阁间云雾 — c67 LUT + 1 draw call!)
   const courtyardMistMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uWeatherLUT: sharedUniforms.uWeatherLUT
     },
     vertexShader: `
       varying vec2 vUv;
@@ -227,30 +251,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vNormalW;
       uniform float uTime;
       uniform vec3 uSunDir;
-
-      float cmHash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-      float cmNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(cmHash(i), cmHash(i + vec2(1.0, 0.0)), u.x),
-          mix(cmHash(i + vec2(0.0, 1.0)), cmHash(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float cmFbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.52;
-        for (int i = 0; i < 4; i++) {
-          v += a * cmNoise(p);
-          p = p * 2.06 + vec2(7.3, 4.1);
-          a *= 0.48;
-        }
-        return v;
-      }
+      uniform sampler2D uWeatherLUT;
 
       void main() {
         vec3 toPos = vWorldPos - cameraPosition;
@@ -269,8 +270,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
         float yFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
         float drift = uTime * 0.065;
         vec2 p = vec2(vUv.x * 3.2 + vWorldPos.z * 0.018 + drift, vUv.y * 1.9 + vWorldPos.x * 0.015);
-        float warp = cmFbm(p * 0.8 - vec2(drift * 0.5, 0.0)) - 0.5;
-        float wisp = smoothstep(0.28, 0.82, cmFbm(p + vec2(warp * 0.9, warp * 0.4)));
+        float warp = texture2D(uWeatherLUT, (p * 0.8 - vec2(drift * 0.5, 0.0)) * 0.125).r - 0.5;
+        float wisp = smoothstep(0.28, 0.82, texture2D(uWeatherLUT, (p + vec2(warp * 0.9, warp * 0.4)) * 0.125).g);
 
         // Suppress mist slightly from ultra-high aerial flyovers so palaces stay clearly readable
         float aerialCalm = 1.0 - smoothstep(115.0, 175.0, cameraPosition.y) * 0.65;
@@ -325,13 +326,15 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     [0.0, 72.0, -634.0, 58.0, 13.5, 0.0],
     [0.0, 75.0, -686.0, 76.0, 17.5, 0.0]
   ];
+  const cmItems = [];
   for (const [mx, my, mz, mw, mh, mry] of courtyardMistPlacements) {
-    const cmMesh = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), courtyardMistMat);
-    cmMesh.position.set(mx, my, mz);
-    cmMesh.rotation.y = mry;
-    cmMesh.renderOrder = 3;
-    group.add(cmMesh);
+    _fxDummy.position.set(mx, my, mz);
+    _fxDummy.rotation.set(0, mry, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    cmItems.push({ geom: new THREE.PlaneGeometry(mw, mh), matrix: _fxDummy.matrix.clone() });
   }
+  addMergedFxGroup(group, cmItems, courtyardMistMat, 3);
 
   // 2. Slow Drifting Ethereal Silver-Pearl Dust Motes & Floating Mist-Light across walkable realms
   const moteCount = 1600;
@@ -409,11 +412,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vWorldPos;
       void main() {
         vUv = uv;
-        // Subtle natural outward parabolic arc near cliff spillway crest
-        vec3 p = position;
-        float drop = 1.0 - uv.y;
-        p.z += sin(drop * 1.35) * 0.85;
-        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vec4 wp = modelMatrix * vec4(position, 1.0);
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
@@ -519,31 +518,44 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     { x: 39.6, yTop: 65.8, z: -648.0, w: 5.8, h: 42.0, ry: Math.PI * 0.5 }
   ];
 
+  const wfItems = [];
+  const plumeItems = [];
   for (const wf of waterfallDefs) {
-    const geom = new THREE.PlaneGeometry(wf.w, wf.h, 2, 16);
-    const mesh = new THREE.Mesh(geom, waterfallMat);
-    mesh.position.set(wf.x, wf.yTop - wf.h * 0.5, wf.z);
-    mesh.rotation.y = wf.ry;
-    mesh.renderOrder = 3;
-    group.add(mesh);
+    const geom = new THREE.PlaneGeometry(wf.w, wf.h, 2, 12);
+    // Pre-bake exact outward parabolic spillway arc in local space before merging into 1 draw call!
+    const pA = geom.attributes.position;
+    const uA = geom.attributes.uv;
+    for (let i = 0; i < pA.count; i++) {
+      const drop = 1.0 - uA.getY(i);
+      pA.setZ(i, pA.getZ(i) + Math.sin(drop * 1.35) * 0.85);
+    }
+    geom.computeVertexNormals();
+    _fxDummy.position.set(wf.x, wf.yTop - wf.h * 0.5, wf.z);
+    _fxDummy.rotation.set(0, wf.ry, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    wfItems.push({ geom, matrix: _fxDummy.matrix.clone() });
 
     // Billowing horizontal base mist-plume disk where cascade meets cloud sea
-    const plume = new THREE.Mesh(new THREE.PlaneGeometry(wf.w * 2.5, wf.w * 2.5), plumeMat);
-    plume.rotation.x = -Math.PI * 0.5;
-    plume.position.set(wf.x + Math.sin(wf.ry) * 1.1, wf.yTop - wf.h + 2.2, wf.z + Math.cos(wf.ry) * 1.1);
-    plume.renderOrder = 3;
-    group.add(plume);
+    const pGeom = new THREE.PlaneGeometry(wf.w * 2.5, wf.w * 2.5);
+    _fxDummy.position.set(wf.x + Math.sin(wf.ry) * 1.1, wf.yTop - wf.h + 2.2, wf.z + Math.cos(wf.ry) * 1.1);
+    _fxDummy.rotation.set(-Math.PI * 0.5, 0, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    plumeItems.push({ geom: pGeom, matrix: _fxDummy.matrix.clone() });
   }
+  addMergedFxGroup(group, wfItems, waterfallMat, 3);
+  addMergedFxGroup(group, plumeItems, plumeMat, 3);
 
-  // 4. Ground-Hugging Courtyard & Inter-Building Drifting Mist Veils (地面游雾与殿间轻岚 — inspired by Black Myth: Wukong temples!)
-  // Skims softly 0.6m..2.8m over stone plazas, reflecting pools & chasm air to separate foreground/midground architecture with living depth!
+  // 4. Ground-Hugging Courtyard & Inter-Building Drifting Mist Veils (c67: pre-baked LUT + 1 merged draw call instead of 47!)
   const groundMistMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uWeatherLUT: sharedUniforms.uWeatherLUT
     },
     vertexShader: `
       varying vec2 vUv;
@@ -560,50 +572,30 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vWorldPos;
       uniform float uTime;
       uniform vec3 uSunDir;
-
-      float hashG(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noiseG(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hashG(i), hashG(i + vec2(1.0, 0.0)), u.x),
-          mix(hashG(i + vec2(0.0, 1.0)), hashG(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbmG(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 4; i++) {
-          v += a * noiseG(p);
-          p = m * p * 2.02 + vec2(4.1, 2.7);
-          a *= 0.5;
-        }
-        return v;
-      }
+      uniform sampler2D uWeatherLUT;
 
       void main() {
-        vec2 p = vWorldPos.xz * 0.030;
-        float drift = uTime * 0.048;
-        // Domain-warped curling courtyard & chasm mist currents with directional sunlight crest relief!
-        vec2 warp = vec2(fbmG(p * 0.7 + vec2(drift * 0.5, 2.1)), fbmG(p * 0.7 - vec2(1.9, drift * 0.4)));
-        vec2 pw = p + (warp - 0.5) * 0.72;
-        float n1 = fbmG(pw + vec2(drift, -drift * 0.55));
-        float n2 = fbmG(pw * 1.95 - vec2(drift * 0.7, drift * 0.85));
-        float nSun = fbmG(pw + vec2(drift, -drift * 0.55) + normalize(uSunDir.xz) * 0.14);
-        float wisp = smoothstep(0.32, 0.82, n1 * 0.64 + n2 * 0.36);
-
-        // Soft elliptical feather so zero rectangular plane borders ever show!
+        // Early-out radial & distance masks BEFORE any texture fetch!
         vec2 centered = (vUv - 0.5) * 2.0;
         float radial = smoothstep(1.0, 0.08, length(centered));
+        if (radial < 0.01) discard;
         float dist = length(cameraPosition - vWorldPos);
-        // Keep immediate underfoot paving crisp while 8..220m courtyard floors & chasm piers breathe with living mist;
-        // taper smoothly during high aerial flyovers (y>75m) so central palace roofs pierce crisply above valley mist rivers!
         float distMask = smoothstep(5.5, 19.0, dist) * (1.0 - smoothstep(200.0, 460.0, dist));
         float aerialTaper = 1.0 - smoothstep(75.0, 130.0, cameraPosition.y) * 0.62;
-        float alpha = wisp * radial * radial * distMask * aerialTaper * 0.16;
+        float baseMask = radial * radial * distMask * aerialTaper * 0.16;
+        if (baseMask < 0.004) discard;
+
+        vec2 p = vWorldPos.xz * 0.030;
+        float drift = uTime * 0.048;
+        vec2 warpUv = p * 0.0875 + vec2(drift * 0.0625, 0.26);
+        vec2 warp = texture2D(uWeatherLUT, warpUv).rg;
+        vec2 pw = p + (warp - 0.5) * 0.72;
+        float n1 = texture2D(uWeatherLUT, (pw + vec2(drift, -drift * 0.55)) * 0.125).r;
+        float n2 = texture2D(uWeatherLUT, (pw * 1.95 - vec2(drift * 0.7, drift * 0.85)) * 0.125).g;
+        float nSun = texture2D(uWeatherLUT, (pw + vec2(drift, -drift * 0.55) + normalize(uSunDir.xz) * 0.14) * 0.125).r;
+        float wisp = smoothstep(0.32, 0.82, n1 * 0.64 + n2 * 0.36);
+
+        float alpha = wisp * baseMask;
         if (alpha < 0.004) discard;
         float sunRelief = clamp(0.5 + (n1 - nSun) * 2.6, 0.0, 1.0);
         vec3 col = mix(vec3(0.76, 0.81, 0.88), vec3(0.98, 0.975, 0.965), clamp(n1 * 0.50 + sunRelief * 0.50, 0.0, 1.0));
@@ -658,23 +650,24 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     { x: -56, y: 18.2, z: -354, w: 72, d: 58, strata: 2 },
     { x: 56, y: 18.2, z: -354, w: 72, d: 58, strata: 2 }
   ];
+  const gmItems = [];
   for (const gm of groundMistDefs) {
     const gg = new THREE.PlaneGeometry(gm.w, gm.d, 1, 1);
     gg.rotateX(-Math.PI * 0.5);
-    const m1 = new THREE.Mesh(gg, groundMistMat);
-    m1.position.set(gm.x, gm.y, gm.z);
-    m1.renderOrder = 2;
-    group.add(m1);
+    _fxDummy.position.set(gm.x, gm.y, gm.z);
+    _fxDummy.rotation.set(0, 0, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    gmItems.push({ geom: gg, matrix: _fxDummy.matrix.clone() });
     if (gm.strata === 2) {
-      // Second soft vertical mist veil 1.85m above floor gives genuine volumetric air depth when walking!
       const gg2 = new THREE.PlaneGeometry(gm.w * 0.88, gm.d * 0.88, 1, 1);
       gg2.rotateX(-Math.PI * 0.5);
-      const m2 = new THREE.Mesh(gg2, groundMistMat);
-      m2.position.set(gm.x, gm.y + 1.85, gm.z);
-      m2.renderOrder = 2;
-      group.add(m2);
+      _fxDummy.position.set(gm.x, gm.y + 1.85, gm.z);
+      _fxDummy.updateMatrix();
+      gmItems.push({ geom: gg2, matrix: _fxDummy.matrix.clone() });
     }
   }
+  addMergedFxGroup(group, gmItems, groundMistMat, 2);
 
   // 5. Rising Temple Brazier Incense Smoke Plumes (宝鼎袅袅青烟 — Black Myth: Wukong sacred courtyard touch!)
   const incenseMat = new THREE.ShaderMaterial({
@@ -738,27 +731,30 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     // Outer Curated Sanctuary Braziers (exact West Labyrinth & East Citadel brazier coordinates!)
     [-266.2, 26.9, -110.2], [-266.2, 26.9, -137.8], [278.0, 27.0, -110.0], [278.0, 27.0, -138.0]
   ];
-  const smokeGeom = new THREE.PlaneGeometry(2.6, 7.2, 2, 10);
+  const smokeGeom = new THREE.PlaneGeometry(2.6, 7.2, 2, 8);
+  const smokeItems = [];
   for (const [bx, by, bz] of brazierSmokeCoords) {
     // Crossed billboard pair so rising incense reads volumetrically from every horizontal angle!
     for (const ry of [0.35, 1.92]) {
-      const sm = new THREE.Mesh(smokeGeom, incenseMat);
-      sm.position.set(bx, by + 3.4, bz);
-      sm.rotation.y = ry;
-      sm.renderOrder = 3;
-      group.add(sm);
+      _fxDummy.position.set(bx, by + 3.4, bz);
+      _fxDummy.rotation.set(0, ry, 0);
+      _fxDummy.scale.set(1, 1, 1);
+      _fxDummy.updateMatrix();
+      smokeItems.push({ geom: smokeGeom, matrix: _fxDummy.matrix.clone(), disposeGeom: false });
     }
   }
+  addMergedFxGroup(group, smokeItems, incenseMat, 3);
+  smokeGeom.dispose();
 
-  // 6. Rising Mountain-Gorge & Bridge-Pier Vertical Mist Plumes (穿峡涌岚 — Black Myth: Wukong / Huangshan cliff mist!)
-  // Grazing-angle Fresnel-faded curved mist curtains rising organically around chasm piers & granite crags (ZERO hard plane edges!)
+  // 6. Rising Mountain-Gorge & Bridge-Pier Vertical Mist Plumes (c67: pre-baked LUT + 1 merged draw call!)
   const chasmPlumeMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uWeatherLUT: sharedUniforms.uWeatherLUT
     },
     vertexShader: `
       varying vec2 vUv;
@@ -778,49 +774,26 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vNormalW;
       uniform float uTime;
       uniform vec3 uSunDir;
-
-      float hashP(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-      float noiseP(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hashP(i), hashP(i + vec2(1.0, 0.0)), u.x),
-          mix(hashP(i + vec2(0.0, 1.0)), hashP(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
-      float fbmP(vec2 p) {
-        float v = 0.0;
-        float a = 0.52;
-        mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
-        for (int i = 0; i < 3; i++) {
-          v += a * noiseP(p);
-          p = m * p * 2.04 + vec2(3.7, 1.9);
-          a *= 0.48;
-        }
-        return v;
-      }
+      uniform sampler2D uWeatherLUT;
 
       void main() {
         vec3 toCam = cameraPosition - vWorldPos;
         float dist = length(toCam);
+        float distFade = smoothstep(14.0, 42.0, dist) * (1.0 - smoothstep(260.0, 540.0, dist));
+        if (distFade < 0.005) discard;
         vec3 viewDir = toCam / max(dist, 0.001);
-        // Grazing-angle fade prevents any plane edge-on card line during continuous camera panning!
         float angleFade = smoothstep(0.16, 0.58, abs(dot(vNormalW, viewDir)));
         vec2 uvDrift = vec2(vUv.x * 2.3 + uTime * 0.022 + vWorldPos.x * 0.008, vUv.y * 1.8 - uTime * 0.042);
-        float n1 = fbmP(uvDrift);
-        float n2 = noiseP(uvDrift * 2.4 - vec2(uTime * 0.03, uTime * 0.02));
+        float n1 = texture2D(uWeatherLUT, uvDrift * 0.125).r;
+        float n2 = texture2D(uWeatherLUT, (uvDrift * 2.4 - vec2(uTime * 0.03, uTime * 0.02)) * 0.0625).b;
         float billow = smoothstep(0.30, 0.84, n1 * 0.72 + n2 * 0.28);
 
         float edgeX = smoothstep(0.0, 0.32, vUv.x) * smoothstep(1.0, 0.68, vUv.x);
         float edgeY = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.24, vUv.y);
-        float distFade = smoothstep(14.0, 42.0, dist) * (1.0 - smoothstep(260.0, 540.0, dist));
         float aerialFade = 1.0 - smoothstep(82.0, 132.0, cameraPosition.y) * 0.68;
 
         float alpha = billow * edgeX * edgeY * angleFade * distFade * aerialFade * 0.14;
         if (alpha < 0.005) discard;
-        // Soft sunlit pearl mist crest vs cool silver-slate gorge shadow
         float crest = clamp(vUv.y * 0.55 + n1 * 0.45, 0.0, 1.0);
         vec3 col = mix(vec3(0.76, 0.80, 0.85), vec3(0.955, 0.968, 0.985), crest);
         gl_FragColor = vec4(col, alpha);
@@ -829,7 +802,6 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   });
 
   const chasmPlumeDefs = [
-    // Focused high-impact gorge mist curtains hugging Rainbow Sky-Bridges, East/West Gorge Bridges & North Citadel Cliffs!
     { x: 0, y: 6.5, z: -108, w: 38, h: 15, ry: 0.16 },
     { x: 0, y: 8.5, z: -158, w: 40, h: 16, ry: -0.16 },
     { x: -152, y: 12.0, z: -124, w: 36, h: 17, ry: 0.75 },
@@ -841,8 +813,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     { x: -46, y: 52.0, z: -612, w: 42, h: 24, ry: 0.78 },
     { x: 46, y: 52.0, z: -612, w: 42, h: 24, ry: -0.78 }
   ];
+  const cpItems = [];
   for (const cp of chasmPlumeDefs) {
-    // Gently curved arc segment so rising mist hugs chasm cliffs volumetrically
     const pg = new THREE.PlaneGeometry(cp.w, cp.h, 6, 2);
     const posAttr = pg.attributes.position;
     for (let i = 0; i < posAttr.count; i++) {
@@ -850,12 +822,13 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       posAttr.setZ(i, (1.0 - u * u) * 3.8);
     }
     pg.computeVertexNormals();
-    const pm = new THREE.Mesh(pg, chasmPlumeMat);
-    pm.position.set(cp.x, cp.y, cp.z);
-    pm.rotation.y = cp.ry;
-    pm.renderOrder = 3;
-    group.add(pm);
+    _fxDummy.position.set(cp.x, cp.y, cp.z);
+    _fxDummy.rotation.set(0, cp.ry, 0);
+    _fxDummy.scale.set(1, 1, 1);
+    _fxDummy.updateMatrix();
+    cpItems.push({ geom: pg, matrix: _fxDummy.matrix.clone() });
   }
+  addMergedFxGroup(group, cpItems, chasmPlumeMat, 3);
 
   // 7. Distant Gliding Monochrome Silver-Ink Celestial Cranes (仙鹤掠云 — single-draw-call GPU animated flocks!)
   // Adds subtle serene living Shanshui scale high above the cloud-sea chasms & mountain gorges at near-zero GPU cost.

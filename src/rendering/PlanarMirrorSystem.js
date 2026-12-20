@@ -679,10 +679,10 @@ export class PlanarMirrorSystem {
     reflCam.lookAt(this._target);
     reflCam.far = camera.far;
     reflCam.near = camera.near;
-    // c66 Live Guard-Band Homography Margin (+12% FOV on live non-sheen renders):
-    // Gives +6% angular margin on all 4 edges so edge-touching mirrors stay cached across ~5 deg of continuous head-turning
+    // c67 Live Guard-Band Homography Margin (+14% FOV on live non-sheen renders):
+    // Gives +7% angular margin on all 4 edges so edge-touching mirrors stay cached across ~6 deg of continuous head-turning
     // with 0.000px geometric parallax error (exact matching projectionMatrix stored in worldTexMat)!
-    const effectiveFov = useGuardBand && !group.isSheenGlaze ? Math.min(camera.fov * 1.12, 84) : camera.fov;
+    const effectiveFov = useGuardBand && !group.isSheenGlaze ? Math.min(camera.fov * 1.14, 86) : camera.fov;
     reflCam.fov = effectiveFov;
     reflCam.aspect = camera.aspect;
     reflCam.updateMatrixWorld();
@@ -955,7 +955,7 @@ export class PlanarMirrorSystem {
       const sheenNeedsRender =
         syncAll ||
         !sheenCacheOk ||
-        this._frame - this._sheenSlot.lastRenderedFrame >= 24;
+        this._frame - this._sheenSlot.lastRenderedFrame >= 45;
       if (sheenNeedsRender) {
         this._sheenSlot.ownerGroup = sg;
         if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true)) renderedPasses++;
@@ -990,9 +990,11 @@ export class PlanarMirrorSystem {
       }
 
       if (this.maxLivePassesPerFrame !== null) {
-        // Strict live spike cap (P1/P2): prioritize newly-entered highest-rank mirrors first, then dirty highest-rank / stalest!
+        // Strict live spike cap: prioritize newly-entered highest-rank mirrors first, then dirty highest-rank / stalest!
+        // When a shadow map rebuild already fired this frame, skip peripheral mirror renders to eliminate combined frame spikes!
         const combined = [...newlyQueue, ...dirtyQueue];
-        const remain = Math.max(0, this.maxLivePassesPerFrame - renderedPasses);
+        const budget = shadowBusy ? (combined.length > 0 && (activeRankMap.get(combined[0]) ?? 99) === 0 ? 1 : 0) : this.maxLivePassesPerFrame;
+        const remain = Math.max(0, budget - renderedPasses);
         for (let k = 0; k < combined.length && toRender.length < remain; k++) {
           toRender.push(combined[k]);
         }
@@ -1017,8 +1019,8 @@ export class PlanarMirrorSystem {
         }
       }
 
-      // Gentle background cloud-drift refresh on 1 oldest clean cached mirror every 12 frames when GPU is otherwise idle on mirrors!
-      if (toRender.length === 0 && renderedPasses === 0 && cleanCached.length > 0 && this._frame % 12 === 0) {
+      // Gentle background cloud-drift refresh on 1 oldest clean cached mirror every 30 frames when GPU is otherwise idle on mirrors!
+      if (toRender.length === 0 && renderedPasses === 0 && cleanCached.length > 0 && this._frame % 30 === 0) {
         cleanCached.sort((a, b) => a.assignedSlot.lastRenderedFrame - b.assignedSlot.lastRenderedFrame);
         toRender.push(cleanCached[0]);
         homographyCacheHits = Math.max(0, homographyCacheHits - 1);

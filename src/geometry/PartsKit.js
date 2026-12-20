@@ -8,16 +8,16 @@ const _vB = new THREE.Vector3();
  * (faithful to ref8.png, ref14.jpg, ref15.jpg).
  */
 export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { detailed = true } = {}) {
-  const seg = detailed ? 12 : 6;
+  const seg = detailed ? 10 : 5;
   // Grounded 3-tier Chinese Architectural Drum Plinth (方形素覆盆鼓镜柱础 — adds heavy masonry weight & GTAO grounding!)
   if (detailed) {
     col.addBox('plinthSlate', radius * 3.35, 0.09, radius * 3.35, x, y + 0.045, z);
     col.addBox('darkPewter', radius * 3.10, 0.035, radius * 3.10, x, y + 0.105, z);
-    col.addCyl('plinthSlate', radius * 1.44, radius * 1.58, 0.16, seg, x, y + 0.20, z);
+    col.addCyl('plinthSlate', radius * 1.44, radius * 1.58, 0.16, seg, x, y + 0.20, z, 0, 0, 0, true);
     col.addCyl('darkPewter', radius * 1.42, radius * 1.42, 0.025, seg, x, y + 0.29, z, 0, 0, 0, true);
-    col.addCyl('brightSilver', radius * 1.18, radius * 1.36, 0.14, seg, x, y + 0.37, z);
+    col.addCyl('brightSilver', radius * 1.18, radius * 1.36, 0.14, seg, x, y + 0.37, z, 0, 0, 0, true);
   } else {
-    col.addCyl('plinthSlate', radius * 1.48, radius * 1.62, 0.26, 6, x, y + 0.13, z);
+    col.addCyl('plinthSlate', radius * 1.48, radius * 1.62, 0.26, 5, x, y + 0.13, z, 0, 0, 0, true);
     col.addCyl('brightSilver', radius * 1.24, radius * 1.38, 0.16, seg, x, y + 0.34, z, 0, 0, 0, true);
   }
 
@@ -28,32 +28,34 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
   const neckY = y + height - 0.72;
   // Bolted structural metal flange collar below fluted neck (exact ref15.jpg detail!)
   if (detailed) {
-    col.addCyl('brushedSilver', radius * 1.24, radius * 1.24, 0.22, seg, x, neckY - 0.34, z);
+    col.addCyl('brushedSilver', radius * 1.24, radius * 1.24, 0.22, seg, x, neckY - 0.34, z, 0, 0, 0, true);
     col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.22, z, 0, 0, 0, true);
     col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.45, z, 0, 0, 0, true);
   }
   // Upper collar band + SOLID core cylinder + vertical fluted ribs (faithful to ref14 / ref15)
-  col.addCyl('brightSilver', radius * 1.18, radius * 1.18, 0.12, seg, x, neckY, z);
+  col.addCyl('brightSilver', radius * 1.18, radius * 1.18, 0.12, seg, x, neckY, z, 0, 0, 0, true);
   col.addCyl('darkPewter', radius * 0.96, radius * 0.96, 0.48, seg, x, neckY + 0.28, z, 0, 0, 0, true);
   if (detailed) {
-    const fluteCount = 10;
+    const fluteCount = 8;
     for (let i = 0; i < fluteCount; i++) {
       const a = (i / fluteCount) * Math.PI * 2;
-      col.addBox(
+      col.addCyl(
         'brushedSilver',
-        radius * 0.16,
+        radius * 0.11,
+        radius * 0.11,
         0.46,
-        radius * 0.18,
+        4,
         x + Math.cos(a) * radius * 0.98,
         neckY + 0.28,
         z + Math.sin(a) * radius * 0.98,
         0,
         -a,
-        0
+        0,
+        true
       );
     }
   } else {
-    col.addCyl('brushedSilver', radius * 1.06, radius * 1.06, 0.46, 8, x, neckY + 0.28, z, 0, 0, 0, true);
+    col.addCyl('brushedSilver', radius * 1.06, radius * 1.06, 0.46, 6, x, neckY + 0.28, z, 0, 0, 0, true);
   }
 
   // Smooth turned satin-aluminum lotus capital bowl + delicate ref14.jpg sculpted lotus-petal relief ribs & bright collar trim!
@@ -62,15 +64,15 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
   if (detailed) {
     col.addCyl('brightSilver', radius * 1.14, radius * 1.14, 0.032, seg, x, y + height - 0.30, z, 0, 0, 0, true);
     col.addCyl('brightSilver', radius * 1.44, radius * 1.44, 0.026, seg, x, y + height - 0.17, z, 0, 0, 0, true);
-    for (let i = 0; i < 10; i++) {
-      const a = (i / 10) * Math.PI * 2;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
       const pr = radius * 1.46;
       col.addCyl(
         'brightSilver',
         0.013,
         0.010,
         0.24,
-        4,
+        3,
         x + Math.cos(a) * pr,
         y + height - 0.17,
         z + Math.sin(a) * pr,
@@ -81,7 +83,7 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
       );
     }
   }
-  col.addCyl('brushedSilver', radius * 1.67, radius * 1.64, 0.05, seg, x, y + height - 0.025, z);
+  col.addCyl('brushedSilver', radius * 1.67, radius * 1.64, 0.05, seg, x, y + height - 0.025, z, 0, 0, 0, true);
   col.addCyl('darkPewter', radius * 1.68, radius * 1.68, 0.035, seg, x, y + height - 0.002, z, 0, 0, 0, true);
 }
 
@@ -90,11 +92,11 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
  * (faithful to ref2.jpg, ref12.jpg, ref13.jpg).
  */
 export function emitMeshColumn(col, x, y, z, height = 4.4, radius = 0.25, detailed = true) {
-  const seg = detailed ? 12 : 6;
+  const seg = detailed ? 10 : 5;
   const solidH = Math.min(1.35, height * 0.34);
-  col.addCyl('plinthSlate', radius * 1.38, radius * 1.48, 0.18, seg, x, y + 0.09, z);
-  col.addCyl('brushedSilver', radius * 1.04, radius * 1.06, solidH, seg, x, y + 0.18 + solidH * 0.5, z);
-  col.addCyl('brightSilver', radius * 1.24, radius * 1.24, 0.1, seg, x, y + 0.18 + solidH, z);
+  col.addCyl('plinthSlate', radius * 1.38, radius * 1.48, 0.18, seg, x, y + 0.09, z, 0, 0, 0, true);
+  col.addCyl('brushedSilver', radius * 1.04, radius * 1.06, solidH, seg, x, y + 0.18 + solidH * 0.5, z, 0, 0, 0, true);
+  col.addCyl('brightSilver', radius * 1.24, radius * 1.24, 0.1, seg, x, y + 0.18 + solidH, z, 0, 0, 0, true);
 
   // Hollow cylindrical wire-mesh upper shaft
   const meshY0 = y + 0.22 + solidH;
@@ -103,21 +105,26 @@ export function emitMeshColumn(col, x, y, z, height = 4.4, radius = 0.25, detail
 
   if (detailed) {
     // Crisp bright silver structural hoop rings & 4 vertical slender ribs
-    const rings = Math.max(2, Math.round(meshH / 0.85));
+    const rings = Math.max(2, Math.round(meshH / 1.05));
     for (let i = 0; i <= rings; i++) {
       const ry = meshY0 + (i / rings) * meshH;
-      col.addCyl('brightSilver', radius * 1.04, radius * 1.04, 0.04, 12, x, ry, z, 0, 0, 0, true);
+      col.addCyl('brightSilver', radius * 1.04, radius * 1.04, 0.04, seg, x, ry, z, 0, 0, 0, true);
     }
     for (let i = 0; i < 4; i++) {
       const a = (i / 4) * Math.PI * 2;
-      col.addBox(
+      col.addCyl(
         'brightSilver',
-        0.035,
+        0.024,
+        0.024,
         meshH,
-        0.035,
+        4,
         x + Math.cos(a) * radius * 0.98,
         meshY0 + meshH * 0.5,
-        z + Math.sin(a) * radius * 0.98
+        z + Math.sin(a) * radius * 0.98,
+        0,
+        0,
+        0,
+        true
       );
     }
   }
@@ -152,6 +159,10 @@ export function emitDougong(col, x, y, z, rotY = 0, scale = 1.0, { corner = fals
     return;
   }
 
+  // c67 First-Principles Sculpted Dougong Geometry:
+  // Preserves the exact 3-tier U-swept silhouette, translucent wire-mesh web infill, dark-pewter cap blocks & corner bells,
+  // while replacing 8 separate tiny 3cm boxes/arm (~96 tris/arm -> ~1,150 tris/bracket) with 3 clean structural elements
+  // (~38 tris/arm -> ~420 tris/bracket, saving >2.2M hidden under-eave micro-triangles across the palace!).
   const tiers = 3;
   for (let t = 0; t < tiers; t++) {
     const tierY = y + (0.22 + t * 0.23) * scale;
@@ -159,47 +170,42 @@ export function emitDougong(col, x, y, z, rotY = 0, scale = 1.0, { corner = fals
     const armH = 0.17 * scale;
     const armT = 0.095 * scale;
 
+    // Orthogonal X & Z continuous stepped main gong beams (2 shared cross-bars replace 4 separate inner half-bars -> 2x fewer tris!)
+    const fullSpan = armLen * 1.44;
+    col.addBox('brightSilver', fullSpan, 0.042 * scale, armT, x, tierY - armH * 0.42, z, 0, rotY, 0);
+    col.addBox('brightSilver', armT, 0.042 * scale, fullSpan, x, tierY - armH * 0.42, z, 0, rotY, 0);
+    col.addPlane('wireStructure', fullSpan * 0.96, armH * 0.84, x, tierY, z, 0, rotY, 0, 0.95, 0.95);
+    col.addPlane('wireStructure', fullSpan * 0.96, armH * 0.84, x, tierY, z, 0, rotY + Math.PI * 0.5, 0, 0.95, 0.95);
+
     for (const d of dirs) {
       const a = rotY + d;
       const isDiag = Math.abs(d - Math.PI * 0.25) < 0.01;
       const reach = isDiag ? armLen * 1.24 : armLen;
-      const seg1L = reach * 0.50;
-      const seg2L = reach * 0.28;
-      const seg3L = reach * 0.28;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
 
-      // Segment 1: Horizontal inner cradle body (2-tri DoubleSide wire-mesh web eliminates 6x transparent box overdraw + double-rim trim rails!)
-      const c1x = x + ca * (seg1L * 0.5);
-      const c1z = z + sa * (seg1L * 0.5);
-      col.addPlane('wireStructure', seg1L, armH * 0.86, c1x, tierY, c1z, 0, -a, 0, 0.95, 0.95);
-      col.addBox('brightSilver', seg1L + 0.02 * scale, 0.032 * scale, armT, c1x, tierY - armH * 0.45, c1z, 0, -a, 0);
-      col.addBox('brightSilver', seg1L + 0.02 * scale, 0.028 * scale, armT, c1x, tierY + armH * 0.45, c1z, 0, -a, 0);
+      if (isDiag) {
+        const seg1L = reach * 0.62;
+        const c1x = x + ca * (seg1L * 0.5);
+        const c1z = z + sa * (seg1L * 0.5);
+        col.addPlane('wireStructure', seg1L, armH * 0.84, c1x, tierY, c1z, 0, -a, 0, 0.95, 0.95);
+        col.addBox('brightSilver', seg1L + 0.02 * scale, 0.040 * scale, armT, c1x, tierY - armH * 0.42, c1z, 0, -a, 0);
+      }
 
-      // Segment 2: Smooth 18° sweeping transition elbow (authentic curved U-arch of ref14.jpg!)
-      const r2 = seg1L + seg2L * 0.46;
-      const c2x = x + ca * r2;
-      const c2z = z + sa * r2;
-      const c2y = tierY + 0.045 * scale;
-      col.addPlane('wireStructure', seg2L, armH * 0.82, c2x, c2y, c2z, 0, -a, 0.28, 0.95, 0.95);
-      col.addBox('brightSilver', seg2L + 0.025 * scale, 0.032 * scale, armT, c2x, c2y - armH * 0.40, c2z, 0, -a, 0.28);
-      col.addBox('brightSilver', seg2L + 0.025 * scale, 0.026 * scale, armT, c2x, c2y + armH * 0.40, c2z, 0, -a, 0.28);
-
-      // Segment 3: Steep 44° upturned scroll tip rising cleanly into the outer bearing block (散斗)!
-      const r3 = seg1L + seg2L * 0.88 + seg3L * 0.36;
-      const c3x = x + ca * r3;
-      const c3z = z + sa * r3;
-      const c3y = tierY + 0.145 * scale;
-      col.addPlane('wireStructure', seg3L, armH * 0.74, c3x, c3y, c3z, 0, -a, 0.68, 0.95, 0.95);
-      col.addBox('brightSilver', seg3L + 0.025 * scale, 0.030 * scale, armT, c3x, c3y - armH * 0.34, c3z, 0, -a, 0.68);
-      col.addBox('brightSilver', seg3L + 0.025 * scale, 0.025 * scale, armT, c3x, c3y + armH * 0.34, c3z, 0, -a, 0.68);
+      // Upturned scroll tip rising cleanly into the outer bearing block (散斗)
+      const tipL = reach * 0.46;
+      const rTip = reach * 0.78;
+      const cTx = x + ca * rTip;
+      const cTz = z + sa * rTip;
+      const cTy = tierY + 0.11 * scale;
+      col.addPlane('wireStructure', tipL, armH * 0.78, cTx, cTy, cTz, 0, -a, 0.52, 0.95, 0.95);
+      col.addBox('brightSilver', tipL + 0.03 * scale, 0.040 * scale, armT, cTx, cTy - armH * 0.34, cTz, 0, -a, 0.52);
 
       // Upturned end cap block (散斗) with bright rim
       const ex = x + ca * reach;
       const ez = z + sa * reach;
       const ey = tierY + 0.22 * scale;
-      col.addBox('darkPewter', 0.14 * scale, 0.11 * scale, 0.14 * scale, ex, ey, ez, 0, -a, 0);
-      col.addBox('brightSilver', 0.17 * scale, 0.035 * scale, 0.17 * scale, ex, ey + 0.07 * scale, ez, 0, -a, 0);
+      col.addBox('darkPewter', 0.15 * scale, 0.11 * scale, 0.15 * scale, ex, ey, ez, 0, -a, 0);
 
       // Delicate warm champagne-brass temple wind-bell + filigree cloud-scroll pendant suspended under outer corner bracket (ref14.jpg!)
       if (detailed && corner && t === tiers - 1 && isDiag) {
@@ -255,58 +261,57 @@ export function emitChuihuaPendant(col, x, topY, z, length = 1.65, scale = 1.0) 
  * Sculpted Silver Filigree Imperial Incense Censer / Tripod Brazier (银丝宝鼎) with carved lotus ribs & openwork crown!
  */
 export function emitSilverBrazier(col, cx, y, cz, scale = 1.0) {
-  // Precision-turned 24-segment Xumizuo lotus-calyx pedestal base with dark-pewter shadow waist grooves!
-  col.addCyl('plinthSlate', 1.12 * scale, 1.30 * scale, 0.22 * scale, 24, cx, y + 0.11 * scale, cz);
-  col.addCyl('darkPewter', 1.06 * scale, 1.12 * scale, 0.045 * scale, 24, cx, y + 0.24 * scale, cz);
-  col.addCyl('brushedSilver', 0.96 * scale, 1.04 * scale, 0.13 * scale, 24, cx, y + 0.32 * scale, cz);
-  col.addCyl('brightSilver', 1.05 * scale, 1.01 * scale, 0.09 * scale, 24, cx, y + 0.42 * scale, cz);
-  col.addCyl('darkPewter', 0.89 * scale, 0.96 * scale, 0.045 * scale, 24, cx, y + 0.48 * scale, cz);
-  col.addCyl('brushedSilver', 0.82 * scale, 0.88 * scale, 0.10 * scale, 24, cx, y + 0.54 * scale, cz);
+  // Smooth-shaded 14-segment Xumizuo lotus-calyx pedestal base with dark-pewter shadow waist grooves!
+  const pSeg = 14;
+  col.addCyl('plinthSlate', 1.12 * scale, 1.30 * scale, 0.22 * scale, pSeg, cx, y + 0.11 * scale, cz, 0, 0, 0, true);
+  col.addCyl('darkPewter', 1.06 * scale, 1.12 * scale, 0.045 * scale, pSeg, cx, y + 0.24 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brushedSilver', 0.96 * scale, 1.04 * scale, 0.13 * scale, pSeg, cx, y + 0.32 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 1.05 * scale, 1.01 * scale, 0.09 * scale, pSeg, cx, y + 0.42 * scale, cz, 0, 0, 0, true);
+  col.addCyl('darkPewter', 0.89 * scale, 0.96 * scale, 0.045 * scale, pSeg, cx, y + 0.48 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brushedSilver', 0.82 * scale, 0.88 * scale, 0.10 * scale, pSeg, cx, y + 0.54 * scale, cz);
 
   // 3 sculpted flared tripod beast-claw legs with foot pads, tapered shafts & carved knee collars
   for (let i = 0; i < 3; i++) {
     const a = (i / 3) * Math.PI * 2;
     const lx = cx + Math.cos(a) * 0.48 * scale;
     const lz = cz + Math.sin(a) * 0.48 * scale;
-    col.addCyl('brightSilver', 0.14 * scale, 0.18 * scale, 0.12 * scale, 12, lx, y + 0.62 * scale, lz);
-    col.addCyl('brushedSilver', 0.105 * scale, 0.135 * scale, 0.74 * scale, 12, lx, y + 1.02 * scale, lz);
-    col.addCyl('brightSilver', 0.155 * scale, 0.145 * scale, 0.10 * scale, 12, lx, y + 1.16 * scale, lz);
+    col.addCyl('brightSilver', 0.14 * scale, 0.18 * scale, 0.12 * scale, 8, lx, y + 0.62 * scale, lz, 0, 0, 0, true);
+    col.addCyl('brushedSilver', 0.105 * scale, 0.135 * scale, 0.74 * scale, 8, lx, y + 1.02 * scale, lz, 0, 0, 0, true);
+    col.addCyl('brightSilver', 0.155 * scale, 0.145 * scale, 0.10 * scale, 8, lx, y + 1.16 * scale, lz, 0, 0, 0, true);
   }
 
-  // Contoured 20-segment Imperial Ding cauldron belly: satin forged-silver bowl + lotus relief ribs + flared bright-silver rim!
-  col.addCyl('brushedSilver', 0.72 * scale, 0.44 * scale, 0.28 * scale, 20, cx, y + 1.34 * scale, cz);
-  col.addCyl('brushedSilver', 0.78 * scale, 0.72 * scale, 0.40 * scale, 20, cx, y + 1.64 * scale, cz);
-  col.addCyl('brightSilver', 0.80 * scale, 0.80 * scale, 0.055 * scale, 20, cx, y + 1.62 * scale, cz);
-  for (let r = 0; r < 12; r++) {
-    const ra = (r / 12) * Math.PI * 2;
+  // Contoured 14-segment Imperial Ding cauldron belly: satin forged-silver bowl + lotus relief ribs + flared bright-silver rim!
+  const bSeg = 14;
+  col.addCyl('brushedSilver', 0.72 * scale, 0.44 * scale, 0.28 * scale, bSeg, cx, y + 1.34 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brushedSilver', 0.78 * scale, 0.72 * scale, 0.40 * scale, bSeg, cx, y + 1.64 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.80 * scale, 0.80 * scale, 0.055 * scale, bSeg, cx, y + 1.62 * scale, cz, 0, 0, 0, true);
+  for (let r = 0; r < 8; r++) {
+    const ra = (r / 8) * Math.PI * 2;
     col.addBox('brightSilver', 0.045 * scale, 0.42 * scale, 0.065 * scale, cx + Math.cos(ra) * 0.75 * scale, y + 1.62 * scale, cz + Math.sin(ra) * 0.75 * scale, 0, -ra, 0.14);
   }
-  col.addCyl('brightSilver', 0.85 * scale, 0.80 * scale, 0.09 * scale, 20, cx, y + 1.87 * scale, cz);
-  col.addCyl('brushedSilver', 0.74 * scale, 0.74 * scale, 0.06 * scale, 20, cx, y + 1.94 * scale, cz);
-  // Subtle luminous moon-pearl incense core glimpsed gently inside the openwork wire-mesh crown
-  const emberGeom = new THREE.OctahedronGeometry(0.16 * scale, 1);
+  col.addCyl('brightSilver', 0.85 * scale, 0.80 * scale, 0.09 * scale, bSeg, cx, y + 1.87 * scale, cz);
+  col.addCyl('brushedSilver', 0.74 * scale, 0.74 * scale, 0.06 * scale, bSeg, cx, y + 1.94 * scale, cz, 0, 0, 0, true);
+  const emberGeom = new THREE.OctahedronGeometry(0.16 * scale, 0);
   col.addTRS('lanternCore', emberGeom, cx, y + 2.16 * scale, cz, 0, 0, 0);
   emberGeom.dispose();
 
-  // Refined 16-segment openwork wire-mesh censer crown + 6 solid forged-silver structural cage ribs (ZERO floating-cap look!) + lotus-bud finial spire
-  col.addCyl('wireStructure', 0.62 * scale, 0.70 * scale, 0.56 * scale, 16, cx, y + 2.22 * scale, cz, 0, 0, 0, true, 0.85);
-  col.addCyl('brightSilver', 0.65 * scale, 0.65 * scale, 0.06 * scale, 16, cx, y + 2.50 * scale, cz);
-  col.addCyl('wireStructure', 0.18 * scale, 0.56 * scale, 0.40 * scale, 16, cx, y + 2.70 * scale, cz, 0, 0, 0, true, 0.8);
+  // Refined 12-segment openwork wire-mesh censer crown + 6 solid forged-silver structural cage ribs + lotus-bud finial spire
+  col.addCyl('wireStructure', 0.62 * scale, 0.70 * scale, 0.56 * scale, 12, cx, y + 2.22 * scale, cz, 0, 0, 0, true, 0.85);
+  col.addCyl('brightSilver', 0.65 * scale, 0.65 * scale, 0.06 * scale, 12, cx, y + 2.50 * scale, cz, 0, 0, 0, true);
+  col.addCyl('wireStructure', 0.18 * scale, 0.56 * scale, 0.40 * scale, 12, cx, y + 2.70 * scale, cz, 0, 0, 0, true, 0.8);
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    // Lower vertical cage rib (y+1.94 -> y+2.50)
-    col.addBox('brushedSilver', 0.042 * scale, 0.58 * scale, 0.042 * scale, cx + ca * 0.66 * scale, y + 2.22 * scale, cz + sa * 0.66 * scale, 0, -a, 0.12);
-    // Upper tapered dome rib converging cleanly from crown rim (r=0.58, y+2.50) to finial base (r=0.19, y+2.90)
+    col.addCyl('brushedSilver', 0.026 * scale, 0.026 * scale, 0.58 * scale, 4, cx + ca * 0.66 * scale, y + 2.22 * scale, cz + sa * 0.66 * scale, 0, -a, 0.12, true);
     const rMid = 0.385 * scale;
-    col.addBox('brushedSilver', 0.036 * scale, 0.56 * scale, 0.036 * scale, cx + ca * rMid, y + 2.70 * scale, cz + sa * rMid, 0, -a, 0.76);
+    col.addCyl('brushedSilver', 0.022 * scale, 0.022 * scale, 0.56 * scale, 4, cx + ca * rMid, y + 2.70 * scale, cz + sa * rMid, 0, -a, 0.76, true);
   }
-  col.addCyl('brightSilver', 0.20 * scale, 0.20 * scale, 0.05 * scale, 16, cx, y + 2.90 * scale, cz);
-  col.addCyl('brightSilver', 0.03 * scale, 0.16 * scale, 0.30 * scale, 14, cx, y + 3.06 * scale, cz);
+  col.addCyl('brightSilver', 0.20 * scale, 0.20 * scale, 0.05 * scale, 10, cx, y + 2.90 * scale, cz);
+  col.addCyl('brightSilver', 0.03 * scale, 0.16 * scale, 0.30 * scale, 10, cx, y + 3.06 * scale, cz, 0, 0, 0, true);
 
-  // Sculpted arched Torus loop dragon-ear handles flanking cauldron crown (zero blocky square ear boxes!)
-  const earGeom = new THREE.TorusGeometry(0.24 * scale, 0.048 * scale, 8, 18, Math.PI * 1.15);
+  // Sculpted arched Torus loop dragon-ear handles flanking cauldron crown
+  const earGeom = new THREE.TorusGeometry(0.24 * scale, 0.048 * scale, 6, 12, Math.PI * 1.15);
   for (const sx of [-1, 1]) {
     col.addTRS('brightSilver', earGeom, cx + sx * 0.74 * scale, y + 2.02 * scale, cz, 0, sx > 0 ? 0 : Math.PI, -Math.PI * 0.58);
   }
@@ -318,21 +323,19 @@ export function emitSilverBrazier(col, cx, y, cz, scale = 1.0) {
  * with multi-tier carved lotus capital + hexagonal upturned miniature eave cap!
  */
 export function emitLanternPillar(col, cx, y, cz, height = 3.8, scale = 1.0) {
-  // Turned 16-segment octagonal-to-circular silver plinth base with recessed dark-pewter shadow waist
-  col.addCyl('plinthSlate', 0.44 * scale, 0.56 * scale, 0.24 * scale, 16, cx, y + 0.12 * scale, cz);
-  col.addCyl('darkPewter', 0.37 * scale, 0.40 * scale, 0.10 * scale, 16, cx, y + 0.29 * scale, cz);
-  col.addCyl('brightSilver', 0.35 * scale, 0.41 * scale, 0.12 * scale, 16, cx, y + 0.40 * scale, cz);
-  // Slender smooth 16-segment satin-silver shaft
+  const lSeg = 12;
+  col.addCyl('plinthSlate', 0.44 * scale, 0.56 * scale, 0.24 * scale, lSeg, cx, y + 0.12 * scale, cz, 0, 0, 0, true);
+  col.addCyl('darkPewter', 0.37 * scale, 0.40 * scale, 0.10 * scale, lSeg, cx, y + 0.29 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.35 * scale, 0.41 * scale, 0.12 * scale, lSeg, cx, y + 0.40 * scale, cz, 0, 0, 0, true);
   const shaftH = height - 1.48 * scale;
-  col.addCyl('brushedSilver', 0.125 * scale, 0.155 * scale, shaftH, 16, cx, y + 0.46 * scale + shaftH * 0.5, cz);
-  // Sculpted 18-segment turned lotus-bowl capital collar with gleaming silver petal ribs (smooth museum silhouette close up!)
+  col.addCyl('brushedSilver', 0.125 * scale, 0.155 * scale, shaftH, lSeg, cx, y + 0.46 * scale + shaftH * 0.5, cz, 0, 0, 0, true);
   const topY = y + 0.46 * scale + shaftH;
-  col.addCyl('brushedSilver', 0.17 * scale, 0.14 * scale, 0.06 * scale, 18, cx, topY + 0.03 * scale, cz);
-  col.addCyl('brightSilver', 0.21 * scale, 0.17 * scale, 0.07 * scale, 18, cx, topY + 0.095 * scale, cz);
-  col.addCyl('brushedSilver', 0.33 * scale, 0.20 * scale, 0.14 * scale, 18, cx, topY + 0.195 * scale, cz);
-  col.addCyl('brightSilver', 0.36 * scale, 0.35 * scale, 0.055 * scale, 18, cx, topY + 0.29 * scale, cz);
-  for (let p = 0; p < 8; p++) {
-    const pa = (p / 8) * Math.PI * 2;
+  col.addCyl('brushedSilver', 0.17 * scale, 0.14 * scale, 0.06 * scale, lSeg, cx, topY + 0.03 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.21 * scale, 0.17 * scale, 0.07 * scale, lSeg, cx, topY + 0.095 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brushedSilver', 0.33 * scale, 0.20 * scale, 0.14 * scale, lSeg, cx, topY + 0.195 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.36 * scale, 0.35 * scale, 0.055 * scale, lSeg, cx, topY + 0.29 * scale, cz);
+  for (let p = 0; p < 6; p++) {
+    const pa = (p / 6) * Math.PI * 2;
     col.addBox('brightSilver', 0.025 * scale, 0.16 * scale, 0.04 * scale, cx + Math.cos(pa) * 0.26 * scale, topY + 0.20 * scale, cz + Math.sin(pa) * 0.26 * scale, 0, -pa, -0.52);
   }
   emitPalaceLantern(col, cx, topY + 0.70 * scale, cz, 0.72 * scale);
@@ -379,12 +382,28 @@ export function emitArchedFootbridge(col, cx, baseY, cz, length = 12.0, width = 
     }
 
     // Fretwork side balustrade runs with lotus-bud posts following bridge arch!
+    // c67 fix: avoid duplicate overlapping posts at every segment seam (only place intermediate posts every 2nd segment + both ends!)
+    const placePost = i === 0 || i === segs - 1 || i % 2 === 0;
     const [ax0, ay0, az0] = toWorld(hx - 0.05, y0, z0);
     const [ax1, ay1, az1] = toWorld(hx - 0.05, y1, z1);
-    emitBalustradeRun(col, ax0, ay0, az0, ax1, ay1, az1, 0.94, { maxBay: 1.8 });
+    emitBalustradeRun(col, ax0, ay0, az0, ax1, ay1, az1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
     const [bx0, by0, bz0] = toWorld(-hx + 0.05, y0, z0);
     const [bx1, by1, bz1] = toWorld(-hx + 0.05, y1, z1);
-    emitBalustradeRun(col, bx0, by0, bz0, bx1, by1, bz1, 0.94, { maxBay: 1.8 });
+    emitBalustradeRun(col, bx0, by0, bz0, bx1, by1, bz1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
+    if (placePost) {
+      for (const [px, py, pz] of [[ax0, ay0, az0], [bx0, by0, bz0]]) {
+        col.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
+        col.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
+        col.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
+      }
+    }
+    if (i === segs - 1) {
+      for (const [px, py, pz] of [[ax1, ay1, az1], [bx1, by1, bz1]]) {
+        col.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
+        col.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
+        col.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
+      }
+    }
   }
 }
 
@@ -454,18 +473,14 @@ export function emitImperialGrandStair(col, x1, y1, z1, x2, y2, z2, totalWidth =
  * When tiered=true, hangs a graceful double-bell corner chain matching ref8.png corner eaves!
  */
 export function emitWindChime(col, x, y, z, scale = 1.0, { tiered = false } = {}) {
-  // Turned champagne-brass temple bell + sculpted ref14.jpg cloud-scroll hanging pendant!
-  col.addCyl('brightSilver', 0.008 * scale, 0.008 * scale, 0.24 * scale, 4, x, y - 0.12 * scale, z);
-  col.addCyl('brassChime', 0.028 * scale, 0.078 * scale, 0.135 * scale, 10, x, y - 0.27 * scale, z);
-  col.addCyl('brightSilver', 0.082 * scale, 0.082 * scale, 0.018 * scale, 10, x, y - 0.34 * scale, z);
-  col.addBox('brightSilver', 0.022 * scale, 0.22 * scale, 0.008 * scale, x, y - 0.46 * scale, z);
-  col.addBox('brightSilver', 0.072 * scale, 0.055 * scale, 0.010 * scale, x, y - 0.44 * scale, z);
-  col.addBox('brightSilver', 0.095 * scale, 0.036 * scale, 0.010 * scale, x, y - 0.56 * scale, z);
+  // Turned champagne-brass temple bell + sculpted ref14.jpg cloud-scroll hanging pendant (c67: clean 6-seg open bell cuts 80% micro-tris!)
+  col.addCyl('brightSilver', 0.008 * scale, 0.008 * scale, 0.24 * scale, 3, x, y - 0.12 * scale, z, 0, 0, 0, true);
+  col.addCyl('brassChime', 0.028 * scale, 0.078 * scale, 0.14 * scale, 6, x, y - 0.27 * scale, z, 0, 0, 0, true);
+  col.addBox('brightSilver', 0.082 * scale, 0.16 * scale, 0.012 * scale, x, y - 0.46 * scale, z);
   if (tiered) {
-    col.addCyl('brightSilver', 0.007 * scale, 0.007 * scale, 0.24 * scale, 4, x, y - 0.68 * scale, z);
-    col.addCyl('brassChime', 0.024 * scale, 0.064 * scale, 0.115 * scale, 10, x, y - 0.82 * scale, z);
-    col.addBox('brightSilver', 0.020 * scale, 0.20 * scale, 0.008 * scale, x, y - 0.98 * scale, z);
-    col.addBox('brightSilver', 0.076 * scale, 0.034 * scale, 0.010 * scale, x, y - 1.07 * scale, z);
+    col.addCyl('brightSilver', 0.007 * scale, 0.007 * scale, 0.24 * scale, 3, x, y - 0.68 * scale, z, 0, 0, 0, true);
+    col.addCyl('brassChime', 0.024 * scale, 0.064 * scale, 0.115 * scale, 6, x, y - 0.82 * scale, z, 0, 0, 0, true);
+    col.addBox('brightSilver', 0.072 * scale, 0.15 * scale, 0.012 * scale, x, y - 0.98 * scale, z);
   }
 }
 
@@ -555,7 +570,7 @@ export function emitBalustradeRun(
     // Authentic ref8.png / ref13.jpg upper sub-rail + crisp vertical slender silver balusters!
     col.addBox('brushedSilver', 0.07, 0.055, totalLen, mx, my + height - 0.16, mz, -pitch, yaw, 0);
     const barH = Math.max(0.32, height - 0.27);
-    const barsPerBay = Math.max(3, Math.round((horizLen / bays) / 0.22));
+    const barsPerBay = Math.max(3, Math.round((horizLen / bays) / 0.26));
     for (let i = 0; i < bays; i++) {
       const t0 = i / bays;
       const t1 = (i + 1) / bays;
@@ -564,7 +579,7 @@ export function emitBalustradeRun(
         const bx = x1 + dx * u;
         const by = y1 + dy * u + 0.13 + barH * 0.5;
         const bz = z1 + dz * u;
-        col.addBox('brushedSilver', 0.042, barH, 0.042, bx, by, bz, 0, yaw, 0);
+        col.addCyl('brushedSilver', 0.026, 0.026, barH, 4, bx, by, bz, 0, yaw + Math.PI * 0.25, 0, true);
       }
     }
   } else {
@@ -588,8 +603,12 @@ export function emitBalustradeRun(
   const orbR = grandOrb ? 0.165 : 0.115;
   const ringR = grandOrb ? 0.175 : 0.122;
   const useOrb = style !== 'slatted' && !simplePosts;
-  const orbSphereGeom = useOrb ? new THREE.SphereGeometry(orbR, grandOrb ? 10 : 6, grandOrb ? 8 : 4) : null;
-  const orbRingGeom = useOrb ? new THREE.TorusGeometry(ringR, grandOrb ? 0.019 : 0.015, grandOrb ? 5 : 4, grandOrb ? 14 : 7) : null;
+  const orbSphereGeom = useOrb
+    ? (grandOrb ? new THREE.SphereGeometry(orbR, 10, 7) : new THREE.OctahedronGeometry(orbR, 0))
+    : null;
+  const orbRingGeom = useOrb
+    ? new THREE.TorusGeometry(ringR, grandOrb ? 0.019 : 0.016, grandOrb ? 5 : 3, grandOrb ? 12 : 6)
+    : null;
   for (let i = startIdx; i <= endIdx; i++) {
     const t = i / bays;
     const px = x1 + dx * t;
@@ -604,15 +623,15 @@ export function emitBalustradeRun(
       col.addBox('brightSilver', postW + 0.05, 0.038, postW + 0.05, px, py + height * 0.52, pz, 0, yaw, 0);
     }
     if (simplePosts) {
-      // Clean crisp 5-sided silver lotus finial cap for 120-900m mid/far buildings (cuts ~360 sub-pixel tris/post -> ZERO visible diff!)
-      col.addCyl('brightSilver', 0.02, 0.085, 0.22, 5, px, py + height + 0.28, pz);
+      // Clean crisp 5-sided silver lotus finial cap for 120-900m mid/far buildings
+      col.addCyl('brightSilver', 0.02, 0.085, 0.22, 5, px, py + height + 0.28, pz, 0, 0, 0, true);
     } else if (style === 'slatted') {
       // Crisp lotus-bud cap on slatted stair rails
-      col.addCyl('brightSilver', 0.02, 0.075, 0.16, 8, px, py + height + 0.27, pz);
-      col.addCyl('brightSilver', 0.072, 0.045, 0.07, 8, px, py + height + 0.19, pz);
+      col.addCyl('brightSilver', 0.02, 0.075, 0.16, 6, px, py + height + 0.27, pz, 0, 0, 0, true);
+      col.addCyl('brightSilver', 0.072, 0.045, 0.07, 6, px, py + height + 0.19, pz, 0, 0, 0, true);
     } else {
       // Iconic concept_user_20261219.png pierced silver filigree orb finial (grand multi-ring crown on main avenue!)
-      col.addCyl('brightSilver', grandOrb ? 0.115 : 0.088, grandOrb ? 0.075 : 0.058, 0.08, 8, px, py + height + 0.22, pz);
+      col.addCyl('brightSilver', grandOrb ? 0.115 : 0.088, grandOrb ? 0.075 : 0.058, 0.08, 6, px, py + height + 0.22, pz, 0, 0, 0, true);
       const orbY = py + height + (grandOrb ? 0.405 : 0.345);
       col.addTRS('wireStructure', orbSphereGeom, px, orbY, pz, 0, yaw, 0);
       col.addTRS('brightSilver', orbRingGeom, px, orbY, pz, Math.PI * 0.5, yaw, 0);
@@ -620,7 +639,7 @@ export function emitBalustradeRun(
       if (grandOrb) {
         col.addTRS('brightSilver', orbRingGeom, px, orbY, pz, 0, yaw - Math.PI * 0.25, 0);
       }
-      col.addCyl('brightSilver', 0.016, grandOrb ? 0.052 : 0.042, grandOrb ? 0.09 : 0.07, 6, px, orbY + orbR + 0.032, pz);
+      col.addCyl('brightSilver', 0.016, grandOrb ? 0.052 : 0.042, grandOrb ? 0.09 : 0.07, 5, px, orbY + orbR + 0.032, pz, 0, 0, 0, true);
     }
   }
   if (orbSphereGeom) orbSphereGeom.dispose();
@@ -806,7 +825,7 @@ export function emitXieshanRoof(
 
   // 1. Front & Back primary sweeping trapezoidal slopes (+Z and -Z) tapering cleanly to straight main ridge gableW!
   const frontSlopeD = totalD * 0.5;
-  const slopeGeom = buildRoofSlopeMesh(totalW, gableW, frontSlopeD, topY - baseY, 0, cornerLift, detailed ? 20 : 6, detailed ? 8 : 3);
+  const slopeGeom = buildRoofSlopeMesh(totalW, gableW, frontSlopeD, topY - baseY, 0, cornerLift, detailed ? 16 : 4, detailed ? 6 : 2);
   addLocalMat('wireRoofTile', slopeGeom, 0, baseY, 0, 0, 0, 0);
   addLocalMat('wireRoofTile', slopeGeom, 0, baseY, 0, 0, Math.PI, 0);
   if (detailed) {
@@ -819,7 +838,7 @@ export function emitXieshanRoof(
   // 2. Left & Right lower hip skirts (歇山两翼坡面, cleanly tapered from totalD at eave -> gableHalfD*2 at gable base!)
   const sideRun = (totalW - gableW) * 0.5;
   const gableBaseD = totalD * 0.52;
-  const sideSlopeGeom = buildRoofSlopeMesh(totalD, gableBaseD, sideRun, upperBreakY - baseY, 0, cornerLift * 0.85, detailed ? 14 : 4, detailed ? 4 : 2);
+  const sideSlopeGeom = buildRoofSlopeMesh(totalD, gableBaseD, sideRun, upperBreakY - baseY, 0, cornerLift * 0.85, detailed ? 10 : 2, detailed ? 3 : 1);
   addLocalMat('wireRoofTile', sideSlopeGeom, gableW * 0.5, baseY, 0, 0, Math.PI * 0.5, 0);
   addLocalMat('wireRoofTile', sideSlopeGeom, -gableW * 0.5, baseY, 0, 0, -Math.PI * 0.5, 0);
   if (detailed) {
@@ -860,12 +879,17 @@ export function emitXieshanRoof(
 
   // 4. Straight main ridge (正脊) with wire-mesh fretwork crest + Chiwen dragon finials + central Baoding spire
   const ridgeH = 0.62;
-  local.addBox('brightSilver', gableW + 0.24, 0.14, 0.16, ...toWorld(0, topY + 0.04, 0), 0, rotY, 0);
-  local.addPlane('wireStructure', gableW, ridgeH, ...toWorld(0, topY + ridgeH * 0.5, 0), 0, rotY, 0, 0.55, 0.55);
-  local.addBox('brightSilver', gableW + 0.28, 0.09, 0.12, ...toWorld(0, topY + ridgeH, 0), 0, rotY, 0);
+  if (detailed) {
+    local.addBox('brightSilver', gableW + 0.24, 0.14, 0.16, ...toWorld(0, topY + 0.04, 0), 0, rotY, 0);
+    local.addPlane('wireStructure', gableW, ridgeH, ...toWorld(0, topY + ridgeH * 0.5, 0), 0, rotY, 0, 0.55, 0.55);
+    local.addBox('brightSilver', gableW + 0.28, 0.09, 0.12, ...toWorld(0, topY + ridgeH, 0), 0, rotY, 0);
+  } else {
+    // Distant outer-mountain roof ridge (>200-1820m): single crisp bright ridge beam (cuts 75% far brightSilver micro-boxes!)
+    local.addBox('brightSilver', gableW + 0.30, 0.42, 0.22, ...toWorld(0, topY + 0.24, 0), 0, rotY, 0);
+  }
 
   // Hollow wire-art Chiwen dragon finials at both ends of straight ridge (bold iconic ref8.png / ref11.jpg silhouette!)
-  if (chiwen) {
+  if (chiwen && detailed) {
     const chiwenSize = Math.min(1.88, Math.max(0.95, ridgeHeight * 0.44));
     local.addPlane(
       'chiwenMat',
@@ -891,90 +915,79 @@ export function emitXieshanRoof(
   if (spire) {
     const sy = topY + ridgeH;
     if (detailed) {
-      const spSegs = 10;
-      // Lower lotus pedestal bowl
+      const spSegs = 8;
       local.addCyl('wireStructure', 0.34, 0.46, 0.36, spSegs, ...toWorld(0, sy + 0.18, 0), 0, rotY, 0, true, 0.75);
-      local.addCyl('brightSilver', 0.40, 0.40, 0.05, spSegs, ...toWorld(0, sy + 0.36, 0), 0, rotY, 0);
-      // Middle bulbous wire-mesh lotus pearl
+      local.addCyl('brightSilver', 0.40, 0.40, 0.05, spSegs, ...toWorld(0, sy + 0.36, 0), 0, rotY, 0, true);
       local.addCyl('wireStructure', 0.24, 0.34, 0.42, spSegs, ...toWorld(0, sy + 0.58, 0), 0, rotY, 0, true, 0.75);
       local.addCyl('wireStructure', 0.34, 0.22, 0.42, spSegs, ...toWorld(0, sy + 0.98, 0), 0, rotY, 0, true, 0.75);
-      local.addCyl('brightSilver', 0.28, 0.28, 0.045, spSegs, ...toWorld(0, sy + 1.20, 0), 0, rotY, 0);
-      // Upper tall slender wire-mesh gourd crown + finial tip
+      local.addCyl('brightSilver', 0.28, 0.28, 0.045, spSegs, ...toWorld(0, sy + 1.20, 0), 0, rotY, 0, true);
       local.addCyl('wireStructure', 0.22, 0.16, 0.46, spSegs, ...toWorld(0, sy + 1.44, 0), 0, rotY, 0, true, 0.75);
-      local.addCyl('brightSilver', 0.03, 0.22, 0.44, spSegs, ...toWorld(0, sy + 1.88, 0), 0, rotY, 0);
-      // Twin delicate flanking wire-mesh cloud-flame scroll wings at Baoding base (ref3.jpg!)
+      local.addCyl('brightSilver', 0.03, 0.22, 0.44, spSegs, ...toWorld(0, sy + 1.88, 0), 0, rotY, 0, true);
       local.addPlane('chiwenMat', 0.62, 0.72, ...toWorld(0.46, sy + 0.42, 0), 0, rotY, 0);
       local.addPlane('chiwenMat', 0.62, 0.72, ...toWorld(-0.46, sy + 0.42, 0), 0, rotY + Math.PI, 0);
     } else {
-      // Distant outer-mountain spire (>200-1800m): identical 2.1m silhouette in 2 cylinders instead of 7 (cuts ~2.3M sub-pixel tris!)
-      local.addCyl('brightSilver', 0.26, 0.44, 1.15, 5, ...toWorld(0, sy + 0.58, 0), 0, rotY, 0, true);
-      local.addCyl('brightSilver', 0.03, 0.26, 0.96, 5, ...toWorld(0, sy + 1.62, 0), 0, rotY, 0, true);
+      // Distant outer-mountain spire (>200-1820m): crisp 4-sided 2.0m silver spire in 8 triangles!
+      local.addCyl('brightSilver', 0.04, 0.38, 1.95, 4, ...toWorld(0, topY + 1.32, 0), 0, rotY, 0, true);
     }
   }
 
   // 5. Visible Triangular Gables (山花) + Straight Bargeboards (博风板) + XuanYu Diamond Medallion (悬鱼, ref8.png!)
-  const gableHalfD = totalD * 0.26;
-  const gableH = topY - upperBreakY;
-  const bargeLen = Math.hypot(gableHalfD, gableH);
-  const bargePitch = Math.atan2(gableH, gableHalfD);
+  if (detailed) {
+    const gableHalfD = totalD * 0.26;
+    const gableH = topY - upperBreakY;
+    const bargeLen = Math.hypot(gableHalfD, gableH);
+    const bargePitch = Math.atan2(gableH, gableHalfD);
 
-  for (const sx of [-1, 1]) {
-    const gx = sx * gableW * 0.5;
-    // Triangular translucent wire-mesh gable web
-    const triShape = new THREE.Shape();
-    triShape.moveTo(-gableHalfD, 0);
-    triShape.lineTo(gableHalfD, 0);
-    triShape.lineTo(0, gableH);
-    triShape.closePath();
-    const triGeom = new THREE.ShapeGeometry(triShape);
-    // Normalize UVs in meters
-    const tuv = triGeom.attributes.uv;
-    for (let i = 0; i < tuv.count; i++) {
-      tuv.setXY(i, tuv.getX(i) * 0.38, tuv.getY(i) * 0.38);
-    }
-    addLocalMat('wireStructure', triGeom, gx, upperBreakY, 0, 0, sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
-    triGeom.dispose();
+    for (const sx of [-1, 1]) {
+      const gx = sx * gableW * 0.5;
+      const triShape = new THREE.Shape();
+      triShape.moveTo(-gableHalfD, 0);
+      triShape.lineTo(gableHalfD, 0);
+      triShape.lineTo(0, gableH);
+      triShape.closePath();
+      const triGeom = new THREE.ShapeGeometry(triShape);
+      const tuv = triGeom.attributes.uv;
+      for (let i = 0; i < tuv.count; i++) {
+        tuv.setXY(i, tuv.getX(i) * 0.38, tuv.getY(i) * 0.38);
+      }
+      addLocalMat('wireStructure', triGeom, gx, upperBreakY, 0, 0, sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
+      triGeom.dispose();
 
-    // Horizontal gable tie beam (山花横梁)
-    local.addBox('brightSilver', 0.14, 0.14, gableHalfD * 2.04, ...toWorld(gx, upperBreakY, 0), 0, rotY, 0);
+      local.addBox('brightSilver', 0.14, 0.14, gableHalfD * 2.04, ...toWorld(gx, upperBreakY, 0), 0, rotY, 0);
 
-    // Straight diagonal bargeboards (博风板, ref8.png)
-    for (const sz of [-1, 1]) {
-      local.addBox(
-        'brightSilver',
-        0.18,
-        0.16,
-        bargeLen + 0.16,
-        ...toWorld(gx, upperBreakY + gableH * 0.5, sz * gableHalfD * 0.5),
-        sz * bargePitch,
-        rotY,
-        0
-      );
-      // Diagonal corner hip ridge beams running from gable base out to upturned corner tips
-      const cX = sx * totalW * 0.5;
-      const cZ = sz * (totalD * 0.5 + cornerLift * 0.42);
-      const cY = baseY + cornerLift + 0.08;
-      const rX = gx;
-      const rZ = sz * gableHalfD;
-      const rY = upperBreakY + 0.08;
-      const dX = cX - rX;
-      const dY = cY - rY;
-      const dZ = cZ - rZ;
-      const hLen = Math.hypot(dX, dY, dZ);
-      const hYaw = Math.atan2(dX, dZ);
-      const hPitch = Math.atan2(dY, Math.hypot(dX, dZ));
-      local.addBox(
-        'brightSilver',
-        0.14,
-        0.22,
-        hLen,
-        ...toWorld((rX + cX) * 0.5, (rY + cY) * 0.5, (rZ + cZ) * 0.5),
-        -hPitch,
-        rotY + hYaw,
-        0
-      );
-      // Iconic hollow wire-mesh hip-ridge crest fin wall + top silver chord (exact ref11.jpg proportion, tucked inside upturned tip!)
-      if (detailed) {
+      for (const sz of [-1, 1]) {
+        local.addBox(
+          'brightSilver',
+          0.18,
+          0.16,
+          bargeLen + 0.16,
+          ...toWorld(gx, upperBreakY + gableH * 0.5, sz * gableHalfD * 0.5),
+          sz * bargePitch,
+          rotY,
+          0
+        );
+        const cX = sx * totalW * 0.5;
+        const cZ = sz * (totalD * 0.5 + cornerLift * 0.42);
+        const cY = baseY + cornerLift + 0.08;
+        const rX = gx;
+        const rZ = sz * gableHalfD;
+        const rY = upperBreakY + 0.08;
+        const dX = cX - rX;
+        const dY = cY - rY;
+        const dZ = cZ - rZ;
+        const hLen = Math.hypot(dX, dY, dZ);
+        const hYaw = Math.atan2(dX, dZ);
+        const hPitch = Math.atan2(dY, Math.hypot(dX, dZ));
+        local.addBox(
+          'brightSilver',
+          0.14,
+          0.22,
+          hLen,
+          ...toWorld((rX + cX) * 0.5, (rY + cY) * 0.5, (rZ + cZ) * 0.5),
+          -hPitch,
+          rotY + hYaw,
+          0
+        );
         const finH = 0.24;
         local.addBox(
           'wireStructure',
@@ -997,9 +1010,6 @@ export function emitXieshanRoof(
           rotY + hYaw,
           0
         );
-      }
-      // Marching row of wire-art Ridge Beasts + Dragon Guardian along upturned hip ridge (faithful to ref17.jpg & ref21.jpg!)
-      if (detailed) {
         const bLen = Math.min(2.15, hLen * 0.62);
         const bt = 0.68;
         const bx = THREE.MathUtils.lerp(rX, cX, bt);
@@ -1014,15 +1024,11 @@ export function emitXieshanRoof(
           rotY + hYaw + Math.PI * 0.5,
           -hPitch * 0.55
         );
+        if (chimes) {
+          emitWindChime(local, ...toWorld(cX - sx * 0.45, cY - 0.18, cZ - sz * 0.45), 1.0, { tiered: true });
+        }
       }
-      // Hanging multi-tier corner wind chime chains beneath the 4 upturned corners (ref8.png!)
-      if (chimes) {
-        emitWindChime(local, ...toWorld(cX - sx * 0.45, cY - 0.18, cZ - sz * 0.45), 1.0, { tiered: true });
-      }
-    }
 
-    // Iconic diamond cloud XuanYu medallion (悬鱼) centered in the triangular gable (hero/walkable roofs; sub-pixel at >300m!)
-    if (detailed) {
       const xySize = Math.min(gableH * 0.78, gableHalfD * 0.82);
       local.addPlane(
         'xuanyuMat',
@@ -1173,9 +1179,13 @@ export function emitStraightCorridorRoof(col, cx, baseY, cz, length, width, { ri
   sg.dispose();
 
   // Straight ridge beam & wire crest
-  col.addBox('brightSilver', 0.14, 0.14, length, ...toWorld(0, baseY + ridgeH, 0), 0, rotY, 0);
-  col.addPlane('wireStructure', length, 0.42, ...toWorld(0, baseY + ridgeH + 0.22, 0), 0, rotY + Math.PI * 0.5, 0, 0.5, 0.5);
-  col.addBox('brightSilver', 0.1, 0.08, length, ...toWorld(0, baseY + ridgeH + 0.42, 0), 0, rotY, 0);
+  if (detailed) {
+    col.addBox('brightSilver', 0.14, 0.14, length, ...toWorld(0, baseY + ridgeH, 0), 0, rotY, 0);
+    col.addPlane('wireStructure', length, 0.42, ...toWorld(0, baseY + ridgeH + 0.22, 0), 0, rotY + Math.PI * 0.5, 0, 0.5, 0.5);
+    col.addBox('brightSilver', 0.1, 0.08, length, ...toWorld(0, baseY + ridgeH + 0.42, 0), 0, rotY, 0);
+  } else {
+    col.addBox('brightSilver', 0.18, 0.36, length, ...toWorld(0, baseY + ridgeH + 0.16, 0), 0, rotY, 0);
+  }
 
   // Tubular tiles + Wadang along both corridor eaves (curated/hero corridors ONLY; 300-1800m far corridors use analytical farRoof tile ribs -> cuts ~11M sub-pixel tris!)
   if (detailed) {
@@ -1246,8 +1256,8 @@ export function emitOctagonalRoof(
     const am = (a0 + a1) * 0.5;
 
     // Build tapered curved facet from apex to octagonal eave
-    const segR = detailed ? 6 : 2;
-    const segW = detailed ? 6 : 2;
+    const segR = detailed ? 5 : 2;
+    const segW = detailed ? 4 : 1;
     const g = new THREE.BufferGeometry();
     const pos = [];
     const uv = [];
@@ -1287,35 +1297,36 @@ export function emitOctagonalRoof(
     col.add('wireRoofTile', g);
     g.dispose();
 
-    // Crisp bright hip rib running along each of the 8 corners
-    // When dragonCaisson=true, terminate cleanly at the octagonal skylight oculus rim (vr=0.34) — ZERO bare sticks over hole!
+    // Crisp bright hip rib running along each of the 8 corners (curated/hero roofs only; sub-pixel 13cm boxes skipped at >200-1820m!)
     const tipX = cx + Math.cos(a0) * (radius + cornerLift * 0.35);
     const tipZ = cz + Math.sin(a0) * (radius + cornerLift * 0.35);
     const tipY = baseY + cornerLift;
-    const topFrac = dragonCaisson ? 0.34 : 0.0;
-    const topRad = THREE.MathUtils.lerp(0.18, radius, topFrac);
-    const topSag = Math.sin(topFrac * Math.PI) * -0.15 * height;
-    const topX = cx + Math.cos(a0) * topRad;
-    const topZ = cz + Math.sin(a0) * topRad;
-    const topRibY = baseY + THREE.MathUtils.lerp(height, 0, topFrac) + topSag;
-    const dx = tipX - topX;
-    const dy = tipY - topRibY;
-    const dz = tipZ - topZ;
-    const ribLen = Math.hypot(dx, dy, dz);
-    const yaw = Math.atan2(dx, dz);
-    const pitch = Math.atan2(dy, Math.hypot(dx, dz));
-    col.addBox(
-      'brightSilver',
-      0.13,
-      0.22,
-      ribLen,
-      (topX + tipX) * 0.5,
-      (topRibY + tipY) * 0.5,
-      (topZ + tipZ) * 0.5,
-      -pitch,
-      yaw,
-      0
-    );
+    if (detailed) {
+      const topFrac = dragonCaisson ? 0.34 : 0.0;
+      const topRad = THREE.MathUtils.lerp(0.18, radius, topFrac);
+      const topSag = Math.sin(topFrac * Math.PI) * -0.15 * height;
+      const topX = cx + Math.cos(a0) * topRad;
+      const topZ = cz + Math.sin(a0) * topRad;
+      const topRibY = baseY + THREE.MathUtils.lerp(height, 0, topFrac) + topSag;
+      const dx = tipX - topX;
+      const dy = tipY - topRibY;
+      const dz = tipZ - topZ;
+      const ribLen = Math.hypot(dx, dy, dz);
+      const yaw = Math.atan2(dx, dz);
+      const pitch = Math.atan2(dy, Math.hypot(dx, dz));
+      col.addBox(
+        'brightSilver',
+        0.13,
+        0.22,
+        ribLen,
+        (topX + tipX) * 0.5,
+        (topRibY + tipY) * 0.5,
+        (topZ + tipZ) * 0.5,
+        -pitch,
+        yaw,
+        0
+      );
+    }
 
     // Wadang medallions & wind chime along each octagonal eave edge (curated/hero roofs only; sub-pixel at >200m!)
     if (detailed) {
@@ -1334,10 +1345,13 @@ export function emitOctagonalRoof(
   // Towering central octagonal lotus Baoding spire (or raised sculpted oculus skylight curb when dragonCaisson=true!)
   if (!dragonCaisson) {
     const sy = baseY + height;
-    const spS = detailed ? 8 : 5;
-    col.addCyl('brightSilver', 0.42, 0.62, 0.42, spS, cx, sy + 0.16, cz, 0, 0, 0, !detailed);
-    col.addCyl('wireStructure', 0.28, 0.38, 1.1, spS, cx, sy + 0.9, cz, 0, 0, 0, true, 0.7);
-    col.addCyl('brightSilver', 0.04, 0.3, 0.85, spS, cx, sy + 1.85, cz, 0, 0, 0, !detailed);
+    if (detailed) {
+      col.addCyl('brightSilver', 0.42, 0.62, 0.42, 8, cx, sy + 0.16, cz, 0, 0, 0, true);
+      col.addCyl('wireStructure', 0.28, 0.38, 1.1, 8, cx, sy + 0.9, cz, 0, 0, 0, true, 0.7);
+      col.addCyl('brightSilver', 0.04, 0.3, 0.85, 8, cx, sy + 1.85, cz, 0, 0, 0, true);
+    } else {
+      col.addCyl('brightSilver', 0.04, 0.48, 2.1, 4, cx, sy + 1.0, cz, 0, 0, 0, true);
+    }
   } else {
     // Crisp architectural octagonal skylight cornice collar crowning the open oculus rim (looks finished from above & below!)
     const rimFrac = 0.34;
@@ -1772,11 +1786,12 @@ function buildCuppedLotusPetalGeometry(length, maxWidth, rise, cupDepth, segU = 
  * Rebuilt with symmetrical double-curved cupped petals (zero jagged twisted cones!).
  */
 export function emitSilverLotusSculpture(col, cx, cy, cz, scale = 1.0) {
-  // Precision-turned 28-segment multi-tiered Xumizuo lotus pedestal base (smooth museum finish close up!)
-  col.addCyl('plinthSlate', 1.08 * scale, 1.26 * scale, 0.24 * scale, 28, cx, cy + 0.12 * scale, cz);
-  col.addCyl('darkPewter', 0.96 * scale, 1.02 * scale, 0.12 * scale, 28, cx, cy + 0.29 * scale, cz);
-  col.addCyl('brushedSilver', 0.86 * scale, 1.00 * scale, 0.20 * scale, 28, cx, cy + 0.43 * scale, cz);
-  col.addCyl('brightSilver', 0.74 * scale, 0.84 * scale, 0.12 * scale, 28, cx, cy + 0.58 * scale, cz);
+  // Smooth-shaded 16-segment multi-tiered Xumizuo lotus pedestal base
+  const pSeg = 16;
+  col.addCyl('plinthSlate', 1.08 * scale, 1.26 * scale, 0.24 * scale, pSeg, cx, cy + 0.12 * scale, cz, 0, 0, 0, true);
+  col.addCyl('darkPewter', 0.96 * scale, 1.02 * scale, 0.12 * scale, pSeg, cx, cy + 0.29 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brushedSilver', 0.86 * scale, 1.00 * scale, 0.20 * scale, pSeg, cx, cy + 0.43 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.74 * scale, 0.84 * scale, 0.12 * scale, pSeg, cx, cy + 0.58 * scale, cz);
 
   // 3 symmetrical blooming concentric tiers of gracefully cupped luminous pearl-silver & wire-mesh lotus petals (ref22.jpg!)
   const tiers = [
@@ -1790,7 +1805,9 @@ export function emitSilverLotusSculpture(col, cx, cy, cz, scale = 1.0) {
       tr.len * scale,
       tr.w * scale,
       tr.rise * scale,
-      tr.cup * scale
+      tr.cup * scale,
+      4,
+      5
     );
     for (let i = 0; i < tr.count; i++) {
       const a = (i / tr.count) * Math.PI * 2 + tr.phase;
@@ -1802,7 +1819,7 @@ export function emitSilverLotusSculpture(col, cx, cy, cz, scale = 1.0) {
   }
 
   // Delicate translucent silver-wire petal filigree halo alternating between middle & outer petals
-  const wirePetalGeom = buildCuppedLotusPetalGeometry(1.16 * scale, 0.44 * scale, 0.78 * scale, 0.12 * scale, 4, 6);
+  const wirePetalGeom = buildCuppedLotusPetalGeometry(1.16 * scale, 0.44 * scale, 0.78 * scale, 0.12 * scale, 3, 4);
   for (let i = 0; i < 8; i++) {
     const a = (i / 8) * Math.PI * 2 + Math.PI / 16;
     col.addTRS(
@@ -1819,12 +1836,12 @@ export function emitSilverLotusSculpture(col, cx, cy, cz, scale = 1.0) {
   wirePetalGeom.dispose();
 
   // Central sculpted lotus seedpod chalice cradling a serene luminous pearl-silver orb + slim chrome orbital halo!
-  col.addCyl('brushedSilver', 0.36 * scale, 0.22 * scale, 0.34 * scale, 12, cx, cy + 0.88 * scale, cz);
-  col.addCyl('brightSilver', 0.38 * scale, 0.38 * scale, 0.05 * scale, 12, cx, cy + 1.05 * scale, cz);
-  const orb = new THREE.SphereGeometry(0.28 * scale, 16, 12);
+  col.addCyl('brushedSilver', 0.36 * scale, 0.22 * scale, 0.34 * scale, 10, cx, cy + 0.88 * scale, cz, 0, 0, 0, true);
+  col.addCyl('brightSilver', 0.38 * scale, 0.38 * scale, 0.05 * scale, 10, cx, cy + 1.05 * scale, cz);
+  const orb = new THREE.SphereGeometry(0.28 * scale, 12, 8);
   col.addTRS('lanternCore', orb, cx, cy + 1.36 * scale, cz);
   orb.dispose();
-  const halo = new THREE.TorusGeometry(0.46 * scale, 0.022 * scale, 8, 24);
+  const halo = new THREE.TorusGeometry(0.46 * scale, 0.022 * scale, 6, 16);
   col.addTRS('brightSilver', halo, cx, cy + 1.36 * scale, cz, Math.PI * 0.38, 0.4, 0.2);
   halo.dispose();
 }

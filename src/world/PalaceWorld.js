@@ -64,7 +64,7 @@ function mulberry32(seed) {
 function createBatchedArchetypeGroup(
   entries,
   materials,
-  { castShadow = true, receiveShadow = true, sectors = 1, perObjectCull = true } = {}
+  { castShadow = true, receiveShadow = true, sectors = 1, perObjectCull = true, mergeFarMaterials = false } = {}
 ) {
   const group = new THREE.Group();
   const buildBucket = (bucketEntries) => {
@@ -73,7 +73,12 @@ function createBatchedArchetypeGroup(
       const { compiledMap, transforms, useFarRoofMat = false, farRoofKey = 'farRoofSilver' } = entry;
       if (!compiledMap || !transforms || transforms.length === 0) continue;
       for (const [key, geom] of compiledMap.entries()) {
-        const matKey = useFarRoofMat && (key === 'wireRoofTile' || key === 'wireEaveSoffit') ? farRoofKey : key;
+        let matKey = useFarRoofMat && (key === 'wireRoofTile' || key === 'wireEaveSoffit') ? farRoofKey : key;
+        if (mergeFarMaterials) {
+          if (matKey === 'terraceStone' || matKey === 'plinthSlate') matKey = 'outerPlinthSlate';
+          else if (matKey === 'wireStructure' || matKey === 'chiwenMat') matKey = 'brightSilver';
+          else if (matKey === 'mirrorChrome') matKey = 'brightSilver';
+        }
         if (!materials[matKey]) continue;
         if (!byMat.has(matKey)) byMat.set(matKey, []);
         byMat.get(matKey).push({ geom, transforms });
@@ -116,6 +121,8 @@ function createBatchedArchetypeGroup(
 
       batched.computeBoundingBox();
       batched.computeBoundingSphere();
+      // Keep tiny index array for BatchedMesh.onBeforeRender BYTES_PER_ELEMENT check; release heavy pos/norm/uv vertex arrays after GPU upload!
+      GeometryCollector.releaseGeometryCpuArrays(batched.geometry, { releaseIndex: false });
 
       const isTransparentWire =
         matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit' || matKey === 'wireStructure' || matKey === 'lanternCore';
@@ -608,9 +615,9 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   // Every terrace, stair, bridge, mirror bay, and pavilion connects seamlessly!
   // =========================================================================
   // Single indexed merged collector for static walkable terraces/frames/balustrades (minimal draw calls across all 16+1 planar mirrors!)
-  // c66 Spatial World-Partition Chunking (420m cells): splits the 1.69M-tri monolithic customCol into
-  // tight frustum-culled district chunks with minimal draw-call overhead!
-  const customCol = new GeometryCollector({ spatialCellSize: 420 });
+  // c67 Spatial World-Partition Chunking (220m cells): tightly frustum-culls out-of-view balustrades,
+  // stairs, bridges & mirror frames across Main, Shadow & Mirror passes without draw-call bloat!
+  const customCol = new GeometryCollector({ spatialCellSize: 220 });
   _activeFrameCol = customCol;
 
   // Auto-instance high-detail decorative props (braziers, lantern pillars, silver pines & blossom trees)
@@ -2443,7 +2450,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   infillPagodaUpperMirrors(pagoda5List, 5, 6.4);
   infillPagodaUpperMirrors(pagoda3List, 3, 5.2);
 
-  worldGroup.add(GeometryCollector.toGroup(customCol.compile(), materials));
+  worldGroup.add(GeometryCollector.toGroup(customCol.compile(), materials, { releaseCpu: true }));
 
   // Emit hardware-batched decorative props (braziers, lantern pillars, silver pines, silver blossom trees)
   const buildPropArch = (fn) => {
@@ -2537,23 +2544,23 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     { compiledMap: archPagoda5Far, transforms: pagoda5List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
     { compiledMap: archPagoda3Far, transforms: pagoda3List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' }
   ];
-  worldGroup.add(createBatchedArchetypeGroup(skylineFarBatchEntries, materials, { castShadow: false, receiveShadow: true }));
+  worldGroup.add(createBatchedArchetypeGroup(skylineFarBatchEntries, materials, { castShadow: false, receiveShadow: true, mergeFarMaterials: true }));
 
-  // Separate midRingGroup (188 structures 120..420m away) -> 1 BatchedMesh per material (~8 draw calls + per-building frustum culling!)
-  midRingGroup.add(
-    createBatchedArchetypeGroup(
-      [
-        { compiledMap: archPavilionMid, transforms: midPavilionList },
-        { compiledMap: archGrandHallMid, transforms: midHallList },
-        { compiledMap: archOctaPavilionMid, transforms: midOctaList },
-        { compiledMap: archPagoda3Mid, transforms: midPagoda3List },
-        { compiledMap: archCornerTowerMid, transforms: midCornerTowerList }
-      ],
-      materials,
-      { castShadow: false, receiveShadow: true }
-    )
-  );
+  // Separate midRingGroup (188 structures 120..420m away) -> 1 BatchedMesh per material (~6 draw calls + per-building frustum culling!)
+  const midBatchEntries = [
+    { compiledMap: archPavilionMid, transforms: midPavilionList },
+    { compiledMap: archGrandHallMid, transforms: midHallList },
+    { compiledMap: archOctaPavilionMid, transforms: midOctaList },
+    { compiledMap: archPagoda3Mid, transforms: midPagoda3List },
+    { compiledMap: archCornerTowerMid, transforms: midCornerTowerList }
+  ];
+  midRingGroup.add(createBatchedArchetypeGroup(midBatchEntries, materials, { castShadow: false, receiveShadow: true, mergeFarMaterials: true }));
   scene.add(midRingGroup);
+
+  // Release intermediate compiled archetype CPU geometries immediately after packing into BatchedMeshes!
+  for (const e of [...heroBatchEntries, ...skylineFarBatchEntries, ...midBatchEntries]) {
+    GeometryCollector.disposeCompiled(e.compiledMap);
+  }
 
   stats.curatedHeroStructures =
     arcadeTransforms.length +
@@ -2689,8 +2696,9 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     createBatchedArchetypeGroup(distantBatchEntries, materials, {
       castShadow: false,
       receiveShadow: false,
-      sectors: 8,
-      perObjectCull: false
+      sectors: 4,
+      perObjectCull: false,
+      mergeFarMaterials: true
     })
   );
   stats.outerViaductSegments = viaductTransforms.length;
@@ -2724,6 +2732,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     tUv.setXY(i, tUv.getX(i) * 58, tUv.getY(i) * 58);
   }
   terrainGeom.computeVertexNormals();
+  GeometryCollector.releaseGeometryCpuArrays(terrainGeom);
   const terrainMesh = new THREE.Mesh(terrainGeom, materials.mountainRockMat);
   terrainMesh.receiveShadow = true;
   worldGroup.add(terrainMesh);
@@ -2783,10 +2792,14 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     createBatchedArchetypeGroup(horizonBatchEntries, materials, {
       castShadow: false,
       receiveShadow: false,
-      sectors: 8,
-      perObjectCull: false
+      sectors: 4,
+      perObjectCull: false,
+      mergeFarMaterials: true
     })
   );
+  // Release intermediate outer & viaduct source geometries after packing distant + horizon batches!
+  for (const arch of outerArchetypes) GeometryCollector.disposeCompiled(arch);
+  GeometryCollector.disposeCompiled(archViaduct);
   // Layer 1: real outer mountain palaces & viaducts (±1185m) -> rendered by main camera AND all real-time mirrors/pools!
   distantRealmGroup.traverse((obj) => {
     obj.layers.set(1);

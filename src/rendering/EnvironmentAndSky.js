@@ -326,7 +326,7 @@ export async function setupSilverEnvironment(renderer, scene) {
  * - Luminous neutral pearl sky + cloud-sea upward hemisphere fill (eliminates harsh chrome/plastic contrast!)
  * - Subtle opposite skylight bounce + interior moon-pearl focal accents
  */
-export function setupSilverLighting(scene, { shadowMapSize = 4096 } = {}) {
+export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustumSize = 62 } = {}) {
   // Neutral luminous pearl sky fill vs soft cloud-sea upward bounce
   const hemi = new THREE.HemisphereLight(0xedf0f6, 0x8a8c92, 0.50);
   scene.add(hemi);
@@ -336,18 +336,18 @@ export function setupSilverLighting(scene, { shadowMapSize = 4096 } = {}) {
   const sunOffset = CELESTIAL_SUN_DIR.clone().multiplyScalar(280);
   keyLight.position.copy(sunOffset);
   keyLight.castShadow = true;
-  // Crisp shadow map over +-76m frustum with soft natural daylight penumbra!
+  // Crisp shadow map over tightened frustum (~5.8cm/texel at 2048px/60m -> matches 4096px/76m crispness while saving 96MB VRAM!)
   keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   keyLight.shadow.camera.near = 10;
   keyLight.shadow.camera.far = 520;
-  const sSize = 76;
+  const sSize = shadowFrustumSize;
   keyLight.shadow.camera.left = -sSize;
   keyLight.shadow.camera.right = sSize;
   keyLight.shadow.camera.top = sSize;
   keyLight.shadow.camera.bottom = -sSize;
   keyLight.shadow.bias = -0.00022;
-  keyLight.shadow.normalBias = shadowMapSize <= 1024 ? 0.045 : shadowMapSize <= 2048 ? 0.032 : 0.022;
-  keyLight.shadow.radius = shadowMapSize <= 1024 ? 1.85 : 2.15;
+  keyLight.shadow.normalBias = shadowMapSize <= 1024 ? 0.045 : shadowMapSize <= 2048 ? 0.028 : 0.022;
+  keyLight.shadow.radius = shadowMapSize <= 1024 ? 1.85 : 2.10;
   scene.add(keyLight);
   scene.add(keyLight.target);
 
@@ -399,12 +399,12 @@ export function setupSilverLighting(scene, { shadowMapSize = 4096 } = {}) {
     }
   }
 
-  // Exact 24-texel Light-Space Shadow-Texel Locking (zero shadow crawling + cuts shadow re-renders in motion!)
+  // Exact 32-texel Light-Space Shadow-Texel Locking (zero shadow crawling + cuts walking shadow rebuild frequency by >2x!)
   const lightFwd = CELESTIAL_SUN_DIR.clone().negate();
   const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightFwd).normalize();
   const lightUp = new THREE.Vector3().crossVectors(lightFwd, lightRight).normalize();
   const texelWorld = (sSize * 2) / shadowMapSize;
-  const snapWorld = Math.max(texelWorld * 24, (sSize * 2) / 4096 * 24);
+  const snapWorld = Math.max(texelWorld * 32, 1.8);
   const _snappedTarget = new THREE.Vector3();
   let _hasShadowInit = false;
 

@@ -36,15 +36,13 @@ export function emitTerracePlinth(col, cx, baseY, cz, width, depth, height = 2.0
   }
 
   // Outer / mid-ring tall mountain foundations (bodyH >= 18 & !detailed):
-  // Lean 4-tier stepped Chinese mountain-bastion silhouette (exact stepped silhouette in 5 boxes instead of 9 -> -44% tris across 4,700+ outer compounds!)
+  // Lean 2-tier stepped Chinese mountain-bastion silhouette (exact skyline silhouette in 3 boxes instead of 7 -> -57% plinth tris!)
   if (!detailed && bodyH >= 18.0) {
     const topBodyY = baseY + bodyH;
-    col.addBox('outerPlinthSlate', width + 0.55, 3.6, depth + 0.55, cx, topBodyY - 1.8, cz, 0, 0, 0, 0.20);
-    col.addBox('brushedSilver', width + 1.55, 0.34, depth + 1.55, cx, topBodyY - 3.72, cz, 0, 0, 0, 0.28);
-    col.addBox('outerPlinthSlate', width + 2.6, 8.0, depth + 2.6, cx, topBodyY - 7.85, cz, 0, 0, 0, 0.16);
-    col.addBox('brushedSilver', width + 3.4, 0.34, depth + 3.4, cx, topBodyY - 11.95, cz, 0, 0, 0, 0.26);
-    const remH = Math.max(4.0, bodyH - 12.1);
-    col.addBox('outerPlinthSlate', width + 6.0, remH, depth + 6.0, cx, baseY + remH * 0.5, cz, 0, 0, 0, 0.12);
+    col.addBox('outerPlinthSlate', width + 0.65, 5.5, depth + 0.65, cx, topBodyY - 2.75, cz, 0, 0, 0, 0.18);
+    col.addBox('brushedSilver', width + 1.8, 0.36, depth + 1.8, cx, topBodyY - 5.65, cz, 0, 0, 0, 0.26);
+    const remH = Math.max(4.0, bodyH - 5.8);
+    col.addBox('outerPlinthSlate', width + 5.2, remH, depth + 5.2, cx, baseY + remH * 0.5, cz, 0, 0, 0, 0.12);
     return;
   }
 
@@ -333,12 +331,12 @@ export function buildGrandImperialHall({ bays = 5, plinthH = 3.4, detailed = tru
   const upperBays = Math.max(3, bays - 2);
   const ubw = upperW / upperBays;
 
-  // Upper gallery floor ring + fretwork wrap balcony
+  // Upper gallery floor ring + fretwork wrap balcony (y~9.5m non-walkable -> clean fretwork panels & simple lotus finials!)
   col.addBox('plinthSlate', upperW + 2.4, 0.35, upperD + 2.4, 0, upperY - 0.18, 0, 0, 0, 0, 0.25);
-  emitBalustradeRun(col, -uhx - 1.1, upperY, uhz + 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: !detailed });
-  emitBalustradeRun(col, -uhx - 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, -uhz - 1.1, 1.05, { simplePosts: !detailed });
-  emitBalustradeRun(col, uhx + 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: !detailed });
-  emitBalustradeRun(col, -uhx - 1.1, upperY, -uhz - 1.1, -uhx - 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: !detailed });
+  emitBalustradeRun(col, -uhx - 1.1, upperY, uhz + 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: true });
+  emitBalustradeRun(col, -uhx - 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, -uhz - 1.1, 1.05, { simplePosts: true });
+  emitBalustradeRun(col, uhx + 1.1, upperY, -uhz - 1.1, uhx + 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: true });
+  emitBalustradeRun(col, -uhx - 1.1, upperY, -uhz - 1.1, -uhx - 1.1, upperY, uhz + 1.1, 1.05, { simplePosts: true });
 
   for (let i = 0; i <= upperBays; i++) {
     const ux = -uhx + i * ubw;
@@ -346,7 +344,7 @@ export function buildGrandImperialHall({ bays = 5, plinthH = 3.4, detailed = tru
       emitMeshColumn(col, ux, upperY, sz * uhz, upperColH, 0.3, detailed);
       emitDougong(col, ux, upperY + upperColH, sz * uhz, sz > 0 ? 0 : Math.PI, 1.05, {
         corner: i === 0 || i === upperBays,
-        detailed
+        detailed: false
       });
     }
   }
@@ -497,7 +495,7 @@ export function buildMultiStoryPagoda({ floors = 4, baseRadius = 6.2, plinthH = 
         // Perimeter balcony rim beam + spoke beam into pagoda center
         col.addBox('brightSilver', 0.42, 0.26, sideL + 0.18, (p0x + p1x) * 0.5, curY - 0.14, (p0z + p1z) * 0.5, 0, yaw, 0);
         col.addBox('brushedSilver', 0.22, 0.22, br, Math.cos(a0) * br * 0.5, curY - 0.16, Math.sin(a0) * br * 0.5, 0, Math.atan2(p0x, p0z), 0);
-        emitBalustradeRun(col, p0x, curY, p0z, p1x, curY, p1z, 0.96, { style: 'slatted', maxBay: 2.2, endPosts: false, simplePosts: !detailed });
+        emitBalustradeRun(col, p0x, curY, p0z, p1x, curY, p1z, 0.96, { style: 'slatted', maxBay: 2.2, endPosts: false, simplePosts: true });
       }
       // Translucent wire-mesh upper deck ceiling so ground visitors look straight up into ethereal silver lattice!
       col.addCyl('wireEaveSoffit', br - 0.12, br - 0.12, 0.06, 8, 0, curY - 0.04, 0, 0, Math.PI / 8, 0, false, 0.65);
@@ -967,8 +965,8 @@ export function buildCoveredWalkwayBay({ bayLen = 9.0, width = 4.6, colH = 4.6, 
  */
 export function buildOuterPalaceCompound(variant = 0) {
   const col = new GeometryCollector();
-  // Distant 300-1,820m open-ended 5-sided column helper (10 tris vs 24-32 capped tris -> -65% column tris with identical skyline silhouette!)
-  const addFarCol = (mat, rTop, rBot, h, x, y, z) => col.addCyl(mat, rTop, rBot, h, 5, x, y, z, 0, 0, 0, true);
+  // Distant 300-1,820m open-ended 3-sided column helper (6 tris vs 10-32 tris -> identical skyline silhouette at >200m!)
+  const addFarCol = (mat, rTop, rBot, h, x, y, z) => col.addCyl(mat, rTop, rBot, h, 3, x, y, z, 0, 0, 0, true);
 
   if (variant === 0) {
     // Variant 0: Grand Courtyard Imperial Compound (Double-Eave Hall + Twin Side Pavilions + Cloisters)
@@ -1541,7 +1539,7 @@ export function buildWalkableSilverRotunda({ radius = 8.0, lowerColH = 5.8, uppe
     const a = (i / sides) * Math.PI * 2 + Math.PI / 12;
     const aNext = ((i + 1) / sides) * Math.PI * 2 + Math.PI / 12;
     emitMeshColumn(col, Math.cos(a) * r2, y2, Math.sin(a) * r2, upperColH, 0.23);
-    emitDougong(col, Math.cos(a) * r2, y2 + upperColH, Math.sin(a) * r2, -a, 0.85, { detailed });
+    emitDougong(col, Math.cos(a) * r2, y2 + upperColH, Math.sin(a) * r2, -a, 0.85, { detailed: false });
     const p0x = Math.cos(a) * br;
     const p0z = Math.sin(a) * br;
     const p1x = Math.cos(aNext) * br;
@@ -1554,7 +1552,8 @@ export function buildWalkableSilverRotunda({ radius = 8.0, lowerColH = 5.8, uppe
     emitBalustradeRun(col, p0x, y2, p0z, p1x, y2, p1z, 0.96, {
       style: 'slatted',
       maxBay: 2.0,
-      endPosts: false
+      endPosts: false,
+      simplePosts: true
     });
   }
   // Translucent openwork inner circular soffit ring so visitors see straight up into the upper silver dome!

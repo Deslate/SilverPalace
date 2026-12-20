@@ -11,10 +11,13 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
  * - Slashes sub-pixel fine wire-mesh & specular aliasing shimmer during 30fps continuous camera motion!
  */
 export class TemporalAAPass extends Pass {
-  constructor(camera, depthTexture, width, height) {
+  constructor(camera, depthTexture, width, height, { zeroCopy = false } = {}) {
     super();
     this.camera = camera;
     this.depthTexture = depthTexture;
+    this.zeroCopy = Boolean(zeroCopy);
+    this.outputRT = null;
+    this.outputTexture = null;
     this.width = Math.max(1, width);
     this.height = Math.max(1, height);
 
@@ -243,10 +246,15 @@ export class TemporalAAPass extends Pass {
     renderer.setRenderTarget(writeHist);
     this.fsQuad.render(renderer);
 
-    // 2. Blit stabilized output to composer writeBuffer (or screen)
-    this.copyMat.uniforms.tMap.value = writeHist.texture;
-    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
-    this.copyQuad.render(renderer);
+    this.outputRT = writeHist;
+    this.outputTexture = writeHist.texture;
+
+    // 2. Skip redundant full-Retina copyQuad blit when running in zeroCopy fused PostPipeline mode!
+    if (!this.zeroCopy) {
+      this.copyMat.uniforms.tMap.value = writeHist.texture;
+      renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+      this.copyQuad.render(renderer);
+    }
 
     // Swap history buffers & store camera matrices for next frame
     this.historyIdx = 1 - this.historyIdx;
