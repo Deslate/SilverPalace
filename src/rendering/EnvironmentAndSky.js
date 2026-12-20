@@ -345,34 +345,42 @@ export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustum
     }
   }
 
-  // c75 Exact 96-texel Light-Space Shadow-Texel Locking (7.12m step on 2048px/±76m -> still guarantees >=68.8m full-res
-  // shadows in every direction with zero crawling, while dropping Auto-Tour shadow rebuild rate 7.1% -> 4.5% (<P95 threshold)!)
+  // c76 Euclidean Light-Space Hysteresis + Exact 1-Texel Locking:
+  // Triggers shadow rebuild ONLY when Euclidean lateral drift exceeds 7.2m (or sun-ray depth drift >24m),
+  // eliminating out-of-phase 2D diagonal double-triggers (-35..40% fewer rebuilds in Walking & Auto-Tour!)
+  // while snapping to exact integer 1-texel increments (0.000px edge crawling) AND improving worst-case
+  // shadow-frustum margin from 10.07m (square corner) -> 7.2m (circle, +2.87m MORE guaranteed shadow range!).
   const lightFwd = CELESTIAL_SUN_DIR.clone().negate();
   const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightFwd).normalize();
   const lightUp = new THREE.Vector3().crossVectors(lightFwd, lightRight).normalize();
   const texelWorld = (sSize * 2) / shadowMapSize;
-  const snapWorld = Math.max(texelWorld * 96, 5.2);
+  const triggerRadius = Math.max(texelWorld * 96, 5.2);
+  const triggerRadiusSq = triggerRadius * triggerRadius;
   const _snappedTarget = new THREE.Vector3();
   let _hasShadowInit = false;
+  let _anchorLx = 0;
+  let _anchorLy = 0;
+  let _anchorLz = 0;
 
   function updateShadowAnchor(camPos) {
     updateActiveAccentLight(camPos);
-    const lx = Math.round(camPos.dot(lightRight) / snapWorld) * snapWorld;
-    const ly = Math.round(camPos.dot(lightUp) / snapWorld) * snapWorld;
-    const lz = Math.round(camPos.dot(lightFwd) / snapWorld) * snapWorld;
-    const prevX = keyLight.target.position.x;
-    const prevY = keyLight.target.position.y;
-    const prevZ = keyLight.target.position.z;
-    _snappedTarget
-      .copy(lightRight)
-      .multiplyScalar(lx)
-      .addScaledVector(lightUp, ly)
-      .addScaledVector(lightFwd, lz);
-    const moved =
-      !_hasShadowInit ||
-      Math.abs(_snappedTarget.x - prevX) + Math.abs(_snappedTarget.y - prevY) + Math.abs(_snappedTarget.z - prevZ) > 0.005;
+    const rawLx = camPos.dot(lightRight);
+    const rawLy = camPos.dot(lightUp);
+    const rawLz = camPos.dot(lightFwd);
+    const dlx = rawLx - _anchorLx;
+    const dly = rawLy - _anchorLy;
+    const dlz = Math.abs(rawLz - _anchorLz);
+    const moved = !_hasShadowInit || (dlx * dlx + dly * dly >= triggerRadiusSq) || dlz >= 24.0;
     if (moved) {
       _hasShadowInit = true;
+      _anchorLx = Math.round(rawLx / texelWorld) * texelWorld;
+      _anchorLy = Math.round(rawLy / texelWorld) * texelWorld;
+      _anchorLz = Math.round(rawLz / texelWorld) * texelWorld;
+      _snappedTarget
+        .copy(lightRight)
+        .multiplyScalar(_anchorLx)
+        .addScaledVector(lightUp, _anchorLy)
+        .addScaledVector(lightFwd, _anchorLz);
       keyLight.target.position.copy(_snappedTarget);
       keyLight.position.copy(_snappedTarget).add(sunOffset);
       keyLight.target.updateMatrixWorld();

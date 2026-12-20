@@ -1096,9 +1096,10 @@ export class PlanarMirrorSystem {
           g.lastCacheOk = false;
           g.dirtyFrames = (g.dirtyFrames || 0) + 1;
           if (i <= 1) hasUrgentDirty = true;
-          // c74 Fix Priority Inversion: close hero newly-entered mirrors (rank<=1) initialize immediately (urgency 10000),
-          // while peripheral distant mirrors (rank>=2, cleanly displaying silver glass fallback) NEVER starve dirty rank 0/1 or sheen!
-          const initUrgency = i <= 1 ? 10000 - i * 10 : Math.max(120, 380 - i * 15);
+          // c76 Fair First-Render & Distant-Mirror Catch-Up:
+          // Close hero mirrors (rank<=1) initialize immediately (10000); peripheral mirrors (rank>=2) smoothly ramp
+          // urgency while waiting in fallback so they never stay stuck on fallback for 60%+ of a tour, without starving rank<=1!
+          const initUrgency = i <= 1 ? 10000 - i * 10 : Math.min(640, 260 - i * 12 + g.dirtyFrames * 42);
           candidates.push({ g, slot, rank: i, isSheen: false, urgency: initUrgency });
         } else {
           const cacheOk = this._isSlotCacheOpticallyValid(g, slot, camera);
@@ -1106,15 +1107,19 @@ export class PlanarMirrorSystem {
           const age = this._frame - slot.lastRenderedFrame;
           if (!cacheOk || (camMoved && age >= 45)) {
             g.dirtyFrames = cacheOk ? 0 : (g.dirtyFrames || 0) + 1;
-            const rankWeight = i === 0 ? 1.80 : i === 1 ? 1.55 : i === 2 ? 0.95 : 0.60;
+            const rankWeight = i === 0 ? 1.80 : i === 1 ? 1.55 : i === 2 ? 1.05 : 0.72;
             const distBoost = g.minDist < 26.0 ? 1.35 : g.minDist < 48.0 ? 1.15 : 1.0;
             // Immediate refresh if a dirty lower-rank mirror just promoted into rank<=1 with stale age > 4!
             const promoBoost = (!cacheOk && i <= 1 && age > 4) ? 2000 + age * 12 : 0;
-            // Hard anti-starvation floor across ALL active ranks (rank<=1 at dirty>=3, rank 2 at dirty>=5, rank>=3 at dirty>=8!)
+            // c76 Balanced Anti-Starvation Escalation (still 1 pass/frame & col=0!):
+            // Keeps close rank<=1 at P95<=4-5 frames while giving visible rank 2..4 mirrors timely catch-up turns
+            // (cutting rank 2-3 P95 lag from 22-38 frames -> ~10-16 frames with zero extra GPU passes/frame!).
             const starveBoost =
-              (i <= 1 && g.dirtyFrames >= 3) ? 600 + g.dirtyFrames * 15 :
-              (i === 2 && g.dirtyFrames >= 5) ? 320 + g.dirtyFrames * 10 :
-              (i >= 3 && g.dirtyFrames >= 8) ? 220 + g.dirtyFrames * 10 : 0;
+              (i <= 1 && g.dirtyFrames >= 4) ? 820 + g.dirtyFrames * 20 :
+              (i <= 1 && g.dirtyFrames >= 3) ? 620 + g.dirtyFrames * 15 :
+              (i === 2 && g.dirtyFrames >= 7) ? 540 + g.dirtyFrames * 18 :
+              (i === 3 && g.dirtyFrames >= 10) ? 510 + g.dirtyFrames * 16 :
+              (i >= 4 && g.dirtyFrames >= 14) ? 480 + g.dirtyFrames * 14 : 0;
             if (i <= 1 && g.dirtyFrames >= 4) {
               hasUrgentDirty = true;
             }

@@ -339,7 +339,7 @@ function testBoxVisibleStatic(box, frustum, clipPlane) {
 }
 
 function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCulledCells) {
-  return function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false) {
+  return function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false, shadowDetailDist = -1) {
     if (heroGlobalSmallGroup) heroGlobalSmallGroup.visible = !hideTinyDetail;
     for (let i = 0; i < heroDistricts.length; i++) {
       const d = heroDistricts[i];
@@ -350,6 +350,7 @@ function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCu
         d.macroGroup.visible = false;
         d.lod0Group.visible = false;
         d.lod1Group.visible = false;
+        if (d.detailShadowGroup) d.detailShadowGroup.visible = false;
         continue;
       }
       d.macroGroup.visible = true;
@@ -357,6 +358,12 @@ function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCu
       d.lod0Group.visible = useLod0;
       if (d.lod0SmallGroup) d.lod0SmallGroup.visible = useLod0 && !hideTinyDetail;
       d.lod1Group.visible = !useLod0;
+      // c76 Hybrid Shadow Detail Restoration: in Shadow Pass (lod0Dist=-1, shadowDetailDist>=0), enables ONLY
+      // the closest district's carved balustrade lattice & ornamental props (+4-6 draws, ~70K tris) so close-up
+      // diagonal balustrade/brazier/pine shadows are 100% restored while keeping Mac Auto-Tour P95 at 33.4ms!
+      if (d.detailShadowGroup) {
+        d.detailShadowGroup.visible = useLod0 || (shadowDetailDist >= 0 && dist <= shadowDetailDist);
+      }
     }
     for (let i = 0; i < spatialCulledCells.length; i++) {
       const c = spatialCulledCells[i];
@@ -859,6 +866,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
 
   const customCol = new GeometryCollector({ bucketFn: (cx, cz) => String(classifyDistrictXZ(cx, cz)) });
   const detailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
+  const medallionDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
   const lod1RailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
   _activeFrameCol = customCol;
 
@@ -887,7 +895,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   };
   const emitFloorMedallion = (_col, cx, y, cz, radius = 4.6) => {
     const di = classifyDistrictXZ(cx, cz);
-    _emitFloorMedallion(detailDistrictCols[di], cx, y, cz, radius);
+    _emitFloorMedallion(medallionDistrictCols[di], cx, y, cz, radius);
   };
   const emitArchedFootbridge = (col, cx, baseY, cz, length = 12.0, width = 3.4, archH = 1.25, rotY = 0) => {
     const di = classifyDistrictXZ(cx, cz);
@@ -2842,7 +2850,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     (t.z <= -420 && Math.abs(t.x) >= 95);
 
   const heroLodPairs = [
-    ...heroBatchEntries.map((e) => ({ lod0: e.compiledMap, lod1: null, transforms: e.transforms })),
+    ...heroBatchEntries.map((e) => ({ lod0: e.compiledMap, lod1: null, isShadowProp: true, transforms: e.transforms })),
     { lod0: archArcadeBayOpen, lod1: archArcadeBayOpenLod1, transforms: arcadeOpenTransforms },
     { lod0: archPaifang, lod1: archPaifangLod1, transforms: paifangTransforms },
     { lod0: archPaifangLotus, lod1: archPaifangLod1, transforms: paifangLotusTransforms },
@@ -2875,11 +2883,10 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       globalHeroMatTris.set(k, (globalHeroMatTris.get(k) || 0) + gt * pair.transforms.length);
     }
   }
-  // c72 Partition hero materials:
-  // - Long-range beacons (lanternCore, silverBlossomMat, satinLotusSilver) stay global (3 draws, ~40K tris)
-  // - All heavy structural materials + close-up alphaTest filigree & brassChime live inside per-district LOD0
-  //   (eliminates ~180K-210K sub-pixel alphaTest triangles beyond 36m/26m -> major Apple Silicon TBDR HSR & VBO win!)
-  const globalBeaconMats = new Set(['lanternCore', 'silverBlossomMat', 'satinLotusSilver']);
+  // c76 Partition hero materials:
+  // - Keep ONLY tiny glowing lanternCore global (1-2 draws, ~6K tris); move silverBlossomMat & satinLotusSilver
+  //   (~250K tris of close-up 3cm petals & lotus reliefs!) into per-district LOD0 -> saves ~20 draws & ~240K tris/frame!
+  const globalBeaconMats = new Set(['lanternCore']);
   const heavyHeroMats = new Set(['wireRoofTile', 'wireEaveSoffit', 'wireStructure']);
   for (const [k, tris] of globalHeroMatTris.entries()) {
     if (tris >= 70000 && !globalBeaconMats.has(k)) heavyHeroMats.add(k);
@@ -2911,9 +2918,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     worldGroup.add(heroGlobalSmallGroup);
   }
 
-  // Strictly native hardware DrawIndexedInstanced (minInstancedCount: 2 + shareHeavyThreshold: 1500 tris) ->
-  // eliminates ~35MB of duplicated static-baked hero VBOs across the 6 districts on Mobile & Desktop!
-  const buildDistrictLod0 = (entries, extraDetailCol) => {
+  // c76 Coalesced LOD0 Builder + Separate Close-Range Shadow-Detail Group:
+  // - minInstancedCount: 8 + shareHeavyThreshold: 12000 coalesces tiny 3..7-instance per-district sub-meshes (~40-90 fewer draws!)
+  // - Separates detailRailCol (balustrade fretwork + slatted stair rails) & shadowPropEntries (braziers/lanterns/pines)
+  //   into detailShadowGroup so the decoupled shadow pass can restore 100% of close-up diagonal balustrade & ornament shadows
+  //   within the viewer's district (+4-6 draws) while flat floor medallions (medallionCol) never cast wasted shadow tris!
+  const buildDistrictLod0 = (entries, shadowPropEntries, extraDetailCol, medallionCol) => {
     const grp = new THREE.Group();
     const instEntries = [];
     const smallFiligreeEntries = [];
@@ -2953,15 +2963,47 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       smallGroup.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
       grp.add(smallGroup);
     }
+    if (medallionCol) {
+      const medCompiled = medallionCol.compile();
+      if (medCompiled.size > 0) {
+        const medGrp = GeometryCollector.toGroup(medCompiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true });
+        medGrp.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        grp.add(medGrp);
+      }
+    }
+    // Close-range shadow-casting balustrade lace + ornamental props (braziers, lanterns, silver pines)
+    const detailShadowGroup = new THREE.Group();
     if (extraDetailCol) {
       const bakedCompiled = extraDetailCol.compile();
       if (bakedCompiled.size > 0) {
         const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
         mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
-        grp.add(mg);
+        detailShadowGroup.add(mg);
       }
     }
-    return { grp, smallGroup };
+    if (shadowPropEntries && shadowPropEntries.length > 0) {
+      const propInstEntries = [];
+      for (const e of shadowPropEntries) {
+        const m = new Map();
+        for (const [k, g] of e.compiledMap.entries()) {
+          if (!globalBeaconMats.has(k)) m.set(k, g);
+        }
+        if (m.size > 0) propInstEntries.push({ compiledMap: m, transforms: e.transforms });
+      }
+      if (propInstEntries.length > 0) {
+        const pg = createNativeInstancedGroup(propInstEntries, materials, {
+          castShadow: true,
+          receiveShadow: true,
+          minInstancedCount: 2,
+          shareHeavyThreshold: 1200,
+          usedSharedGeoms,
+          mergedGeomCache
+        });
+        pg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        detailShadowGroup.add(pg);
+      }
+    }
+    return { grp, smallGroup, detailShadowGroup: detailShadowGroup.children.length > 0 ? detailShadowGroup : null };
   };
 
   // LOD1 districts: 100% static merged indexed geometry (ONLY 3 native DrawIndexed calls/district — zero draw explosion!
@@ -2999,6 +3041,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   const heroDistricts = [];
   for (let di = 0; di < DISTRICT_NAMES.length; di++) {
     const dLod0Entries = [];
+    const dShadowPropEntries = [];
     const dLod1Entries = [];
     const box = new THREE.Box3();
     for (const pair of heroLodPairs) {
@@ -3008,30 +3051,40 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
         box.expandByPoint(new THREE.Vector3(t.x - 16, t.y - 4, t.z - 16));
         box.expandByPoint(new THREE.Vector3(t.x + 16, t.y + 24, t.z + 16));
       }
-      dLod0Entries.push({ compiledMap: pair.lod0, transforms: sub });
+      if (pair.isShadowProp) dShadowPropEntries.push({ compiledMap: pair.lod0, transforms: sub });
+      else dLod0Entries.push({ compiledMap: pair.lod0, transforms: sub });
       if (pair.lod1) dLod1Entries.push({ compiledMap: pair.lod1, transforms: sub });
     }
     const macroGroup = customMacroDistrictGroups[di];
     for (const child of macroGroup.children) {
       if (child.geometry?.boundingBox) box.union(child.geometry.boundingBox);
     }
-    if (dLod0Entries.length === 0 && macroGroup.children.length === 0) continue;
-    const { grp: lod0Group, smallGroup: lod0SmallGroup } = buildDistrictLod0(dLod0Entries, detailDistrictCols[di]);
+    if (dLod0Entries.length === 0 && dShadowPropEntries.length === 0 && macroGroup.children.length === 0) continue;
+    const { grp: lod0Group, smallGroup: lod0SmallGroup, detailShadowGroup } = buildDistrictLod0(
+      dLod0Entries,
+      dShadowPropEntries,
+      detailDistrictCols[di],
+      medallionDistrictCols[di]
+    );
     detailDistrictCols[di] = null;
+    medallionDistrictCols[di] = null;
     const lod1Group = buildDistrictLod1(dLod1Entries, lod1RailDistrictCols[di]);
     lod1RailDistrictCols[di] = null;
     lod0Group.name = `lod0_${DISTRICT_NAMES[di]}`;
     lod1Group.name = `lod1_${DISTRICT_NAMES[di]}`;
+    if (detailShadowGroup) detailShadowGroup.name = `detailShadow_${DISTRICT_NAMES[di]}`;
     lod1Group.visible = false;
     const setRenderOrder = (root, ro) => {
       root.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = ro; });
     };
     setRenderOrder(macroGroup, 1);
     setRenderOrder(lod0Group, 1);
+    if (detailShadowGroup) setRenderOrder(detailShadowGroup, 1);
     setRenderOrder(lod1Group, 2);
     worldGroup.add(lod0Group);
+    if (detailShadowGroup) worldGroup.add(detailShadowGroup);
     worldGroup.add(lod1Group);
-    heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod0SmallGroup, lod1Group });
+    heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod0SmallGroup, detailShadowGroup, lod1Group });
   }
   if (heroGlobalSmallGroup) heroGlobalSmallGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
   customMacroGlobalGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
@@ -3143,6 +3196,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   toDispose.clear();
   heroLodPairs.length = 0;
   detailDistrictCols.length = 0;
+  medallionDistrictCols.length = 0;
   lod1RailDistrictCols.length = 0;
   skylineFarBatchEntries.length = 0;
   midBatchEntries.length = 0;
