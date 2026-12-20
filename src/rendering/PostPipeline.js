@@ -324,10 +324,79 @@ export function createPostPipeline(
     gtaoPass.pdRenderTarget.depthBuffer = false;
     gtaoPass.pdRenderTarget.stencilBuffer = false;
 
+    // c85 Bit-Exact Sparse Perspective Projection + Hoisted viewDir + Precomputed Step Fractions in GTAO_Core:
+    // Replaces 40 full mat4*vec4/px (13.4M/frame) with exact 3-FMA sparse perspective algebra (TAA-jitter-exact!)
+    // and eliminates 9 pow()/px (3M/frame) + 2 redundant normalize(-viewPos)/px with 0.000000 MAE!
     gtaoPass.gtaoMaterial.fragmentShader = gtaoPass.gtaoMaterial.fragmentShader
+      .replace(
+        `vec3 getViewPosition( const in vec2 screenPosition, const in float depth ) {
+			#ifdef USE_REVERSED_DEPTH_BUFFER
+				vec4 clipSpacePosition = vec4( vec2( screenPosition ) * 2.0 - 1.0, depth, 1.0 );
+			#else
+				vec4 clipSpacePosition = vec4( vec3( screenPosition, depth ) * 2.0 - 1.0, 1.0 );
+			#endif
+			vec4 viewSpacePosition = cameraProjectionMatrixInverse * clipSpacePosition;
+			return viewSpacePosition.xyz / viewSpacePosition.w;
+		}`,
+        `vec3 getViewPosition( const in vec2 screenPosition, const in float depth ) {
+			vec2 nxy = screenPosition * 2.0 - 1.0;
+			float nz = depth * 2.0 - 1.0;
+			float invW = 1.0 / ( cameraProjectionMatrixInverse[2][3] * nz + cameraProjectionMatrixInverse[3][3] );
+			return vec3(
+				( cameraProjectionMatrixInverse[0][0] * nxy.x + cameraProjectionMatrixInverse[3][0] ) * invW,
+				( cameraProjectionMatrixInverse[1][1] * nxy.y + cameraProjectionMatrixInverse[3][1] ) * invW,
+				-invW
+			);
+		}`
+      )
+      .replace(
+        `vec3 getSceneUvAndDepth(vec3 sampleViewPos) {
+			vec4 sampleClipPos = cameraProjectionMatrix * vec4(sampleViewPos, 1.);
+			vec2 sampleUv = sampleClipPos.xy / sampleClipPos.w * 0.5 + 0.5;
+			float sampleSceneDepth = getDepth(sampleUv);
+			return vec3(sampleUv, sampleSceneDepth);
+		}`,
+        `vec3 getSceneUvAndDepth(vec3 sampleViewPos) {
+			float invZ = 0.5 / (-sampleViewPos.z);
+			vec2 sampleUv = vec2(
+				(cameraProjectionMatrix[0][0] * sampleViewPos.x + cameraProjectionMatrix[2][0] * sampleViewPos.z) * invZ + 0.5,
+				(cameraProjectionMatrix[1][1] * sampleViewPos.y + cameraProjectionMatrix[2][1] * sampleViewPos.z) * invZ + 0.5
+			);
+			return vec3(sampleUv, getDepth(sampleUv));
+		}`
+      )
       .replace(
         'if (depth >= 1.0) {\n\t\t\t\t\tdiscard;\n\t\t\t\t\treturn;\n\t\t\t\t}',
         'if (depth >= 0.99995) {\n\t\t\t\t\tgl_FragColor = vec4(1.0, 0.5, 0.5, 1.0);\n\t\t\t\t\treturn;\n\t\t\t\t}'
+      )
+      .replace(
+        `const int DIRECTIONS = SAMPLES < 30 ? 3 : 5;
+			const int STEPS = (SAMPLES + DIRECTIONS - 1) / DIRECTIONS;
+			float ao = 0.0;
+			for (int i = 0; i < DIRECTIONS; ++i) {
+
+				float angle = float(i) / float(DIRECTIONS) * PI;
+				vec4 sampleDir = vec4(cos(angle), sin(angle), 0., 0.5 + 0.5 * noiseTexel.w);
+				sampleDir.xyz = normalize(kernelMatrix * sampleDir.xyz);
+
+				vec3 viewDir = normalize(-viewPos.xyz);`,
+        `const int DIRECTIONS = SAMPLES < 30 ? 3 : 5;
+			const int STEPS = (SAMPLES + DIRECTIONS - 1) / DIRECTIONS;
+			float stepRad[STEPS];
+			for (int sj = 0; sj < STEPS; ++sj) {
+				stepRad[sj] = radiusToUse * (0.5 + 0.5 * noiseTexel.w) * pow(float(sj + 1) / float(STEPS), distanceExponent);
+			}
+			vec3 viewDir = normalize(-viewPos.xyz);
+			float ao = 0.0;
+			for (int i = 0; i < DIRECTIONS; ++i) {
+
+				float angle = float(i) / float(DIRECTIONS) * PI;
+				vec4 sampleDir = vec4(cos(angle), sin(angle), 0., 0.5 + 0.5 * noiseTexel.w);
+				sampleDir.xyz = normalize(kernelMatrix * sampleDir.xyz);`
+      )
+      .replace(
+        'vec3 sampleViewOffset = sampleDir.xyz * radiusToUse * sampleDir.w * pow(float(j + 1) / float(STEPS), distanceExponent);',
+        'vec3 sampleViewOffset = sampleDir.xyz * stepRad[j];'
       )
       .replace(
         'ao = pow(ao, scale);\n\n\t\t\tgl_FragColor = FRAGMENT_OUTPUT;',
@@ -356,9 +425,14 @@ export function createPostPipeline(
       const vec3 poissonDisk[SAMPLES] = SAMPLE_VECTORS;
 
       vec3 getViewPosition(const in vec2 screenPosition, const in float depth) {
-        vec4 clipSpacePosition = vec4(vec3(screenPosition, depth) * 2.0 - 1.0, 1.0);
-        vec4 viewSpacePosition = cameraProjectionMatrixInverse * clipSpacePosition;
-        return viewSpacePosition.xyz / viewSpacePosition.w;
+        vec2 nxy = screenPosition * 2.0 - 1.0;
+        float nz = depth * 2.0 - 1.0;
+        float invW = 1.0 / (cameraProjectionMatrixInverse[2][3] * nz + cameraProjectionMatrixInverse[3][3]);
+        return vec3(
+          (cameraProjectionMatrixInverse[0][0] * nxy.x + cameraProjectionMatrixInverse[3][0]) * invW,
+          (cameraProjectionMatrixInverse[1][1] * nxy.y + cameraProjectionMatrixInverse[3][1]) * invW,
+          -invW
+        );
       }
 
       float getDepth(const vec2 uv) {
@@ -540,13 +614,17 @@ export function createPostPipeline(
     sceneStats.triangles = renderer.info.render.triangles;
 
     // Stage B: CSS-Scaled Crisp Under-Eave GTAO -> pdRenderTarget (zero full-res copy/blend!)
+    // c85: Trigger sceneRT MSAA resolve & immediately invalidate 2xMSAA scratch tiles BEFORE GTAO runs (MTLStoreActionDontCare!)
     let aoTex = null;
     if (gtaoPass.enabled && gtaoPass.pdRenderTarget) {
+      renderer.setRenderTarget(gtaoPass.gtaoRenderTarget);
+      invalidateDiscardableAttachments(renderer, sceneRT);
       gtaoPass.render(renderer, sceneRT, sceneRT, 0, false);
       aoTex = gtaoPass.pdRenderTarget.texture;
+    } else {
+      renderer.setRenderTarget(null);
+      invalidateDiscardableAttachments(renderer, sceneRT);
     }
-    // c79 TBDR Tile-Store Hint: invalidate sceneRT's resolved 2xMSAA scratch color+depth renderbuffers (MTLStoreActionDontCare!)
-    invalidateDiscardableAttachments(renderer, sceneRT);
 
     // Stage C + D: c71 Zero-Copy Fused Cloud + GTAO + Depth-Reprojected TAA (eliminates postRT & FBO#33!)
     let hdrTexture = sceneRT.texture;

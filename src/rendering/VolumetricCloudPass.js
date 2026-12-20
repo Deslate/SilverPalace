@@ -176,15 +176,16 @@ export class VolumetricCloudPass extends Pass {
 
     renderer.setRenderTarget(this.cloudRT);
     renderer.autoClear = false;
-    renderer.setClearColor(this._clearColor, 0.0);
-    renderer.clear(true, false, false);
-
     if (this.seaQuad && this.seaMaterial) {
+      // c85: seaMaterial uses THREE.NoBlending & writes every pixel -> skip redundant 1224x731 RGBA16F clear!
       this.seaMaterial.uniforms.tSceneDepth.value = this.sceneDepthTexture;
       this.seaMaterial.uniforms.uInvViewProj.value.copy(this._invViewProj);
       this.seaMaterial.uniforms.uCamPos.value.copy(this.camera.position);
       this.seaMaterial.uniforms.uCloudRes.value.set(this.cloudWidth, this.cloudHeight);
       this.seaQuad.render(renderer);
+    } else {
+      renderer.setClearColor(this._clearColor, 0.0);
+      renderer.clear(true, false, false);
     }
 
     renderer.render(this.cloudScene, this.camera);
@@ -221,8 +222,6 @@ export class VolumetricCloudPass extends Pass {
 
     renderer.setRenderTarget(this.cloudRT);
     renderer.autoClear = false;
-    renderer.setClearColor(this._clearColor, 0.0);
-    renderer.clear(true, false, false);
 
     // Stage 1: Single-pass seamless heightmap-guided 3D volumetric channel cloud-sea (ZERO box overpaint!)
     if (this.seaQuad && this.seaMaterial) {
@@ -231,6 +230,9 @@ export class VolumetricCloudPass extends Pass {
       this.seaMaterial.uniforms.uCamPos.value.copy(this.camera.position);
       this.seaMaterial.uniforms.uCloudRes.value.set(this.cloudWidth, this.cloudHeight);
       this.seaQuad.render(renderer);
+    } else {
+      renderer.setClearColor(this._clearColor, 0.0);
+      renderer.clear(true, false, false);
     }
 
     // Stage 2: Sculpted upper-mountain & skyline free-form 3D cumulus domes

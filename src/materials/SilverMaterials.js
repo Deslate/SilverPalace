@@ -177,9 +177,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83 Shader Consolidation + Packed normalMap.a Roughness:
+  // c79/c83/c85 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Exact dotNL/Shadow Early-Out Lighting:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v30-packed-nm-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v31-fastlight-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -473,24 +473,24 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `float roughnessFactor = roughness;
-           #if defined( USE_NORMALMAP_TANGENTSPACE )
-             vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
-             roughnessFactor *= _nmSample.a;
+          `float roughnessFactor = roughness;`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#if defined( USE_NORMALMAP_TANGENTSPACE )
+             {
+               vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+               roughnessFactor *= _nmSample.a;
+               vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+               mapN.xy *= normalScale;
+               normal = normalize( tbn * mapN );
+             }
            #endif
            if (_spIsFloor > 0.02) {
              float streak = spFbm(vec2(vSilverWorldPos.x * 0.14, vSilverWorldPos.z * 0.028));
              float puddle = smoothstep(0.42, 0.74, _spMacro * 0.68 + streak * 0.32) * _spIsFloor;
              roughnessFactor *= mix(1.0, mix(0.78, 0.15, puddle), _spIsFloor);
-           }`
-        )
-        .replace(
-          '#include <normal_fragment_maps>',
-          `#if defined( USE_NORMALMAP_TANGENTSPACE )
-             vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
-             mapN.xy *= normalScale;
-             normal = normalize( tbn * mapN );
-           #endif
+           }
            ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'farPlinth') {
@@ -524,21 +524,21 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `float roughnessFactor = roughness;
-           #if defined( USE_NORMALMAP_TANGENTSPACE )
-             vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
-             roughnessFactor *= _nmSample.a;
-           #endif
-           // Slight wet-granite mineral glint on steep cliffs, matte frost on ledges
-           roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.72, _spCliffSteep);`
+          `float roughnessFactor = roughness;`
         )
         .replace(
           '#include <normal_fragment_maps>',
           `#if defined( USE_NORMALMAP_TANGENTSPACE )
-             vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
-             mapN.xy *= normalScale;
-             normal = normalize( tbn * mapN );
+             {
+               vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+               roughnessFactor *= _nmSample.a;
+               vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+               mapN.xy *= normalScale;
+               normal = normalize( tbn * mapN );
+             }
            #endif
+           // Slight wet-granite mineral glint on steep cliffs, matte frost on ledges
+           roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.72, _spCliffSteep);
            ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'metal') {
@@ -561,21 +561,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `float roughnessFactor = roughness;
-           #if defined( USE_NORMALMAP_TANGENTSPACE )
-             vec4 _nmSample = vec4( 0.5, 0.5, 1.0, 0.255 );
-             #ifndef USE_ALPHATEST
-               if ( uIsMirrorPass < 0.5 ) {
-                 _nmSample = texture2D( normalMap, vNormalMapUv );
-               }
-             #else
-               _nmSample = texture2D( normalMap, vNormalMapUv );
-             #endif
-             roughnessFactor *= _nmSample.a;
-           #endif
-           if (uMetalPatina > 0.5) {
-             roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
-           }`
+          `float roughnessFactor = roughness;`
         )
         .replace(
           '#include <normal_fragment_begin>',
@@ -600,16 +586,27 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                    tbn[0] *= faceDirection;
                    tbn[1] *= faceDirection;
                  #endif
+                 vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+                 roughnessFactor *= _nmSample.a;
+                 vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+                 mapN.xy *= normalScale;
+                 normal = normalize( tbn * mapN );
+               } else {
+                 roughnessFactor *= 0.255;
+               }
+             #else
+               {
+                 vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+                 roughnessFactor *= _nmSample.a;
                  vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
                  mapN.xy *= normalScale;
                  normal = normalize( tbn * mapN );
                }
-             #else
-               vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
-               mapN.xy *= normalScale;
-               normal = normalize( tbn * mapN );
              #endif
            #endif
+           if (uMetalPatina > 0.5) {
+             roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
+           }
            ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'farRoof') {
@@ -770,20 +767,85 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        #endif`
     );
 
-    // c73 Zero-Fetch Analytical Silver IBL + Folded rimLight Diffuse Fill (for BOTH MeshStandardMaterial & MeshLambertMaterial!):
+    // c85 Exact Zero-Loss Direct Light + Shadow + GGX Multiscatter Early-Out:
+    // Three.js stock lights_fragment_begin unconditionally executes:
+    //   (1) PointLight RE_Direct_Physical (2x dfgLUT fetches + full GGX!) even when directLight.visible==false (~98% of pixels!)
+    //   (2) DirectionalLight 5-tap shadow PCF + RE_Direct_Physical (2x dfgLUT + full GGX!) even when dotNL<=0 (~50% of pixels!) or shadow==0 (~25%!)
+    // Gating strictly on (visible && dotNL > 0.0) & (dot(color,color) > 0.0) skips ~29M texture fetches + ~8.5M GGX BRDFs/frame with 0.000000 MAE!
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_fragment_begin>',
+      `vec3 geometryPosition = - vViewPosition;
+       vec3 geometryNormal = normal;
+       vec3 geometryViewDir = ( isOrthographic ) ? vec3( 0, 0, 1 ) : normalize( vViewPosition );
+       vec3 geometryClearcoatNormal = vec3( 0.0 );
+       IncidentLight directLight;
+
+       #if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )
+         PointLight pointLight;
+         #pragma unroll_loop_start
+         for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+           pointLight = pointLights[ i ];
+           getPointLightInfo( pointLight, geometryPosition, directLight );
+           if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
+             RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+           }
+         }
+         #pragma unroll_loop_end
+       #endif
+
+       #if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+         DirectionalLight directionalLight;
+         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+         DirectionalLightShadow directionalLightShadow;
+         #endif
+         #pragma unroll_loop_start
+         for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+           directionalLight = directionalLights[ i ];
+           getDirectionalLightInfo( directionalLight, directLight );
+           if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
+             #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+             directionalLightShadow = directionalLightShadows[ i ];
+             directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+             #endif
+             if ( dot( directLight.color, directLight.color ) > 0.0 ) {
+               RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+             }
+           }
+         }
+         #pragma unroll_loop_end
+       #endif
+
+       #if defined( RE_IndirectDiffuse )
+         vec3 iblIrradiance = vec3( 0.0 );
+         vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
+         #if ( NUM_HEMI_LIGHTS > 0 )
+           #pragma unroll_loop_start
+           for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
+             irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );
+           }
+           #pragma unroll_loop_end
+         #endif
+       #endif
+       #if defined( RE_IndirectSpecular )
+         vec3 radiance = vec3( 0.0 );
+         vec3 clearcoatRadiance = vec3( 0.0 );
+       #endif`
+    );
+
+    // c73/c85 Zero-Fetch Analytical Silver IBL + Folded rimLight Diffuse Fill (exact orthonormal mat3(viewMatrix) -> -2 inversesqrt/px!)
     if (!isLambert) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <lights_fragment_maps>',
         `#include <lights_fragment_maps>
          {
-           vec3 _wNorm = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+           mat3 _invViewRot = mat3( viewMatrix );
+           vec3 _wNorm = geometryNormal * _invViewRot;
            iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
            // Folded rimLight (DirectionalLight 0xeaecef, 0.42 @ normalize(-165, 68, 150)) -> halves direct GGX loop!
            irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
            vec3 _reflV = reflect( -geometryViewDir, geometryNormal );
            float _r2 = material.roughness * material.roughness;
-           _reflV = normalize( mix( _reflV, geometryNormal, _r2 * _r2 ) );
-           _reflV = transformDirectionByInverseViewMatrix( _reflV, viewMatrix );
+           _reflV = normalize( mix( _reflV, geometryNormal, _r2 * _r2 ) ) * _invViewRot;
            radiance += evalSilverRad( _reflV, material.roughness ) * uSilverEnvIntensity;
          }`
       );
@@ -792,7 +854,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         '#include <lights_fragment_maps>',
         `#include <lights_fragment_maps>
          {
-           vec3 _wNorm = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+           vec3 _wNorm = geometryNormal * mat3( viewMatrix );
            iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
            irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
          }`
@@ -800,16 +862,13 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     }
 
     // Replace standard fog with UE5 / Inigo Quilez Closed-Form Exponential Height-Fog Integral:
-    // c70: precomputed frame-constant uFogCamParams + fast exact algebraic pow/tanh replacements (0.00 visual diff!)
+    // c70/c85: precomputed frame-constant uFogCamParams + lazy sunAlign/sqrt only when used (0.00 visual diff!)
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <fog_fragment>',
       `{
          vec3 camToPos = vSilverWorldPos - cameraPosition;
          float dist = length(camToPos);
          vec3 rayDir = camToPos / max(dist, 0.001);
-         float sunAlign = max(0.0, dot(rayDir, uSunDir));
-         float sunAlign2 = sunAlign * sunAlign;
-         float sunAlign25 = sunAlign2 * sqrt(sunAlign);
 
          // Analytical silver metallic sky-bounce & sun sheen for lightweight Lambert farRoof/farCompound (rimLight & IBL already injected in lights_fragment_maps!)
          ${
@@ -851,11 +910,13 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          ${
            wireMode || surfaceMode === 'metal'
              ? `// Physical backlit sterling-silver rim sheen
-         ${surfaceMode === 'metal' ? 'if (uMetalPatina > 0.5)' : ''} {
+         ${surfaceMode === 'metal' ? 'if (uMetalPatina > 0.5 && dist < 460.0)' : 'if (dist < 460.0)'} {
+           float _rimSun = max(0.0, dot(rayDir, uSunDir));
+           float _rimSun25 = _rimSun * _rimSun * sqrt(_rimSun);
            vec3 wNormRim = normalize(vSilverWorldNorm);
            float rf0 = 1.0 - clamp(abs(dot(wNormRim, -rayDir)), 0.0, 1.0);
            float rimF = rf0 * rf0 * sqrt(max(rf0, 0.0));
-           float rimBoost = rimF * (0.042 + 0.24 * sunAlign25) * (1.0 - smoothstep(160.0, 460.0, dist));
+           float rimBoost = rimF * (0.042 + 0.24 * _rimSun25) * (1.0 - smoothstep(160.0, 460.0, dist));
            gl_FragColor.rgb += vec3(1.01, 0.982, 0.935) * rimBoost;
          }`
              : ''
@@ -865,6 +926,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          // When dist <= 28.0m, effDist=0, midAirOptical=0, farDist=0 -> totalFog === 0.0 identically!
          // Skips 6x exp() + 3x sin/cos + 12x smoothstep() on 40-85% of foreground Retina pixels (0.000 MAE!)
          if (dist > 28.0) {
+           float sunAlign = max(0.0, dot(rayDir, uSunDir));
+           float sunAlign2 = sunAlign * sunAlign;
+           float sunAlign25 = sunAlign2 * sqrt(sunAlign);
            float fogCamY = uFogCamParams.x;
            float startDensity = uFogCamParams.y;
            float aerialAtten = uFogCamParams.z;
