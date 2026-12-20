@@ -885,12 +885,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     const totalLen = Math.hypot(horizLen, dy);
     const yaw = Math.atan2(dx, dz);
     const pitch = Math.atan2(dy, horizLen);
-    lod1RailDistrictCols[di].addBox('brightSilver', 0.14, 0.11, totalLen, mx, my + height, mz, -pitch, yaw, 0);
-    lod1RailDistrictCols[di].addBox('brushedSilver', 0.14, 0.12, totalLen, mx, my + 0.10, mz, -pitch, yaw, 0);
+    lod1RailDistrictCols[di].addBox('lod1Silver', 0.14, 0.11, totalLen, mx, my + height, mz, -pitch, yaw, 0);
+    lod1RailDistrictCols[di].addBox('lod1Silver', 0.14, 0.12, totalLen, mx, my + 0.10, mz, -pitch, yaw, 0);
     const postSpans = Math.max(1, Math.round(horizLen / 2.6));
     for (let pi = 0; pi <= postSpans; pi++) {
       const pt = pi / postSpans;
-      lod1RailDistrictCols[di].addBox('brightSilver', 0.15, height, 0.15, x1 + dx * pt, y1 + dy * pt + height * 0.5, z1 + dz * pt, 0, yaw, 0);
+      lod1RailDistrictCols[di].addBox('lod1Silver', 0.15, height, 0.15, x1 + dx * pt, y1 + dy * pt + height * 0.5, z1 + dz * pt, 0, yaw, 0);
     }
   };
   const emitFloorMedallion = (_col, cx, y, cz, radius = 4.6) => {
@@ -3022,7 +3022,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
           let mk = k;
           if (mk === 'terraceStone' || mk === 'plinthSlate') mk = 'outerPlinthSlate';
           else if (mk === 'wireEaveSoffit') mk = 'wireRoofTile';
-          else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate') mk = 'brightSilver';
+          else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate') mk = 'lod1Silver';
           if (materials[mk]) col.add(mk, g, dummy.matrix);
         }
       }

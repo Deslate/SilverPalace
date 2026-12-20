@@ -111,7 +111,7 @@ const buildDefaultProfile = (isMob) =>
         textureScale: 1.0,
         mirrorOptions: {
           maxPlanarSlots: 10,
-          heroSlotCount: 3,
+          heroSlotCount: 2,
           sheenSize: 768,
           heroSize: 768,
           subSize: 512,
@@ -644,8 +644,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c76',
-    perfProfile: `c76_${activePerfProfile.id}`,
+    version: 'c77',
+    perfProfile: `c77_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,

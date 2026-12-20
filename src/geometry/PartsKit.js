@@ -731,7 +731,7 @@ export function emitStairFlight(col, x1, y1, z1, x2, y2, z2, width = 3.6, { rail
       // Crisp vertical slatted balusters along staircases (faithful to ref8.png & ref13.jpg!)
       emitBalustradeRun(railCol || col, x1 + ox, y1 + 0.14, z1 + oz, x2 + ox, y2 + 0.14, z2 + oz, 1.02, { maxBay: 2.0, style: 'slatted' });
       if (lod1RailCol) {
-        lod1RailCol.addBox('brightSilver', 0.13, 0.10, totalLen, (x1 + x2) * 0.5 + ox, (y1 + y2) * 0.5 + 1.16, (z1 + z2) * 0.5 + oz, -pitch, yaw, 0);
+        lod1RailCol.addBox('lod1Silver', 0.13, 0.10, totalLen, (x1 + x2) * 0.5 + ox, (y1 + y2) * 0.5 + 1.16, (z1 + z2) * 0.5 + oz, -pitch, yaw, 0);
       }
     }
   }

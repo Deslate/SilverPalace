@@ -825,6 +825,19 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     sharedUniforms
   );
 
+  // 3c. c77 Zero-Texture / Zero-TBN LOD1 Silver (>36m & distant reflected districts):
+  // Shares exact compiled WebGL2 program with mirrorGlassFallback (0 extra cold-boot shader compiles!),
+  // eliminating 2x 1024px 8x-aniso texture fetches + dFdx/dFdy TBN + 2x uWeatherLUT on all LOD1 & mirror LOD1 pixels!
+  const lod1Silver = injectEtherealFog(
+    new THREE.MeshStandardMaterial({
+      color: new THREE.Color(0xd6d7d7),
+      metalness: 0.85,
+      roughness: 0.27,
+      envMapIntensity: 1.14
+    }),
+    sharedUniforms
+  );
+
   // 3b. Luminous brushed pearl-silver sculpture alloy (faithful to ref22.jpg silver lotus!)
   const satinLotusSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
@@ -1250,6 +1263,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     brightSilver,
     mirrorChrome,
     mirrorGlassFallback,
+    lod1Silver,
     satinLotusSilver,
     darkPewter,
     terraceStone,
