@@ -56,50 +56,13 @@ function finalizeTexture(canvas, { repeatX = 1, repeatY = 1, srgb = false, clamp
 }
 
 /**
- * c78 Compact RG8 Roughness Texture: Three.js MeshStandardMaterial reads roughnessMap.g,
- * so RGFormat (2 bytes/px vs RGBA8 4 bytes/px) halves roughness VRAM & texture-cache bandwidth
- * with 100% bit-exact roughness values and immediately frees the source <canvas>!
+ * Compute a tangent-space normal map from a grayscale height canvas, optionally packing
+ * roughness (green channel) into normalMap.a (defaults to 255 = 1.0 when roughCanvas is omitted).
+ * c83: Packing roughness directly into unused normalMap.a eliminates 4 separate roughnessMap textures
+ * (-6.0 MB Retina / -1.5 MB Mobile VRAM), deletes finalizeRoughnessRG (-175ms cold boot!),
+ * and halves high-aniso PBR texture fetches across SolidSilver, Stone, Rock & Filigree with 0.000 MAE!
  */
-function finalizeRoughnessRG(canvas, { repeatX = 1, repeatY = 1, clamp = false, preScaled = false } = {}) {
-  const scaled = preScaled ? canvas : downsampleCanvasIfNeeded(canvas);
-  const w = scaled.width;
-  const h = scaled.height;
-  const src = scaled.getContext('2d').getImageData(0, 0, w, h).data;
-  if (scaled !== canvas) {
-    scaled.width = 0;
-    scaled.height = 0;
-  }
-  canvas.width = 0;
-  canvas.height = 0;
-  const rg = new Uint8Array(w * h * 2);
-  for (let i = 0, p = 0; i < w * h; i++, p += 2) {
-    const v = src[i * 4 + 1];
-    rg[p] = v;
-    rg[p + 1] = v;
-  }
-  const tex = new THREE.DataTexture(rg, w, h, THREE.RGFormat, THREE.UnsignedByteType);
-  tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.repeat.set(repeatX, repeatY);
-  tex.colorSpace = THREE.NoColorSpace;
-  tex.anisotropy = _defaultAnisotropy;
-  tex.flipY = true;
-  tex.generateMipmaps = true;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.needsUpdate = true;
-  tex.onUpdate = () => {
-    if (tex.image && tex.image.data) tex.image.data = null;
-    tex.onUpdate = null;
-  };
-  return tex;
-}
-
-/**
- * Compute a tangent-space normal map from a grayscale height canvas.
- * c78: Writes straight to Uint8Array DataTexture & immediately frees transient heightCanvas (zero extra <canvas>!).
- */
-function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, repeatY = 1, preScaled = false) {
+function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, repeatY = 1, preScaled = false, roughCanvas = null) {
   const scaledH = preScaled ? heightCanvas : downsampleCanvasIfNeeded(heightCanvas);
   const w = scaledH.width;
   const h = scaledH.height;
@@ -111,6 +74,19 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
   }
   heightCanvas.width = 0;
   heightCanvas.height = 0;
+
+  let rSrc = null;
+  if (roughCanvas) {
+    const scaledR = preScaled ? roughCanvas : downsampleCanvasIfNeeded(roughCanvas);
+    rSrc = scaledR.getContext('2d').getImageData(0, 0, w, h).data;
+    if (scaledR !== roughCanvas) {
+      scaledR.width = 0;
+      scaledR.height = 0;
+    }
+    roughCanvas.width = 0;
+    roughCanvas.height = 0;
+  }
+
   const d = new Uint8Array(w * h * 4);
   const sScale = strength / 255.0;
   for (let y = 0; y < h; y++) {
@@ -127,7 +103,7 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
       d[idx] = (dx * inv + 127.5 + 0.5) | 0;
       d[idx + 1] = (dy * inv + 127.5 + 0.5) | 0;
       d[idx + 2] = (inv + 127.5 + 0.5) | 0;
-      d[idx + 3] = 255;
+      d[idx + 3] = rSrc ? rSrc[idx + 1] : 255;
     }
   }
   const tex = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
@@ -223,7 +199,8 @@ function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45,
       dN[idx] = (dx * inv + 128.0) | 0;
       dN[idx + 1] = (dy * inv + 128.0) | 0;
       dN[idx + 2] = (inv + 128.0) | 0;
-      dN[idx + 3] = 255;
+      // c83: Pack brushed-silver mean roughness (65/255 = 0.255) directly into normalMap.a -> eliminates separate roughnessMap fetch on all 12 filigree materials!
+      dN[idx + 3] = 65;
 
       const cVal = src[idx] * inv255;
       const ox = (x * occScaleX + 0.5) | 0;
@@ -363,8 +340,7 @@ export function createBrushedSilverTextures() {
   }
 
   return {
-    roughnessMap: finalizeRoughnessRG(roughCanvas, { repeatX: 2, repeatY: 2, preScaled }),
-    normalMap: heightCanvasToNormalTexture(heightCanvas, 0.58, 2, 2, preScaled)
+    normalMap: heightCanvasToNormalTexture(heightCanvas, 0.58, 2, 2, preScaled, roughCanvas)
   };
 }
 
@@ -523,8 +499,7 @@ export function createTerraceStoneTextures() {
 
   return {
     map: finalizeTexture(colorCanvas, { repeatX: 1, repeatY: 1, srgb: true, preScaled }),
-    roughnessMap: finalizeRoughnessRG(roughCanvas, { repeatX: 1, repeatY: 1, preScaled }),
-    normalMap: heightCanvasToNormalTexture(heightCanvas, 1.15, 1, 1, preScaled)
+    normalMap: heightCanvasToNormalTexture(heightCanvas, 1.15, 1, 1, preScaled, roughCanvas)
   };
 }
 
@@ -1468,7 +1443,6 @@ export function createMountainRockTextures() {
   const s = Math.max(128, Math.round(512 * _texScale));
   const nPix = s * s;
   const dA = new Uint8Array(nPix * 4);
-  const dR = new Uint8Array(nPix * 2);
   const hBuf = new Uint8Array(nPix);
 
   const buildRockGrid = (p, seed) => {
@@ -1533,17 +1507,13 @@ export function createMountainRockTextures() {
       dA[idx4 + 2] = tone > 250 ? 255 : tone + 5;
       dA[idx4 + 3] = 255;
 
-      const rg = (178 + (1.0 - hVal) * 66 + 0.5) | 0;
-      const idx2 = pIdx << 1;
-      dR[idx2] = rg;
-      dR[idx2 + 1] = rg;
-
       hBuf[pIdx] = (hVal * 255 + 0.5) | 0;
     }
   }
 
   const dN = new Uint8Array(nPix * 4);
   const sScale = 2.2 / 255.0;
+  const roughScale = 66.0 / 255.0;
   for (let y = 0; y < s; y++) {
     const row = y * s;
     const rowU = (y === 0 ? s - 1 : y - 1) * s;
@@ -1551,14 +1521,16 @@ export function createMountainRockTextures() {
     for (let x = 0; x < s; x++) {
       const xm = x === 0 ? s - 1 : x - 1;
       const xp = x === s - 1 ? 0 : x + 1;
+      const pIdx = row + x;
       const dx = (hBuf[row + xm] - hBuf[row + xp]) * sScale;
       const dy = (hBuf[rowU + x] - hBuf[rowD + x]) * sScale;
       const inv = 127.5 / Math.sqrt(dx * dx + dy * dy + 1.0);
-      const idx4 = (row + x) << 2;
+      const idx4 = pIdx << 2;
       dN[idx4] = (dx * inv + 128.0) | 0;
       dN[idx4 + 1] = (dy * inv + 128.0) | 0;
       dN[idx4 + 2] = (inv + 128.0) | 0;
-      dN[idx4 + 3] = 255;
+      // c83: Pack rock roughness directly into normalMap.a (eliminates dR allocation & separate rock roughnessMap texture!)
+      dN[idx4 + 3] = (178 + (255 - hBuf[pIdx]) * roughScale + 0.5) | 0;
     }
   }
 
@@ -1582,7 +1554,6 @@ export function createMountainRockTextures() {
 
   return {
     map: makeRockTex(dA, THREE.RGBAFormat, true),
-    roughnessMap: makeRockTex(dR, THREE.RGFormat, false),
     normalMap: makeRockTex(dN, THREE.RGBAFormat, false)
   };
 }

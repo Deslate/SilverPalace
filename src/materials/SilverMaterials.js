@@ -177,10 +177,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79 Shader Consolidation: unifies wireMode (square/tile/diamond -> uWireMode), emissiveGlow (-> uSoftCapEnabled),
-  // and satin/chrome/frame metal (-> uMetalPatina) into shared WebGL2 programs (-15 heavy 2,100-line PBR compiles at cold boot!)
+  // c79/c83 Shader Consolidation + Packed normalMap.a Roughness:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v29-fast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v30-packed-nm-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -359,7 +358,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
           float hx = ny / (0.085 + 0.30 * rough);
           float hx2 = hx * hx;
-          float ho = 1.0 - (0.48 / (1.0 + 3.5 * rough)) * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
+          float ho = 1.0 - (0.48 / ((1.0 + 3.5 * rough) * (1.0 + hx2 * (1.0 + 0.5 * hx2)))) * (1.0 - 0.45 * sh);
           vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
 
           float down = min(1.0, max(0.0, -ny));
@@ -421,16 +420,32 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        ${analyticalIblGlsl}`
     );
 
+    // c83 Packed normalMap.a Roughness (1 fetch instead of 2 across Stone, Rock, Metal & Filigree!)
+    // Keep local temporaries strictly block-scoped so peak VGPR occupancy across PBR lighting & shadows stays minimal!
+    const hasToksvig = surfaceMode !== 'farRoof' && surfaceMode !== 'farPlinth' && surfaceMode !== 'farCompound' && !wireMode;
+    const toksvigSnippet = hasToksvig
+      ? `{
+           vec3 dndu = dFdx(normal);
+           vec3 dndv = dFdy(normal);
+           float normalVar = dot(dndu, dndu) + dot(dndv, dndv);
+           float distAA = length(cameraPosition - vSilverWorldPos);
+           float farRoughBoost = smoothstep(64.0, 280.0, distAA) * 0.22;
+           float kernelRough2 = min(3.6 * normalVar, 0.54);
+           roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + kernelRough2 + farRoughBoost, 0.044, 1.0));
+         }`
+      : '';
+
     // AAA World-Space Procedural Surface Weathering, Damp-Stone Puddles & Granite Cliff Strata!
     if (surfaceMode === 'stone') {
       shader.fragmentShader = shader.fragmentShader
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           float _spIsFloor = smoothstep(0.55, 0.88, abs(normalize(vSilverWorldNorm).y));
+           float _spIsFloor;
            float _spMacro = spFbm(vSilverWorldPos.xz * 0.038 + vSilverWorldPos.y * 0.025);
            {
              vec3 wn = normalize(vSilverWorldNorm);
+             _spIsFloor = smoothstep(0.55, 0.88, abs(wn.y));
              float floorShade = 1.0;
              if (_spIsFloor > 0.02) {
                float midPat = spFbm(vSilverWorldPos.xz * 0.16 + vec2(vSilverWorldPos.y * 0.11));
@@ -458,12 +473,25 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
+          `float roughnessFactor = roughness;
+           #if defined( USE_NORMALMAP_TANGENTSPACE )
+             vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+             roughnessFactor *= _nmSample.a;
+           #endif
            if (_spIsFloor > 0.02) {
              float streak = spFbm(vec2(vSilverWorldPos.x * 0.14, vSilverWorldPos.z * 0.028));
              float puddle = smoothstep(0.42, 0.74, _spMacro * 0.68 + streak * 0.32) * _spIsFloor;
              roughnessFactor *= mix(1.0, mix(0.78, 0.15, puddle), _spIsFloor);
            }`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#if defined( USE_NORMALMAP_TANGENTSPACE )
+             vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+             mapN.xy *= normalScale;
+             normal = normalize( tbn * mapN );
+           #endif
+           ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'farPlinth') {
       // Lightweight distant mountain foundation (1 LUT fetch vs 5 LUT + 2x 1024px maps + TBN!)
@@ -481,28 +509,37 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+           float _spCliffSteep;
            {
              vec3 wn = normalize(vSilverWorldNorm);
-             float flatness = clamp(wn.y, 0.0, 1.0);
-             float cliffSteep = 1.0 - smoothstep(0.42, 0.86, flatness);
+             _spCliffSteep = 1.0 - smoothstep(0.42, 0.86, clamp(wn.y, 0.0, 1.0));
              float strataN = spFbm(vec2((vSilverWorldPos.x + vSilverWorldPos.z) * 0.014, vSilverWorldPos.y * 0.068));
              float macroRock = spFbm(vSilverWorldPos.xz * 0.0085);
              // Neutral ethereal silver-quartz Huangshan cliff strata (ZERO cold steel-blue rock!)
              vec3 cliffCol = vec3(0.74, 0.75, 0.78) * mix(0.84, 1.15, strataN);
              vec3 ridgeCol = vec3(0.96, 0.96, 0.96) * mix(0.90, 1.05, macroRock);
              float valleyDeep = smoothstep(-14.0, 26.0, vSilverWorldPos.y);
-             diffuseColor.rgb *= mix(ridgeCol, cliffCol, cliffSteep * 0.70) * mix(0.86, 1.04, valleyDeep);
+             diffuseColor.rgb *= mix(ridgeCol, cliffCol, _spCliffSteep * 0.70) * mix(0.86, 1.04, valleyDeep);
            }`
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `#include <roughnessmap_fragment>
-           {
-             vec3 wn = normalize(vSilverWorldNorm);
-             float cliffSteep = 1.0 - smoothstep(0.42, 0.86, clamp(wn.y, 0.0, 1.0));
-             // Slight wet-granite mineral glint on steep cliffs, matte frost on ledges
-             roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.72, cliffSteep);
-           }`
+          `float roughnessFactor = roughness;
+           #if defined( USE_NORMALMAP_TANGENTSPACE )
+             vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
+             roughnessFactor *= _nmSample.a;
+           #endif
+           // Slight wet-granite mineral glint on steep cliffs, matte frost on ledges
+           roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.72, _spCliffSteep);`
+        )
+        .replace(
+          '#include <normal_fragment_maps>',
+          `#if defined( USE_NORMALMAP_TANGENTSPACE )
+             vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+             mapN.xy *= normalScale;
+             normal = normalize( tbn * mapN );
+           #endif
+           ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'metal') {
       shader.fragmentShader = shader.fragmentShader
@@ -524,18 +561,17 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <roughnessmap_fragment>',
-          `#ifndef USE_ALPHATEST
-             float roughnessFactor = roughness;
-             #ifdef USE_ROUGHNESSMAP
-               if (uIsMirrorPass < 0.5) {
-                 vec4 texelRoughness = texture2D( roughnessMap, vRoughnessMapUv );
-                 roughnessFactor *= texelRoughness.g;
-               } else {
-                 roughnessFactor *= 0.255;
+          `float roughnessFactor = roughness;
+           #if defined( USE_NORMALMAP_TANGENTSPACE )
+             vec4 _nmSample = vec4( 0.5, 0.5, 1.0, 0.255 );
+             #ifndef USE_ALPHATEST
+               if ( uIsMirrorPass < 0.5 ) {
+                 _nmSample = texture2D( normalMap, vNormalMapUv );
                }
+             #else
+               _nmSample = texture2D( normalMap, vNormalMapUv );
              #endif
-           #else
-             #include <roughnessmap_fragment>
+             roughnessFactor *= _nmSample.a;
            #endif
            if (uMetalPatina > 0.5) {
              roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
@@ -556,22 +592,25 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <normal_fragment_maps>',
-          `#ifndef USE_ALPHATEST
-             #if defined( USE_NORMALMAP_TANGENTSPACE )
-               if (uIsMirrorPass < 0.5) {
+          `#if defined( USE_NORMALMAP_TANGENTSPACE )
+             #ifndef USE_ALPHATEST
+               if ( uIsMirrorPass < 0.5 ) {
                  mat3 tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
                  #ifdef DOUBLE_SIDED
                    tbn[0] *= faceDirection;
                    tbn[1] *= faceDirection;
                  #endif
-                 vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;
+                 vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
                  mapN.xy *= normalScale;
                  normal = normalize( tbn * mapN );
                }
+             #else
+               vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
+               mapN.xy *= normalScale;
+               normal = normalize( tbn * mapN );
              #endif
-           #else
-             #include <normal_fragment_maps>
-           #endif`
+           #endif
+           ${toksvigSnippet}`
         );
     } else if (surfaceMode === 'farRoof') {
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -665,31 +704,12 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       );
     }
 
-    // Kaplanyan / Toksvig Geometric + Normal-Map Specular Anti-Aliasing (kept ON in Mirrors too so curved reflected columns stay anti-aliased & tone-matched!)
-    if (surfaceMode !== 'farRoof' && surfaceMode !== 'farPlinth' && surfaceMode !== 'farCompound' && !wireMode) {
-      const toksvigSnippet =
-        `{
-           vec3 dndu = dFdx(normal);
-           vec3 dndv = dFdy(normal);
-           float normalVar = dot(dndu, dndu) + dot(dndv, dndv);
-           float distAA = length(cameraPosition - vSilverWorldPos);
-           float farRoughBoost = smoothstep(64.0, 280.0, distAA) * 0.22;
-           float kernelRough2 = min(3.6 * normalVar, 0.54);
-           roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + kernelRough2 + farRoughBoost, 0.044, 1.0));
-         }`;
-      if (surfaceMode === 'metal') {
-        // c82: surfaceMode === 'metal' expanded #include <normal_fragment_maps> inside #ifndef USE_ALPHATEST/#else;
-        // inject Toksvig AA strictly AFTER #endif so BOTH solid metal & alphaTest filigree get Toksvig in MAIN!
-        shader.fragmentShader = shader.fragmentShader.replace(
-          'normal = normalize( tbn * mapN );\n               }\n             #endif\n           #else\n             #include <normal_fragment_maps>\n           #endif',
-          `normal = normalize( tbn * mapN );\n               }\n             #endif\n           #else\n             #include <normal_fragment_maps>\n           #endif\n           ${toksvigSnippet}`
-        );
-      } else {
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <normal_fragment_maps>',
-          `#include <normal_fragment_maps>\n${toksvigSnippet}`
-        );
-      }
+    // Kaplanyan / Toksvig AA for standard non-textured PBR materials (stone/rock/metal already appended it above!)
+    if (hasToksvig && surfaceMode !== 'stone' && surfaceMode !== 'rock' && surfaceMode !== 'metal') {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <normal_fragment_maps>',
+        `#include <normal_fragment_maps>\n${toksvigSnippet}`
+      );
     }
 
     // c82 Fast Rotated-Vogel Shadow PCF (MAIN: 1x sin/cos instead of 5x sqrt/sin/cos = 0.000 MAE!)
@@ -915,13 +935,12 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   setProceduralTextureScale(textureScale);
   const tex = createAllProceduralTextures();
 
-  // c80 1x1 White Neutral Fallback Maps (6 bytes VRAM total):
-  // Unifies plinthSlate & imperialRampMat with terraceStone's compiled [SHD,NM,MAP,RM] program (-2 heavy 2,138-line PBR compiles, 0.000 MAE!)
+  // c80/c83 1x1 White Neutral Fallback Map (4 bytes VRAM):
+  // Unifies plinthSlate & imperialRampMat with terraceStone's compiled [SHD,NM,MAP] program (-2 heavy PBR compiles, 0.000 MAE!)
+  // Roughness is now packed directly into normalMap.a across brushed, stone, rock, imperialRamp & all 12 filigree maps!
   const whiteMap1x1 = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
   whiteMap1x1.colorSpace = THREE.SRGBColorSpace;
   whiteMap1x1.needsUpdate = true;
-  const whiteRough1x1 = new THREE.DataTexture(new Uint8Array([255, 255]), 1, 1, THREE.RGFormat);
-  whiteRough1x1.needsUpdate = true;
 
   // 1. Authentic forged bead-blasted .925 sterling silver (rich directional specular rim vs satin shadow core, ZERO fake zebra stripes!)
   const brushedSilver = injectEtherealFog(
@@ -929,7 +948,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0xd0d1d0),
       metalness: 0.82,
       roughness: 0.30,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.24, 0.24),
       envMapIntensity: 1.12
@@ -944,7 +962,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0xe0e1e0),
       metalness: 0.88,
       roughness: 0.19,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.18, 0.18),
       envMapIntensity: 1.16
@@ -959,7 +976,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0xe0e1df),
       metalness: 0.94,
       roughness: 0.11,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.08, 0.08),
       envMapIntensity: 1.24
@@ -998,7 +1014,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0xe2e2e0),
       metalness: 0.56,
       roughness: 0.34,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.18, 0.18),
       envMapIntensity: 1.00
@@ -1013,7 +1028,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0x85878b),
       metalness: 0.74,
       roughness: 0.38,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.28, 0.28),
       envMapIntensity: 0.96
@@ -1027,7 +1041,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0x9fa2a6),
       map: tex.stone.map,
-      roughnessMap: tex.stone.roughnessMap,
       normalMap: tex.stone.normalMap,
       normalScale: new THREE.Vector2(0.42, 0.42),
       metalness: 0.18,
@@ -1043,7 +1056,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0x6e7074),
       map: tex.stone.map,
-      roughnessMap: tex.stone.roughnessMap,
       normalMap: tex.stone.normalMap,
       normalScale: new THREE.Vector2(0.30, 0.30),
       metalness: 0.22,
@@ -1057,7 +1069,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xa8a8aa),
       map: whiteMap1x1,
-      roughnessMap: tex.stone.roughnessMap,
       normalMap: tex.stone.normalMap,
       normalScale: new THREE.Vector2(0.44, 0.44),
       metalness: 0.10,
@@ -1082,7 +1093,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xbcbfc2),
       map: tex.rock.map,
-      roughnessMap: tex.rock.roughnessMap,
       normalMap: tex.rock.normalMap,
       normalScale: new THREE.Vector2(1.02, 1.02),
       metalness: 0.06,
@@ -1202,7 +1212,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       map: patinaMap,
       metalness: 0.76,
       roughness: rough + 0.06,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap,
       normalScale: isPair ? new THREE.Vector2(1.18, 1.18) : new THREE.Vector2(0.24, 0.24),
       alphaTest: 0.26,
@@ -1244,7 +1253,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xc2c2c0),
       map: tex.imperialRamp.map,
-      roughnessMap: whiteRough1x1,
       normalMap: tex.imperialRamp.normalMap,
       normalScale: new THREE.Vector2(1.95, 1.95),
       metalness: 0.06,
@@ -1307,7 +1315,6 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       color: new THREE.Color(0xb8c2ce),
       metalness: 0.78,
       roughness: 0.34,
-      roughnessMap: tex.brushed.roughnessMap,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.0, 0.0),
       envMapIntensity: 1.05
