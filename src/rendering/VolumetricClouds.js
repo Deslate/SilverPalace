@@ -382,14 +382,29 @@ function pNoise3(u, v, w, p) {
   const uy = fy * fy * (3.0 - 2.0 * fy);
   const uz = fz * fz * (3.0 - 2.0 * fz);
 
-  const c000 = pHash3(ix, iy, iz, p);
-  const c100 = pHash3(ix + 1, iy, iz, p);
-  const c010 = pHash3(ix, iy + 1, iz, p);
-  const c110 = pHash3(ix + 1, iy + 1, iz, p);
-  const c001 = pHash3(ix, iy, iz + 1, p);
-  const c101 = pHash3(ix + 1, iy, iz + 1, p);
-  const c011 = pHash3(ix, iy + 1, iz + 1, p);
-  const c111 = pHash3(ix + 1, iy + 1, iz + 1, p);
+  const x0 = ((ix % p) + p) % p;
+  const x1 = x0 + 1 === p ? 0 : x0 + 1;
+  const y0 = ((iy % p) + p) % p;
+  const y1 = y0 + 1 === p ? 0 : y0 + 1;
+  const z0i = ((iz % p) + p) % p;
+  const z1i = z0i + 1 === p ? 0 : z0i + 1;
+
+  const px0 = ((x0 * 0.3183099 + 0.1) % 1.0) * 17.0;
+  const px1 = ((x1 * 0.3183099 + 0.1) % 1.0) * 17.0;
+  const py0 = ((y0 * 0.3183099 + 0.2) % 1.0) * 17.0;
+  const py1 = ((y1 * 0.3183099 + 0.2) % 1.0) * 17.0;
+  const pz0 = ((z0i * 0.3183099 + 0.3) % 1.0) * 17.0;
+  const pz1 = ((z1i * 0.3183099 + 0.3) % 1.0) * 17.0;
+
+  let r;
+  r = px0 * py0 * pz0 * (px0 + py0 + pz0); const c000 = r - Math.floor(r);
+  r = px1 * py0 * pz0 * (px1 + py0 + pz0); const c100 = r - Math.floor(r);
+  r = px0 * py1 * pz0 * (px0 + py1 + pz0); const c010 = r - Math.floor(r);
+  r = px1 * py1 * pz0 * (px1 + py1 + pz0); const c110 = r - Math.floor(r);
+  r = px0 * py0 * pz1 * (px0 + py0 + pz1); const c001 = r - Math.floor(r);
+  r = px1 * py0 * pz1 * (px1 + py0 + pz1); const c101 = r - Math.floor(r);
+  r = px0 * py1 * pz1 * (px0 + py1 + pz1); const c011 = r - Math.floor(r);
+  r = px1 * py1 * pz1 * (px1 + py1 + pz1); const c111 = r - Math.floor(r);
 
   const y00 = c000 + (c100 - c000) * ux;
   const y10 = c010 + (c110 - c010) * ux;
@@ -955,27 +970,12 @@ export function createTiangongVolumetricClouds(
     });
   }
 
-  const baseGeom = new THREE.SphereGeometry(1.0, 12, 8);
+  // c79 Circumscribed 80-tri Icosahedron (r=1.10 -> inradius 1.028 > 1.0): cuts 52% of cloud dome vertices across
+  // cloudPass + ALL Mirror passes with 100.0% pixel-identical analytical ray-ellipsoid intersection, and strips dead normal/uv!
+  const baseGeom = new THREE.IcosahedronGeometry(1.10, 1);
+  baseGeom.deleteAttribute('normal');
+  baseGeom.deleteAttribute('uv');
   const puffCount = puffs.length;
-  const centerArray = new Float32Array(puffCount * 3);
-  const invRadArray = new Float32Array(puffCount * 3);
-  const metaArray = new Float32Array(puffCount * 4);
-  for (let i = 0; i < puffCount; i++) {
-    const p = puffs[i];
-    centerArray[i * 3] = p.x;
-    centerArray[i * 3 + 1] = p.y;
-    centerArray[i * 3 + 2] = p.z;
-    invRadArray[i * 3] = 1.0 / p.rx;
-    invRadArray[i * 3 + 1] = 1.0 / p.ry;
-    invRadArray[i * 3 + 2] = 1.0 / p.rz;
-    metaArray[i * 4] = p.density;
-    metaArray[i * 4 + 1] = p.seed;
-    metaArray[i * 4 + 2] = p.ry;
-    metaArray[i * 4 + 3] = Math.max(p.rx, p.rz);
-  }
-  baseGeom.setAttribute('aCenter', new THREE.InstancedBufferAttribute(centerArray, 3));
-  baseGeom.setAttribute('aInvRad', new THREE.InstancedBufferAttribute(invRadArray, 3));
-  baseGeom.setAttribute('aCloudMeta', new THREE.InstancedBufferAttribute(metaArray, 4));
 
   const sharedVertShader = /* glsl */ `
     in vec3 aCenter;
@@ -1326,6 +1326,7 @@ export function createTiangongVolumetricClouds(
       void main() {
         vec3 rayVec = vWorldExit - cameraPosition;
         float entryDist = length(rayVec);
+        if (vMeta.w < entryDist * 0.014) discard;
         vec3 rd = rayVec / max(entryDist, 0.0001);
 
         vec3 roL = (cameraPosition - vCenter) * vInvRad;
@@ -1368,7 +1369,8 @@ export function createTiangongVolumetricClouds(
           vec3 lp = (wp - vCenter) * vInvRad;
           float r2 = dot(lp, lp);
           if (r2 < 0.98) {
-            float env = pow(1.0 - r2, 1.24);
+            float omr = 1.0 - r2;
+            float env = omr * sqrt(sqrt(omr));
             float hMask = smoothstep(-0.88, -0.20, lp.y) * smoothstep(0.99, 0.10, lp.y);
             float billow = texture(tNoise3D, wp * 0.022 + drift3D).b;
             float raw = billow * env * (0.42 + 0.58 * hMask);

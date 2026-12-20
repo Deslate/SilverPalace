@@ -112,27 +112,21 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
   heightCanvas.width = 0;
   heightCanvas.height = 0;
   const d = new Uint8Array(w * h * 4);
-
-  const sample = (x, y) => {
-    const xi = ((x % w) + w) % w;
-    const yi = ((y % h) + h) % h;
-    return src[(yi * w + xi) * 4] / 255;
-  };
-
+  const sScale = strength / 255.0;
   for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const rowU = (y === 0 ? h - 1 : y - 1) * w;
+    const rowD = (y === h - 1 ? 0 : y + 1) * w;
     for (let x = 0; x < w; x++) {
-      const l = sample(x - 1, y);
-      const r = sample(x + 1, y);
-      const u = sample(x, y - 1);
-      const b = sample(x, y + 1);
-      const dx = (l - r) * strength;
-      const dy = (u - b) * strength;
-      const dz = 1.0;
-      const inv = 1.0 / Math.hypot(dx, dy, dz);
-      const idx = (y * w + x) * 4;
-      d[idx] = Math.round((dx * inv * 0.5 + 0.5) * 255);
-      d[idx + 1] = Math.round((dy * inv * 0.5 + 0.5) * 255);
-      d[idx + 2] = Math.round((dz * inv * 0.5 + 0.5) * 255);
+      const xm = x === 0 ? w - 1 : x - 1;
+      const xp = x === w - 1 ? 0 : x + 1;
+      const dx = (src[(row + xm) << 2] - src[(row + xp) << 2]) * sScale;
+      const dy = (src[(rowU + x) << 2] - src[(rowD + x) << 2]) * sScale;
+      const inv = 127.5 / Math.sqrt(dx * dx + dy * dy + 1.0);
+      const idx = (row + x) << 2;
+      d[idx] = (dx * inv + 127.5 + 0.5) | 0;
+      d[idx + 1] = (dy * inv + 127.5 + 0.5) | 0;
+      d[idx + 2] = (inv + 127.5 + 0.5) | 0;
       d[idx + 3] = 255;
     }
   }

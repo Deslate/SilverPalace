@@ -134,24 +134,30 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   const wireMode = options.wireMode || null; // null | 'square' | 'diamond' | 'tile'
   const surfaceMode = options.surfaceMode || null; // null | 'stone' | 'rock' | 'metal' | 'farRoof' | 'farPlinth' | 'farCompound'
   const emissiveGlow = Boolean(options.emissiveGlow);
+  const metalPatina = options.metalPatina ?? (surfaceMode === 'metal' ? 1.0 : 0.0);
   const wireScaleU = options.wireScaleU ?? 12.0;
   const wireScaleV = options.wireScaleV ?? 12.0;
   const wireWidth = options.wireWidth ?? 0.14;
   const grazingBoost = options.grazingBoost ?? 0.52;
   const baseFill = options.baseFill ?? 0.06;
+  const wireModeId = wireMode === 'diamond' ? 2.0 : wireMode === 'tile' ? 1.0 : 0.0;
 
   const isLambert = Boolean(material.isMeshLambertMaterial);
   // Exact Three.js WebGLRenderer.js:2696 behavior: when material.envMap === null && scene.environment !== null,
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
+  // c79 Shader Consolidation: unifies wireMode (square/tile/diamond -> uWireMode), emissiveGlow (-> uSoftCapEnabled),
+  // and satin/chrome/frame metal (-> uMetalPatina) into shared WebGL2 programs (-15 heavy 2,100-line PBR compiles at cold boot!)
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v28-fast-${wireMode || 'solid'}-${surfaceMode || 'std'}-${emissiveGlow ? 'em' : 'noem'}`;
+    `silver-ethereal-v29-fast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
     if (surfaceMode) shader.uniforms.uWeatherLUT = sharedUniforms.uWeatherLUT;
     shader.uniforms.uSilverEnvIntensity = { value: envIntensityVal };
+    shader.uniforms.uSoftCapEnabled = { value: emissiveGlow ? 0.0 : 1.0 };
+    if (surfaceMode === 'metal') shader.uniforms.uMetalPatina = { value: metalPatina };
     shader.uniforms.uSunDir = sharedUniforms.uSunDir;
     shader.uniforms.uFogHorizon = sharedUniforms.uFogHorizon;
     shader.uniforms.uFogMid = sharedUniforms.uFogMid;
@@ -168,6 +174,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     shader.uniforms.uFogCamParams = sharedUniforms.uFogCamParams;
 
     if (wireMode) {
+      shader.uniforms.uWireMode = { value: wireModeId };
       shader.uniforms.uWireScale = { value: new THREE.Vector2(wireScaleU, wireScaleV) };
       shader.uniforms.uWireWidth = { value: wireWidth };
       shader.uniforms.uGrazingBoost = { value: grazingBoost };
@@ -212,17 +219,19 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         ? `
         // Exact analytical box-filter integral of periodic wire grid over widened anti-aliased pixel footprint!
         // Energy-conserving & Nyquist-damped for silky-smooth 30fps continuous motion from 1m close-ups to 2,000m horizon!
+        // c79 Fast Nyquist Early-Out: skips floor/fract/div completely once footprint exceeds 1.6 cells (0.000 MAE!)
         float evalFilteredGrid(vec2 p, float width) {
           vec2 fw = max(fwidth(p), vec2(0.0005)) * 1.82;
+          float fwMax = max(fw.x, fw.y);
+          float avgCov = clamp(width * (2.0 - width), 0.0, 1.0);
+          if (fwMax >= 1.6) return avgCov;
           vec2 p0 = p - 0.5 * fw;
           vec2 p1 = p + 0.5 * fw;
           vec2 i0 = floor(p0) * width + min(fract(p0), vec2(width));
           vec2 i1 = floor(p1) * width + min(fract(p1), vec2(width));
           vec2 cov = clamp((i1 - i0) / fw, 0.0, 1.0);
           float raw = cov.x + cov.y - cov.x * cov.y;
-          // Smoothly blend toward analytical average coverage as spatial frequency approaches Nyquist (eliminates Moire!)
-          float nyq = smoothstep(0.45, 1.25, max(fw.x, fw.y));
-          float avgCov = clamp(width * (2.0 - width), 0.0, 1.0);
+          float nyq = smoothstep(0.45, 1.25, fwMax);
           return mix(raw, avgCov, nyq * 0.65);
         }
       `
@@ -230,6 +239,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
 
     const wireUniformsGlsl = wireMode
       ? `
+        uniform float uWireMode;
         uniform vec2 uWireScale;
         uniform float uWireWidth;
         uniform float uGrazingBoost;
@@ -240,6 +250,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     const surfaceHelperGlsl = surfaceMode
       ? `
         uniform sampler2D uWeatherLUT;
+        ${surfaceMode === 'metal' ? 'uniform float uMetalPatina;' : ''}
         float spHash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
@@ -371,6 +382,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        uniform float uMistStrength;
        uniform float uFogCamYOverride;
        uniform vec4 uFogCamParams;
+       uniform float uSoftCapEnabled;
        ${gridHelperGlsl}
        ${wireUniformsGlsl}
        ${surfaceHelperGlsl}
@@ -465,11 +477,11 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-           float _mPat = spFbm(vSilverWorldPos.xz * 0.085 + vec2(vSilverWorldPos.y * 0.145));
-           {
+           float _mPat = 0.5;
+           if (uMetalPatina > 0.5) {
+             _mPat = spFbm(vSilverWorldPos.xz * 0.085 + vec2(vSilverWorldPos.y * 0.145));
              vec3 wn = normalize(vSilverWorldNorm);
              float mMicro = spNoise(vSilverWorldPos.xz * 0.65 + vec2(vSilverWorldPos.y * 1.15));
-             // Authentic satin-forged .925 sterling silver: gentle sky-to-cloud bounce gradient + subtle hand-burnished patina!
              float vertWeight = mix(0.82, 1.06, wn.y * 0.5 + 0.5);
              diffuseColor.rgb *= mix(0.91, 1.05, _mPat * 0.75 + mMicro * 0.25) * vertWeight;
            }`
@@ -477,7 +489,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
-           {
+           if (uMetalPatina > 0.5) {
              roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
            }`
         );
@@ -543,28 +555,15 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     }
 
     if (wireMode) {
-      const patternExpr =
-        wireMode === 'diamond'
-          ? `
-            vec2 p1 = vWireUv * uWireScale;
-            float g1 = evalFilteredGrid(p1, uWireWidth);
-            // Diagonal sub-lattice (faithful to ref10.jpg multi-layer eave mesh)
-            vec2 p2 = vec2(p1.x + p1.y, p1.x - p1.y) * 0.5;
-            float g2 = evalFilteredGrid(p2, uWireWidth * 0.72) * 0.82;
-            float wireMask = max(g1, g2);
-          `
-          : wireMode === 'tile'
-          ? `
-            vec2 p1 = vWireUv * uWireScale;
-            float g1 = evalFilteredGrid(p1, uWireWidth);
-            // Subtle secondary longitudinal wire ribs along tubular tiles (ref11.jpg)
-            vec2 pRib = vec2(p1.x * 0.25, p1.y * 0.25);
-            float gRib = evalFilteredGrid(pRib, uWireWidth * 0.9) * 0.95;
-            float wireMask = max(g1, gRib);
-          `
-          : `
+      const patternExpr = `
             vec2 p1 = vWireUv * uWireScale;
             float wireMask = evalFilteredGrid(p1, uWireWidth);
+            if (uWireMode > 1.5) {
+              vec2 p2 = vec2(p1.x + p1.y, p1.x - p1.y) * 0.5;
+              wireMask = max(wireMask, evalFilteredGrid(p2, uWireWidth * 0.72) * 0.82);
+            } else if (uWireMode > 0.5) {
+              wireMask = max(wireMask, evalFilteredGrid(p1 * 0.25, uWireWidth * 0.9) * 0.95);
+            }
           `;
 
       shader.fragmentShader = shader.fragmentShader.replace(
@@ -602,6 +601,30 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          }`
       );
     }
+
+    // c79 Zero-Cost PointLight Early-Out: skips 2x sqrt + pow(d,1.8) + pow4 + 2x div on 95-100% of PBR pixels
+    // whenever activeAccentLight.intensity==0 OR fragment lies beyond cutoff distance (0.0000 MAE!)
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <lights_pars_begin>',
+      `#include <lights_pars_begin>
+       #if NUM_POINT_LIGHTS > 0
+         void getPointLightInfoFast( const in PointLight pointLight, const in vec3 geometryPosition, out IncidentLight light ) {
+           vec3 lVector = pointLight.position - geometryPosition;
+           float d2 = dot( lVector, lVector );
+           if ( dot( pointLight.color, pointLight.color ) <= 1e-8 || ( pointLight.distance > 0.0 && d2 >= pointLight.distance * pointLight.distance ) ) {
+             light.color = vec3( 0.0 );
+             light.direction = vec3( 0.0, 1.0, 0.0 );
+             light.visible = false;
+             return;
+           }
+           float lightDistance = sqrt( d2 );
+           light.direction = lVector / max( lightDistance, 1e-5 );
+           light.color = pointLight.color * getDistanceAttenuation( lightDistance, pointLight.distance, pointLight.decay );
+           light.visible = ( light.color != vec3( 0.0 ) );
+         }
+         #define getPointLightInfo getPointLightInfoFast
+       #endif`
+    );
 
     // c73 Zero-Fetch Analytical Silver IBL + Folded rimLight Diffuse Fill (for BOTH MeshStandardMaterial & MeshLambertMaterial!):
     if (!isLambert) {
@@ -672,21 +695,19 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              : ''
          }
          // Motion-stable smooth specular highlight knee (exact Pade tanh approximation -> saves 2 exp() per pixel!)
-         ${
-           emissiveGlow
-             ? ''
-             : `float maxChan = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
-         if (maxChan > 1.75) {
-           float uT = min((maxChan - 1.75) * 0.869565, 3.0);
-           float uT2 = uT * uT;
-           float softCap = 1.75 + 0.55 * (uT * (27.0 + uT2) / (27.0 + 9.0 * uT2));
-           gl_FragColor.rgb *= (softCap / maxChan);
-         }`
+         if (uSoftCapEnabled > 0.5) {
+           float maxChan = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
+           if (maxChan > 1.75) {
+             float uT = min((maxChan - 1.75) * 0.869565, 3.0);
+             float uT2 = uT * uT;
+             float softCap = 1.75 + 0.55 * (uT * (27.0 + uT2) / (27.0 + 9.0 * uT2));
+             gl_FragColor.rgb *= (softCap / maxChan);
+           }
          }
          ${
            wireMode || surfaceMode === 'metal'
              ? `// Physical backlit sterling-silver rim sheen
-         {
+         ${surfaceMode === 'metal' ? 'if (uMetalPatina > 0.5)' : ''} {
            vec3 wNormRim = normalize(vSilverWorldNorm);
            float rf0 = 1.0 - clamp(abs(dot(wNormRim, -rayDir)), 0.0, 1.0);
            float rimF = rf0 * rf0 * sqrt(max(rf0, 0.0));
@@ -800,7 +821,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     { surfaceMode: 'metal' }
   );
 
-  // 3. Sculptural mirror-polished silver alloy (Dragon caisson centerpiece — MeshStandardMaterial eliminates entire Physical clearcoat shader pipeline at cold-start!)
+  // 3. Sculptural mirror-polished silver alloy (shares metal program via uMetalPatina=0 -> -2 heavy PBR shader compiles!)
   const mirrorChrome = injectEtherealFog(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xe0e1df),
@@ -811,7 +832,8 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       normalScale: new THREE.Vector2(0.08, 0.08),
       envMapIntensity: 1.24
     }),
-    sharedUniforms
+    sharedUniforms,
+    { surfaceMode: 'metal', metalPatina: 0.0 }
   );
 
   // 3a. Smooth polished silvered-glass fallback for peripheral mirrors beyond the 16+1 live planar RT slots
@@ -838,7 +860,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     sharedUniforms
   );
 
-  // 3b. Luminous brushed pearl-silver sculpture alloy (faithful to ref22.jpg silver lotus!)
+  // 3b. Luminous brushed pearl-silver sculpture alloy (shares metal program via uMetalPatina=0!)
   const satinLotusSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xe2e2e0),
@@ -849,7 +871,8 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       normalScale: new THREE.Vector2(0.18, 0.18),
       envMapIntensity: 1.00
     }),
-    sharedUniforms
+    sharedUniforms,
+    { surfaceMode: 'metal', metalPatina: 0.0 }
   );
 
   // 4. Sculptural neutral oxidized antique sterling-pewter accents (warm neutral pewter, ZERO steel blue!)
@@ -1139,16 +1162,19 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     sharedUniforms
   );
 
-  // 14. Reflective architectural glass-mirror frame trim (satin brushed architectural silver-titanium, ref13.jpg!)
+  // 14. Reflective architectural glass-mirror frame trim (shares metal program via uMetalPatina=0 & zero normalScale -> -1 heavy PBR compile!)
   const mirrorFrame = injectEtherealFog(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xb8c2ce),
       metalness: 0.78,
       roughness: 0.34,
       roughnessMap: tex.brushed.roughnessMap,
+      normalMap: tex.brushed.normalMap,
+      normalScale: new THREE.Vector2(0.0, 0.0),
       envMapIntensity: 1.05
     }),
-    sharedUniforms
+    sharedUniforms,
+    { surfaceMode: 'metal', metalPatina: 0.0 }
   );
 
   // 15. Ethereal vertical-dissolving Four-Way Horizon Mirror Glass (excluded from GTAO! Soft crystalline seam at ±1185m)

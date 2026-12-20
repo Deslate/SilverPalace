@@ -4,7 +4,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { TemporalAAPass } from './TemporalAAPass.js';
 import { VolumetricCloudPass } from './VolumetricCloudPass.js';
-import { hdrTargetOpts } from './HdrFormat.js';
+import { hdrTargetOpts, invalidateDiscardableAttachments } from './HdrFormat.js';
 
 /**
  * c67 Zero-Copy Fused Bloom + ACESFilmic ToneMapping + Linear->sRGB + Monochrome Silver-Ash Filmic Grade:
@@ -380,6 +380,8 @@ export function createPostPipeline(
       gtaoPass.render(renderer, sceneRT, sceneRT, 0, false);
       aoTex = gtaoPass.pdRenderTarget.texture;
     }
+    // c79 TBDR Tile-Store Hint: invalidate sceneRT's resolved 2xMSAA scratch color+depth renderbuffers (MTLStoreActionDontCare!)
+    invalidateDiscardableAttachments(renderer, sceneRT);
 
     // Stage C + D: c71 Zero-Copy Fused Cloud + GTAO + Depth-Reprojected TAA (eliminates postRT & FBO#33!)
     let hdrTexture = sceneRT.texture;

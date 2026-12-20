@@ -97,7 +97,7 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   if (totalVerts === 0 || totalIdx === 0) return null;
 
   const positions = new Float32Array(totalVerts * 3);
-  const normals = new Int16Array(totalVerts * 3);
+  const normals = new Int8Array(totalVerts * 3);
   const uvs = new Uint16Array(totalVerts * 2);
   const colors = new Uint8Array(totalVerts * 3);
   const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx);
@@ -109,6 +109,7 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
     const pArr = geom.attributes.position.array;
     const nAttr = geom.attributes.normal;
     const nArr = nAttr ? nAttr.array : null;
+    const nIsI8 = nArr instanceof Int8Array;
     const nIsI16 = nArr instanceof Int16Array;
     const uAttr = geom.attributes.uv;
     const uArr = uAttr ? uAttr.array : null;
@@ -117,12 +118,17 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
 
     positions.set(pArr, vOff * 3);
     if (nArr) {
-      if (nIsI16) {
+      if (nIsI8) {
         normals.set(nArr, vOff * 3);
+      } else if (nIsI16) {
+        for (let k = 0; k < vCount * 3; k++) {
+          const v = nArr[k] * (127.0 / 32767.0);
+          normals[vOff * 3 + k] = v >= 127 ? 127 : v <= -127 ? -127 : Math.round(v);
+        }
       } else {
         for (let k = 0; k < vCount * 3; k++) {
           const v = nArr[k];
-          normals[vOff * 3 + k] = v >= 1.0 ? 32767 : v <= -1.0 ? -32767 : Math.round(v * 32767);
+          normals[vOff * 3 + k] = v >= 1.0 ? 127 : v <= -1.0 ? -127 : Math.round(v * 127);
         }
       }
     }
@@ -313,8 +319,9 @@ function createNativeInstancedGroup(
       const compiled = mergeCol.compile();
       const g = compiled.get(matKey);
       if (g) {
-        GeometryCollector.releaseGeometryCpuArrays(g);
         const mesh = new THREE.Mesh(g, mat);
+        GeometryCollector.quantizeStaticMesh(mesh);
+        GeometryCollector.releaseGeometryCpuArrays(g);
         mesh.castShadow = castShadow && !isTransparentWire;
         mesh.receiveShadow = receiveShadow;
         mesh.frustumCulled = true;
@@ -2759,8 +2766,9 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     const geom = chunk.geometry;
     const mat = materials[matKey];
     if (!mat) { geom.dispose(); continue; }
-    GeometryCollector.releaseGeometryCpuArrays(geom);
     const mesh = new THREE.Mesh(geom, mat);
+    GeometryCollector.quantizeStaticMesh(mesh);
+    GeometryCollector.releaseGeometryCpuArrays(geom);
     mesh.castShadow = matKey !== 'wireRoofTile' && matKey !== 'wireEaveSoffit' && matKey !== 'wireStructure' && matKey !== 'lanternCore' && matKey !== 'avenueWetSlate';
     mesh.receiveShadow = true;
     if (chunk.bucketTag !== null && chunk.bucketTag !== undefined) {
@@ -3032,7 +3040,6 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     mg.traverse((o) => {
       if (o.isMesh) {
         o.frustumCulled = false;
-        if (o.material === materials.wireRoofTile) o.receiveShadow = false;
       }
     });
     return mg;
@@ -3057,7 +3064,10 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     }
     const macroGroup = customMacroDistrictGroups[di];
     for (const child of macroGroup.children) {
-      if (child.geometry?.boundingBox) box.union(child.geometry.boundingBox);
+      if (child.geometry?.boundingBox) {
+        child.updateMatrix();
+        box.union(child.geometry.boundingBox.clone().applyMatrix4(child.matrix));
+      }
     }
     if (dLod0Entries.length === 0 && dShadowPropEntries.length === 0 && macroGroup.children.length === 0) continue;
     const { grp: lod0Group, smallGroup: lod0SmallGroup, detailShadowGroup } = buildDistrictLod0(
@@ -3372,8 +3382,9 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     tUv.setXY(i, tUv.getX(i) * 58, tUv.getY(i) * 58);
   }
   terrainGeom.computeVertexNormals();
-  GeometryCollector.releaseGeometryCpuArrays(terrainGeom);
   const terrainMesh = new THREE.Mesh(terrainGeom, materials.mountainRockMat);
+  GeometryCollector.quantizeStaticMesh(terrainMesh, { maxHalfExtent: 2600 });
+  GeometryCollector.releaseGeometryCpuArrays(terrainGeom);
   terrainMesh.name = 'terrain';
   terrainMesh.renderOrder = 4;
   terrainMesh.receiveShadow = true;

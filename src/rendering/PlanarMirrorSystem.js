@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { updateSharedFogCamParams } from '../materials/SilverMaterials.js';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
-import { hdrTargetOpts } from './HdrFormat.js';
+import { hdrTargetOpts, invalidateDiscardableAttachments } from './HdrFormat.js';
 
 /**
  * Physically-Based Linear HDR Architectural Silver-Mirror Shader:
@@ -826,6 +826,8 @@ export class PlanarMirrorSystem {
     renderer.render(scene, reflCam);
 
     renderer.setRenderTarget(prevRT);
+    // c79 TBDR Tile-Store Hint: discard mirror MSAA scratch / depth renderbuffers after resolve (MTLStoreActionDontCare!)
+    invalidateDiscardableAttachments(renderer, slotRT);
     renderer.xr.enabled = prevXr;
     renderer.shadowMap.autoUpdate = prevShadowAuto;
     renderer.shadowMap.needsUpdate = prevShadowNeeds;

@@ -6,6 +6,7 @@ import { createVolumetricCloudSea } from './rendering/CloudSea.js';
 import { createTiangongVolumetricClouds } from './rendering/VolumetricClouds.js';
 import { createSilverAtmosphereFX } from './rendering/SilverAtmosphereFX.js';
 import { createPostPipeline } from './rendering/PostPipeline.js';
+import { resolvePackedHdrFormat } from './rendering/HdrFormat.js';
 import { CAMERA_PRESETS, ExplorerController } from './controls/ExplorerController.js';
 
 const canvas = document.getElementById('scene-canvas');
@@ -111,7 +112,7 @@ const buildDefaultProfile = (isMob) =>
         textureScale: 1.0,
         mirrorOptions: {
           maxPlanarSlots: 10,
-          heroSlotCount: 2,
+          heroSlotCount: 3,
           sheenSize: 768,
           heroSize: 768,
           subSize: 512,
@@ -663,8 +664,9 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c78',
-    perfProfile: `c78_${activePerfProfile.id}`,
+    version: 'c79',
+    perfProfile: `c79_${activePerfProfile.id}`,
+    getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
