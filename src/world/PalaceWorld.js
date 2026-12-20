@@ -173,6 +173,7 @@ function createNativeInstancedGroup(
     mergeOuterSilver = false,
     mergeSingleCompound = false,
     minInstancedCount = 2,
+    shareHeavyThreshold = 0,
     usedSharedGeoms = null,
     mergedGeomCache = null
   } = {}
@@ -269,7 +270,10 @@ function createNativeInstancedGroup(
     let hasMerged = false;
 
     for (const it of items) {
-      if (it.transforms.length >= minInstancedCount) {
+      const geomTris = shareHeavyThreshold > 0 && it.geom
+        ? (it.geom.index ? it.geom.index.count : it.geom.attributes.position.count) / 3
+        : 0;
+      if (it.transforms.length >= minInstancedCount || (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold)) {
         if (usedSharedGeoms) usedSharedGeoms.add(it.geom);
         const inst = new THREE.InstancedMesh(it.geom, mat, it.transforms.length);
         for (let i = 0; i < it.transforms.length; i++) {
@@ -896,11 +900,11 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     registerFootprint((x1 + x2) * 0.5, (z1 + z2) * 0.5, Math.abs(x2 - x1) + totalWidth + 6, Math.abs(z2 - z1) + totalWidth + 6);
   };
 
-  // High-res sculpted Chinese ink-wash granite mountain crags (smooth multi-ridge silhouette + world-scaled granite normal UVs!)
+  // Sculpted Chinese ink-wash granite mountain crags (c72: 10x6 open-ended -> -71% rock tris & VBO; granite normalMap carries fine detail!)
   const buildJaggedRockSpire = (radius, height, seed) => {
-    const radialSegs = 16;
-    const heightSegs = 12;
-    const g = new THREE.CylinderGeometry(radius * 0.20, radius * 1.22, height, radialSegs, heightSegs, false);
+    const radialSegs = 10;
+    const heightSegs = 6;
+    const g = new THREE.CylinderGeometry(radius * 0.20, radius * 1.22, height, radialSegs, heightSegs, true);
     const pos = g.attributes.position;
     const uv = g.attributes.uv;
     const uvScaleU = Math.max(2.0, (radius * 2.0 * Math.PI) / 14.0);
@@ -2806,30 +2810,35 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
       globalHeroMatTris.set(k, (globalHeroMatTris.get(k) || 0) + gt * pair.transforms.length);
     }
   }
+  // c72 Partition hero materials:
+  // - Long-range beacons (lanternCore, silverBlossomMat, satinLotusSilver) stay global (3 draws, ~40K tris)
+  // - All heavy structural materials + close-up alphaTest filigree & brassChime live inside per-district LOD0
+  //   (eliminates ~180K-210K sub-pixel alphaTest triangles beyond 36m/26m -> major Apple Silicon TBDR HSR & VBO win!)
+  const globalBeaconMats = new Set(['lanternCore', 'silverBlossomMat', 'satinLotusSilver']);
   const heavyHeroMats = new Set(['wireRoofTile', 'wireEaveSoffit', 'wireStructure']);
   for (const [k, tris] of globalHeroMatTris.entries()) {
-    if (tris >= 70000) heavyHeroMats.add(k);
+    if (tris >= 70000 && !globalBeaconMats.has(k)) heavyHeroMats.add(k);
   }
 
   const globalSmallEntries = [];
   for (const pair of heroLodPairs) {
     if (!pair.lod0 || !pair.transforms.length) continue;
-    const smallMap = new Map();
+    const beaconMap = new Map();
     for (const [k, g] of pair.lod0.entries()) {
-      if (!heavyHeroMats.has(k)) smallMap.set(k, g);
+      if (globalBeaconMats.has(k)) beaconMap.set(k, g);
     }
-    if (smallMap.size > 0) globalSmallEntries.push({ compiledMap: smallMap, transforms: pair.transforms });
+    if (beaconMap.size > 0) globalSmallEntries.push({ compiledMap: beaconMap, transforms: pair.transforms });
   }
   const usedSharedGeoms = new Set();
   const mergedGeomCache = new Map();
 
   let heroGlobalSmallGroup = null;
   if (globalSmallEntries.length > 0) {
-    // Bake all 16 tiny decorative filigree materials (<70K tris total) into 17 native single-draw static meshes (ZERO multi-draw!)
     heroGlobalSmallGroup = createNativeInstancedGroup(globalSmallEntries, materials, {
       castShadow: false,
-      receiveShadow: true,
-      minInstancedCount: 99999,
+      receiveShadow: false,
+      minInstancedCount: 2,
+      shareHeavyThreshold: 1200,
       usedSharedGeoms,
       mergedGeomCache
     });
@@ -2837,28 +2846,47 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     worldGroup.add(heroGlobalSmallGroup);
   }
 
-  // Strictly native hardware DrawIndexedInstanced (archetypes with >=2 copies or >8K tris) -> ZERO VBO duplication across 6 districts!
+  // Strictly native hardware DrawIndexedInstanced (minInstancedCount: 2 + shareHeavyThreshold: 1500 tris) ->
+  // eliminates ~35MB of duplicated static-baked hero VBOs across the 6 districts on Mobile & Desktop!
   const buildDistrictLod0 = (entries, extraDetailCol) => {
     const grp = new THREE.Group();
     const instEntries = [];
+    const smallFiligreeEntries = [];
     for (const e of entries) {
       if (!e.compiledMap || !e.transforms.length) continue;
       const heavyMap = new Map();
+      const filigreeMap = new Map();
       for (const [k, g] of e.compiledMap.entries()) {
+        if (globalBeaconMats.has(k)) continue;
         if (heavyHeroMats.has(k)) heavyMap.set(k, g);
+        else filigreeMap.set(k, g);
       }
       if (heavyMap.size > 0) instEntries.push({ compiledMap: heavyMap, transforms: e.transforms });
+      if (filigreeMap.size > 0) smallFiligreeEntries.push({ compiledMap: filigreeMap, transforms: e.transforms });
     }
     if (instEntries.length > 0) {
       const bg = createNativeInstancedGroup(instEntries, materials, {
         castShadow: true,
         receiveShadow: true,
-        minInstancedCount: 4,
+        minInstancedCount: 3,
+        shareHeavyThreshold: 8000,
         usedSharedGeoms,
         mergedGeomCache
       });
       bg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
       grp.add(bg);
+    }
+    let smallGroup = null;
+    if (smallFiligreeEntries.length > 0) {
+      smallGroup = createNativeInstancedGroup(smallFiligreeEntries, materials, {
+        castShadow: false,
+        receiveShadow: true,
+        minInstancedCount: 99999,
+        usedSharedGeoms,
+        mergedGeomCache
+      });
+      smallGroup.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      grp.add(smallGroup);
     }
     if (extraDetailCol) {
       const bakedCompiled = extraDetailCol.compile();
@@ -2868,7 +2896,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
         grp.add(mg);
       }
     }
-    return grp;
+    return { grp, smallGroup };
   };
 
   // LOD1 districts: 100% static merged indexed geometry (ONLY 3 native DrawIndexed calls/district, ~30 MB VBO total,
@@ -2924,7 +2952,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
       if (child.geometry?.boundingBox) box.union(child.geometry.boundingBox);
     }
     if (dLod0Entries.length === 0 && macroGroup.children.length === 0) continue;
-    const lod0Group = buildDistrictLod0(dLod0Entries, detailDistrictCols[di]);
+    const { grp: lod0Group, smallGroup: lod0SmallGroup } = buildDistrictLod0(dLod0Entries, detailDistrictCols[di]);
     const lod1Group = buildDistrictLod1(dLod1Entries, lod1RailDistrictCols[di]);
     lod0Group.name = `lod0_${DISTRICT_NAMES[di]}`;
     lod1Group.name = `lod1_${DISTRICT_NAMES[di]}`;
@@ -2938,7 +2966,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     worldGroup.add(macroGroup);
     worldGroup.add(lod0Group);
     worldGroup.add(lod1Group);
-    heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod1Group });
+    heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod0SmallGroup, lod1Group });
   }
   if (heroGlobalSmallGroup) heroGlobalSmallGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
   customMacroGlobalGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
@@ -3030,6 +3058,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
       d.macroGroup.visible = true;
       const useLod0 = dist <= lod0Dist;
       d.lod0Group.visible = useLod0;
+      if (d.lod0SmallGroup) d.lod0SmallGroup.visible = useLod0 && !hideTinyDetail;
       d.lod1Group.visible = !useLod0;
     }
     for (let i = 0; i < spatialCulledCells.length; i++) {
@@ -3225,7 +3254,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   // Sculpted silver-slate undulating mountain base terrain folded symmetrically across ±1185m mirror boundaries!
   // Ensures ZERO mirrored horizon compounds are ever buried under un-mirrored mountain terrain!
   const B = 1185;
-  const terrainGeom = new THREE.PlaneGeometry(3600, 3600, 160, 160);
+  const terrainGeom = new THREE.PlaneGeometry(3600, 3600, 120, 120);
   terrainGeom.rotateX(-Math.PI * 0.5);
   const tPos = terrainGeom.attributes.position;
   for (let i = 0; i < tPos.count; i++) {

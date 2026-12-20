@@ -98,22 +98,23 @@ export function createVolumetricCloudSea(sharedUniforms) {
   basePlane.position.y = -5.5;
   group.add(basePlane);
 
-  // Outer-valley & deep-floor animated Cloud-Sea strata (core canals y>0m belong 100% to 3D raymarched volumetric cloud beds!)
+  // c72 Consolidated Cloud-Sea strata (10 -> 6 layers, -40% full-Retina 2xMSAA transparent overdraw!)
+  // Uses hollow RingGeometry(250, 2100) for outerOnly strata -> ZERO discard fragments over the 500m central palace!
   const layers = [
     { y: -2.2, scale: 0.0022, speed: 0.016, opacity: 0.84, seed: 1.1, outerOnly: 0.0 },
-    { y: 1.4, scale: 0.0030, speed: -0.014, opacity: 0.42, seed: 4.7, outerOnly: 1.0 },
-    { y: 6.2, scale: 0.0038, speed: 0.012, opacity: 0.34, seed: 9.3, outerOnly: 1.0 },
-    { y: 14.0, scale: 0.0046, speed: -0.010, opacity: 0.24, seed: 15.8, outerOnly: 1.0 },
-    { y: 27.0, scale: 0.0032, speed: 0.009, opacity: 0.24, seed: 42.1, outerOnly: 1.0 },
-    { y: 38.0, scale: 0.0026, speed: -0.007, opacity: 0.18, seed: 57.6, outerOnly: 1.0 },
-    { y: 68.0, scale: 0.0024, speed: 0.010, opacity: 0.32, seed: 82.1, outerOnly: 4.0 },  // Northern high-mountain Shanshui cloud river
-    { y: 88.0, scale: 0.0020, speed: -0.008, opacity: 0.28, seed: 94.7, outerOnly: 4.0 }, // High horizon mountain-crest mist ribbon
-    { y: 108.0, scale: 0.0022, speed: 0.009, opacity: 0.34, seed: 112.4, outerOnly: 4.0 } // Far-north mirror-horizon cloud-sea valley veil!
+    { y: 2.2, scale: 0.0032, speed: -0.014, opacity: 0.52, seed: 4.7, outerOnly: 1.0 },
+    { y: 15.0, scale: 0.0042, speed: 0.011, opacity: 0.36, seed: 15.8, outerOnly: 1.0 },
+    { y: 33.0, scale: 0.0029, speed: -0.008, opacity: 0.32, seed: 42.1, outerOnly: 1.0 },
+    { y: 74.0, scale: 0.0023, speed: 0.010, opacity: 0.42, seed: 82.1, outerOnly: 4.0 },
+    { y: 102.0, scale: 0.0021, speed: -0.009, opacity: 0.42, seed: 112.4, outerOnly: 4.0 }
   ];
 
   const geom = new THREE.PlaneGeometry(4200, 4200, 1, 1);
   geom.rotateX(-Math.PI * 0.5);
-  // c68: Tightly bound far-north high-altitude cloud strata (z < -720) so they never waste full-screen discarded fragments!
+  // Hollow outer ring centered at (0, -140) matching coreDist > 260m -> eliminates 100% of central-palace discard pixels!
+  const outerRingGeom = new THREE.RingGeometry(245, 2250, 32, 1);
+  outerRingGeom.rotateX(-Math.PI * 0.5);
+  // Tightly bound far-north high-altitude cloud strata (z < -720) so they never waste full-screen discarded fragments!
   const northGeom = new THREE.PlaneGeometry(4200, 1600, 1, 1);
   northGeom.rotateX(-Math.PI * 0.5);
 
@@ -122,7 +123,7 @@ export function createVolumetricCloudSea(sharedUniforms) {
       name: 'BakedCloudSeaStrataShader',
       transparent: true,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: cfg.y <= 3.0 ? THREE.FrontSide : THREE.DoubleSide,
       uniforms: {
         uTime: sharedUniforms.uTime,
         uSunDir: sharedUniforms.uSunDir,
@@ -209,8 +210,9 @@ export function createVolumetricCloudSea(sharedUniforms) {
     });
 
     const isNorthBand = cfg.outerOnly > 3.5;
-    const mesh = new THREE.Mesh(isNorthBand ? northGeom : geom, mat);
-    mesh.position.set(0, cfg.y, isNorthBand ? -1480 : 0);
+    const isOuterRing = cfg.outerOnly > 0.5 && !isNorthBand;
+    const mesh = new THREE.Mesh(isNorthBand ? northGeom : isOuterRing ? outerRingGeom : geom, mat);
+    mesh.position.set(0, cfg.y, isNorthBand ? -1480 : isOuterRing ? -140 : 0);
     mesh.renderOrder = 2;
     group.add(mesh);
   }

@@ -356,21 +356,20 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+           float _mPat = spFbm(vSilverWorldPos.xz * 0.085 + vec2(vSilverWorldPos.y * 0.145));
            {
              vec3 wn = normalize(vSilverWorldNorm);
-             float mPat = spFbm(vSilverWorldPos.xz * 0.085 + vec2(vSilverWorldPos.y * 0.145));
              float mMicro = spNoise(vSilverWorldPos.xz * 0.65 + vec2(vSilverWorldPos.y * 1.15));
              // Authentic satin-forged .925 sterling silver: gentle sky-to-cloud bounce gradient + subtle hand-burnished patina!
              float vertWeight = mix(0.82, 1.06, wn.y * 0.5 + 0.5);
-             diffuseColor.rgb *= mix(0.91, 1.05, mPat * 0.75 + mMicro * 0.25) * vertWeight;
+             diffuseColor.rgb *= mix(0.91, 1.05, _mPat * 0.75 + mMicro * 0.25) * vertWeight;
            }`
         )
         .replace(
           '#include <roughnessmap_fragment>',
           `#include <roughnessmap_fragment>
            {
-             float mPat = spFbm(vSilverWorldPos.xz * 0.11 + vec2(vSilverWorldPos.y * 0.16));
-             roughnessFactor = clamp(roughnessFactor + (mPat - 0.5) * 0.11, 0.18, 0.86);
+             roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
            }`
         );
     } else if (surfaceMode === 'farRoof') {
@@ -472,8 +471,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       );
     }
 
-    // Kaplanyan / Toksvig Geometric + Normal-Map Specular Anti-Aliasing (skipped on Lambert farRoof / farPlinth / farCompound!)
-    if (surfaceMode !== 'farRoof' && surfaceMode !== 'farPlinth' && surfaceMode !== 'farCompound') {
+    // Kaplanyan / Toksvig Geometric + Normal-Map Specular Anti-Aliasing (skipped on Lambert far* & analytical-AA wireMode!)
+    if (surfaceMode !== 'farRoof' && surfaceMode !== 'farPlinth' && surfaceMode !== 'farCompound' && !wireMode) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <normal_fragment_maps>',
         `#include <normal_fragment_maps>

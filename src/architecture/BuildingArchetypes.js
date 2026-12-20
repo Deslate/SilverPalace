@@ -94,17 +94,14 @@ export function emitTerracePlinth(col, cx, baseY, cz, width, depth, height = 2.0
           for (const sz of [-1, 1]) {
             if (sz === 1 && excludeSouthX.length > 0 && excludeSouthX.some((ex) => Math.abs(mx - ex) < 3.6)) continue;
             const nz = cz + sz * (td * 0.5 + 0.05);
-            // Deep dark-pewter shadow niche backplate + inset laser-cut silver fretwork relief + double-stepped coping frame!
+            // Deep dark-pewter shadow niche backplate + inset laser-cut silver fretwork relief + stepped coping frame + diamond medallion boss!
             col.addBox('darkPewter', panelW, panelH, 0.06, mx, ny, nz);
             col.addPlane('fretworkMat', panelW * 0.92, panelH * 0.86, mx, ny, nz + sz * 0.065, 0, sz > 0 ? 0 : Math.PI, 0);
             col.addBox('brightSilver', panelW + 0.38, 0.14, 0.22, mx, ny + panelH * 0.5 + 0.07, nz + sz * 0.05);
             col.addBox('brightSilver', panelW + 0.38, 0.14, 0.22, mx, ny - panelH * 0.5 - 0.07, nz + sz * 0.05);
             col.addBox('brightSilver', 0.14, panelH + 0.14, 0.22, mx - panelW * 0.5, ny, nz + sz * 0.05);
             col.addBox('brightSilver', 0.14, panelH + 0.14, 0.22, mx + panelW * 0.5, ny, nz + sz * 0.05);
-            // Recessed inner slate bevel fillet + central sculpted silver medallion boss
-            col.addBox('plinthSlate', panelW - 0.12, 0.08, 0.12, mx, ny + panelH * 0.5 - 0.04, nz + sz * 0.03);
-            col.addBox('plinthSlate', panelW - 0.12, 0.08, 0.12, mx, ny - panelH * 0.5 + 0.04, nz + sz * 0.03);
-            col.addCyl('brightSilver', 0.26, 0.30, 0.10, 8, mx, ny, nz + sz * 0.07, Math.PI * 0.5, 0, 0);
+            col.addCyl('brightSilver', 0.26, 0.30, 0.10, 4, mx, ny, nz + sz * 0.07, Math.PI * 0.5, 0, 0, true);
           }
         }
       }
@@ -131,9 +128,7 @@ export function emitTerracePlinth(col, cx, baseY, cz, width, depth, height = 2.0
             col.addBox('brightSilver', 0.22, 0.14, panelD + 0.38, nx + sx * 0.05, ny - panelH * 0.5 - 0.07, mz);
             col.addBox('brightSilver', 0.22, panelH + 0.14, 0.14, nx + sx * 0.05, ny, mz - panelD * 0.5);
             col.addBox('brightSilver', 0.22, panelH + 0.14, 0.14, nx + sx * 0.05, ny, mz + panelD * 0.5);
-            col.addBox('plinthSlate', 0.12, 0.08, panelD - 0.12, nx + sx * 0.03, ny + panelH * 0.5 - 0.04, mz);
-            col.addBox('plinthSlate', 0.12, 0.08, panelD - 0.12, nx + sx * 0.03, ny - panelH * 0.5 + 0.04, mz);
-            col.addCyl('brightSilver', 0.26, 0.30, 0.10, 8, nx + sx * 0.07, ny, mz, 0, 0, Math.PI * 0.5);
+            col.addCyl('brightSilver', 0.26, 0.30, 0.10, 4, nx + sx * 0.07, ny, mz, 0, 0, Math.PI * 0.5, true);
           }
         }
       }

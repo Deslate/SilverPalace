@@ -494,8 +494,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c71',
-    perfProfile: `c71_${activePerfProfile.id}`,
+    version: 'c72',
+    perfProfile: `c72_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
