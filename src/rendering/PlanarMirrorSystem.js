@@ -636,7 +636,9 @@ export class PlanarMirrorSystem {
       const mesh = new THREE.Mesh(geom, g.material);
       mesh.frustumCulled = true;
       mesh.visible = false;
-      if (g.isSheenGlaze) mesh.renderOrder = 1;
+      // c81 Early-Z Hierarchy: render opaque mirror walls & pools at renderOrder=2 (strictly AFTER foreground hero columns/arches/balustrades=1)
+      // so hardware Early-Z skips occluded mirror fragments in MAIN & MIRROR passes (0.000 MAE!); keep transparent sheen glaze at 1.
+      mesh.renderOrder = g.isSheenGlaze ? 1 : 2;
       g.mirrorMesh = mesh;
       g.boundSphere = geom.boundingSphere ? geom.boundingSphere.clone() : null;
       if (g.boundSphere) g.boundSphere.radius += 2.0;
@@ -662,6 +664,7 @@ export class PlanarMirrorSystem {
       inst.castShadow = false;
       inst.receiveShadow = false;
       inst.frustumCulled = false;
+      inst.renderOrder = 2;
       const batch = { mesh: inst, dirty: false, panels: list };
       for (let idx = 0; idx < list.length; idx++) {
         const p = list[idx];

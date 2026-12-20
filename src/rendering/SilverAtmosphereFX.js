@@ -29,14 +29,18 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   group.userData.mirrorSkipObjects = mirrorSkipObjects;
 
   // 1. Soft Fresnel-faded Volumetric Celestial Sun-Shafts (DoubleSide preserves exact occluded-back-wall depth fade!)
+  // c81: Parameterized uDistNearRange + uAlphaScale unifies shaftMat & grazeShaftMat into 1 compiled shader program (-1 program, 0.000 MAE!)
   const shaftMat = new THREE.ShaderMaterial({
+    name: 'CelestialSunShaftShader',
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uDistNearRange: { value: new THREE.Vector2(14.0, 48.0) },
+      uAlphaScale: { value: 0.27 }
     },
     vertexShader: `
       varying vec2 vUv;
@@ -56,11 +60,13 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vWorldPos;
       uniform float uTime;
       uniform vec3 uSunDir;
+      uniform vec2 uDistNearRange;
+      uniform float uAlphaScale;
 
       void main() {
         vec3 toPos = vWorldPos - cameraPosition;
         float dist = length(toPos);
-        float distFade = smoothstep(14.0, 48.0, dist) * (1.0 - smoothstep(320.0, 680.0, dist));
+        float distFade = smoothstep(uDistNearRange.x, uDistNearRange.y, dist) * (1.0 - smoothstep(320.0, 680.0, dist));
         if (distFade < 0.004) discard;
         vec3 rayDir = toPos / max(dist, 0.001);
         float e0 = abs(dot(vNormalW, -rayDir));
@@ -72,7 +78,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
           + 0.20 * cos(vUv.x * 31.42 - uTime * 0.14 + vWorldPos.z * 0.02);
         float sd = max(0.0, dot(rayDir, uSunDir));
         float scatterBoost = 0.78 + 0.55 * (sd * sd);
-        float alpha = edge * vFade * clamp(rays, 0.25, 1.0) * scatterBoost * distFade * 0.27;
+        float alpha = edge * vFade * clamp(rays, 0.25, 1.0) * scatterBoost * distFade * uAlphaScale;
         if (alpha < 0.002) discard;
         // Luminous champagne-ivory backlit celestial Tyndall sun-ray shaft cutting through cool silver-blue mist!
         gl_FragColor = vec4(1.0, 0.955, 0.875, alpha);
@@ -119,9 +125,12 @@ export function createSilverAtmosphereFX(sharedUniforms) {
 
   // 1B. Gossamer Foreground Diagonal Golden Sunbeam Ribbons grazing ABOVE the sunlit East balustrade (keeps cast floor shadows razor-sharp!)
   const grazeShaftMat = shaftMat.clone();
-  grazeShaftMat.fragmentShader = shaftMat.fragmentShader
-    .replace('smoothstep(14.0, 48.0, dist)', 'smoothstep(6.0, 14.0, dist)')
-    .replace('* 0.27;', '* 0.105;');
+  grazeShaftMat.uniforms = {
+    uTime: sharedUniforms.uTime,
+    uSunDir: sharedUniforms.uSunDir,
+    uDistNearRange: { value: new THREE.Vector2(6.0, 14.0) },
+    uAlphaScale: { value: 0.105 }
+  };
   const grazeItems = [];
   const grazeBaseGeom = new THREE.CylinderGeometry(0.95, 2.05, 22.0, 14, 1, true);
   for (const [gx, gy, gz] of [

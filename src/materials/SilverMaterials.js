@@ -1,14 +1,36 @@
 import * as THREE from 'three';
 import { createAllProceduralTextures, setProceduralAnisotropy, setProceduralTextureScale } from './ProceduralTextures.js';
 
+function makePeriodicHash2Table(p) {
+  const tbl = new Float32Array(p * p);
+  for (let y = 0; y < p; y++) {
+    for (let x = 0; x < p; x++) {
+      const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+      tbl[y * p + x] = s - Math.floor(s);
+    }
+  }
+  return tbl;
+}
+
+const _wHashTables = new Map();
+function getWHashTable(p) {
+  let t = _wHashTables.get(p);
+  if (!t) {
+    t = makePeriodicHash2Table(p);
+    _wHashTables.set(p, t);
+  }
+  return t;
+}
+
 function wHash2P(ix, iy, p) {
+  const tbl = getWHashTable(p);
   const x = ((ix % p) + p) % p;
   const y = ((iy % p) + p) % p;
-  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return s - Math.floor(s);
+  return tbl[y * p + x];
 }
 
 function wNoise2P(u, v, p) {
+  const tbl = getWHashTable(p);
   const x = u * p;
   const y = v * p;
   const ix = Math.floor(x);
@@ -17,10 +39,16 @@ function wNoise2P(u, v, p) {
   const fy = y - iy;
   const ux = fx * fx * (3.0 - 2.0 * fx);
   const uy = fy * fy * (3.0 - 2.0 * fy);
-  const a = wHash2P(ix, iy, p);
-  const b = wHash2P(ix + 1, iy, p);
-  const c = wHash2P(ix, iy + 1, p);
-  const d = wHash2P(ix + 1, iy + 1, p);
+  const x0 = ((ix % p) + p) % p;
+  const x1 = x0 + 1 === p ? 0 : x0 + 1;
+  const y0 = ((iy % p) + p) % p;
+  const y1 = y0 + 1 === p ? 0 : y0 + 1;
+  const r0 = y0 * p;
+  const r1 = y1 * p;
+  const a = tbl[r0 + x0];
+  const b = tbl[r0 + x1];
+  const c = tbl[r1 + x0];
+  const d = tbl[r1 + x1];
   return (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy;
 }
 
@@ -970,12 +998,15 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   );
 
   // 7. Airy Fine-Spun Luminous .925 Sterling-Silver Wire-Mesh Roof Tiles (concept_user_20261219.png bright silver lace, zero charcoal heaviness!)
+  // c81 forceSinglePass: true eliminates Three.js's 2-pass Back(#define FLIP_SIDED)+Front render on transparent DoubleSide sheets:
+  // halves ALL WireMesh_Trans draws & vertex/triangle work across MAIN + ALL MIRROR passes & eliminates 2 heavy 2,116-line PBR compiles!
   const wireRoofTile = injectEtherealFog(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xb0b5bd),
       metalness: 0.78,
       roughness: 0.31,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,
@@ -992,6 +1023,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       metalness: 0.78,
       roughness: 0.32,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,
@@ -1008,6 +1040,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       metalness: 0.78,
       roughness: 0.31,
       side: THREE.DoubleSide,
+      forceSinglePass: true,
       transparent: true,
       depthWrite: false,
       alphaTest: 0.03,

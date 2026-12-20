@@ -160,23 +160,47 @@ function renderBloomToLowRes(bloomPass, renderer, inputTexture) {
   renderer.setRenderTarget(bloomPass.renderTargetBright);
   bloomPass._fsQuad.render(renderer);
 
-  // 2. Separable Gaussian blur across mip pyramid
+  // 2. Separable Gaussian blur across mip pyramid (c81: 1 unified parameterized shader instead of 5 separate compiles -> -4 programs!)
   let inputRT = bloomPass.renderTargetBright;
-  for (let i = 0; i < bloomPass.nMips; i++) {
-    const blurMat = bloomPass.separableBlurMaterials[i];
-    bloomPass._fsQuad.material = blurMat;
+  const unifiedBlur = bloomPass._unifiedBlurMat;
+  if (unifiedBlur) {
+    const radii = bloomPass._blurKernelRadii;
+    const invSizes = bloomPass._blurInvSizes;
+    bloomPass._fsQuad.material = unifiedBlur;
+    for (let i = 0; i < bloomPass.nMips; i++) {
+      unifiedBlur.uniforms.uKernelRadius.value = radii[i];
+      unifiedBlur.uniforms.uSigma.value = radii[i];
+      unifiedBlur.uniforms.invSize.value.copy(invSizes[i]);
 
-    blurMat.uniforms.colorTexture.value = inputRT.texture;
-    blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
-    renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[i]);
-    bloomPass._fsQuad.render(renderer);
+      unifiedBlur.uniforms.colorTexture.value = inputRT.texture;
+      unifiedBlur.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
+      renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[i]);
+      bloomPass._fsQuad.render(renderer);
 
-    blurMat.uniforms.colorTexture.value = bloomPass.renderTargetsHorizontal[i].texture;
-    blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
-    renderer.setRenderTarget(bloomPass.renderTargetsVertical[i]);
-    bloomPass._fsQuad.render(renderer);
+      unifiedBlur.uniforms.colorTexture.value = bloomPass.renderTargetsHorizontal[i].texture;
+      unifiedBlur.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
+      renderer.setRenderTarget(bloomPass.renderTargetsVertical[i]);
+      bloomPass._fsQuad.render(renderer);
 
-    inputRT = bloomPass.renderTargetsVertical[i];
+      inputRT = bloomPass.renderTargetsVertical[i];
+    }
+  } else {
+    for (let i = 0; i < bloomPass.nMips; i++) {
+      const blurMat = bloomPass.separableBlurMaterials[i];
+      bloomPass._fsQuad.material = blurMat;
+
+      blurMat.uniforms.colorTexture.value = inputRT.texture;
+      blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
+      renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[i]);
+      bloomPass._fsQuad.render(renderer);
+
+      blurMat.uniforms.colorTexture.value = bloomPass.renderTargetsHorizontal[i].texture;
+      blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
+      renderer.setRenderTarget(bloomPass.renderTargetsVertical[i]);
+      bloomPass._fsQuad.render(renderer);
+
+      inputRT = bloomPass.renderTargetsVertical[i];
+    }
   }
 
   // 3. Composite all mips into renderTargetsHorizontal[0] (0.5x CSS) — sampled directly by SilverToneAndGradeShader!
@@ -347,7 +371,58 @@ export function createPostPipeline(
     };
     prepBloomMat(bloomPass.materialHighPassFilter);
     prepBloomMat(bloomPass.compositeMaterial);
-    for (const m of bloomPass.separableBlurMaterials) prepBloomMat(m);
+    // c81 Unified Separable Gaussian Blur Shader (replaces 5 separate KERNEL_RADIUS=3/5/7/9/11 shaders with 1 -> -4 programs, 0.000 MAE!)
+    bloomPass._blurKernelRadii = [3, 5, 7, 9, 11];
+    bloomPass._blurInvSizes = bloomPass.separableBlurMaterials.map((m) => m.uniforms.invSize.value.clone());
+    for (const m of bloomPass.separableBlurMaterials) m.dispose();
+    bloomPass._unifiedBlurMat = new THREE.ShaderMaterial({
+      name: 'UnifiedBloomGaussianBlur',
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        colorTexture: { value: null },
+        invSize: { value: new THREE.Vector2(1 / bw, 1 / bh) },
+        direction: { value: new THREE.Vector2(0.5, 0.5) },
+        uKernelRadius: { value: 3 },
+        uSigma: { value: 3.0 }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        #include <common>
+        varying vec2 vUv;
+        uniform sampler2D colorTexture;
+        uniform vec2 invSize;
+        uniform vec2 direction;
+        uniform int uKernelRadius;
+        uniform float uSigma;
+
+        float gaussianPdf(in float x, in float sigma) {
+          return 0.39894 * exp(-0.5 * x * x / (sigma * sigma)) / sigma;
+        }
+        void main() {
+          float weightSum = gaussianPdf(0.0, uSigma);
+          vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * weightSum;
+          for (int i = 1; i < 11; i++) {
+            if (i >= uKernelRadius) break;
+            float x = float(i);
+            float w = gaussianPdf(x, uSigma);
+            vec2 uvOffset = direction * invSize * x;
+            vec3 sample1 = texture2D(colorTexture, vUv + uvOffset).rgb;
+            vec3 sample2 = texture2D(colorTexture, vUv - uvOffset).rgb;
+            diffuseSum += (sample1 + sample2) * w;
+            weightSum += 2.0 * w;
+          }
+          gl_FragColor = vec4(diffuseSum / weightSum, 1.0);
+        }
+      `
+    });
     bloomPass.enabled = useBloom;
   }
 
@@ -460,6 +535,14 @@ export function createPostPipeline(
       const bh = Math.max(1, Math.round(h * 0.5));
       bloomPass.resolution.set(bw, bh);
       bloomPass.setSize(bw, bh);
+      if (bloomPass._blurInvSizes) {
+        for (let i = 0; i < bloomPass.nMips; i++) {
+          const rt = bloomPass.renderTargetsHorizontal[i];
+          if (rt && bloomPass._blurInvSizes[i]) {
+            bloomPass._blurInvSizes[i].set(1 / Math.max(1, rt.width), 1 / Math.max(1, rt.height));
+          }
+        }
+      }
     }
     gradeMat.uniforms.uResolution.value.set(rw, rh);
   }

@@ -171,6 +171,7 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   out.setIndex(new THREE.BufferAttribute(indices, 1));
   out.computeBoundingSphere();
   out.computeBoundingBox();
+  GeometryCollector.quantizeArchetypeGeometry(out, { maxHalfExtent: 60 });
   GeometryCollector.releaseGeometryCpuArrays(out);
   return out;
 }
@@ -278,7 +279,7 @@ function createNativeInstancedGroup(
     const mat = materials[matKey];
     const isTransparentWire =
       matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit' || matKey === 'wireStructure' || matKey === 'lanternCore';
-    const mergeCol = new GeometryCollector();
+    const mergeCol = new GeometryCollector({ maxVertsPerBucket: 65535 });
     let hasMerged = false;
 
     for (const it of items) {
@@ -287,6 +288,8 @@ function createNativeInstancedGroup(
         : 0;
       if (it.transforms.length >= minInstancedCount || (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold)) {
         if (usedSharedGeoms) usedSharedGeoms.add(it.geom);
+        GeometryCollector.quantizeArchetypeGeometry(it.geom, { maxHalfExtent: 60 });
+        const qMat = it.geom.userData?.quantMatrix || null;
         const inst = new THREE.InstancedMesh(it.geom, mat, it.transforms.length);
         for (let i = 0; i < it.transforms.length; i++) {
           const t = it.transforms[i];
@@ -294,6 +297,7 @@ function createNativeInstancedGroup(
           dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
           dummy.scale.set(t.sx ?? t.s ?? 1, t.sy ?? t.s ?? 1, t.sz ?? t.s ?? 1);
           dummy.updateMatrix();
+          if (qMat) dummy.matrix.multiply(qMat);
           inst.setMatrixAt(i, dummy.matrix);
         }
         inst.instanceMatrix.needsUpdate = true;
@@ -317,8 +321,11 @@ function createNativeInstancedGroup(
 
     if (hasMerged) {
       const compiled = mergeCol.compile();
-      const g = compiled.get(matKey);
-      if (g) {
+      const geoms = Array.isArray(compiled)
+        ? compiled.map((c) => c.geometry)
+        : (compiled.get(matKey) ? [compiled.get(matKey)] : []);
+      for (const g of geoms) {
+        if (!g) continue;
         const mesh = new THREE.Mesh(g, mat);
         GeometryCollector.quantizeStaticMesh(mesh);
         GeometryCollector.releaseGeometryCpuArrays(g);
@@ -871,10 +878,10 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   };
   const classifyDistrict = (t) => classifyDistrictXZ(t.x, t.z);
 
-  const customCol = new GeometryCollector({ bucketFn: (cx, cz) => String(classifyDistrictXZ(cx, cz)) });
-  const detailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
-  const medallionDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
-  const lod1RailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
+  const customCol = new GeometryCollector({ bucketFn: (cx, cz) => String(classifyDistrictXZ(cx, cz)), maxVertsPerBucket: 65535 });
+  const detailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector({ maxVertsPerBucket: 65535 }));
+  const medallionDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector({ maxVertsPerBucket: 65535 }));
+  const lod1RailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector({ maxVertsPerBucket: 65535 }));
   _activeFrameCol = customCol;
 
   const emitBalustradeRun = (_col, x1, y1, z1, x2, y2, z2, height = 1.08, opts = {}) => {
@@ -2973,7 +2980,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     }
     if (medallionCol) {
       const medCompiled = medallionCol.compile();
-      if (medCompiled.size > 0) {
+      if ((Array.isArray(medCompiled) ? medCompiled.length : medCompiled.size) > 0) {
         const medGrp = GeometryCollector.toGroup(medCompiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true });
         medGrp.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
         grp.add(medGrp);
@@ -2983,7 +2990,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     const detailShadowGroup = new THREE.Group();
     if (extraDetailCol) {
       const bakedCompiled = extraDetailCol.compile();
-      if (bakedCompiled.size > 0) {
+      if ((Array.isArray(bakedCompiled) ? bakedCompiled.length : bakedCompiled.size) > 0) {
         const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
         mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
         detailShadowGroup.add(mg);
@@ -3017,7 +3024,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   // LOD1 districts: 100% static merged indexed geometry (ONLY 3 native DrawIndexed calls/district — zero draw explosion!
   // With c74 Float16 UVs + Int16 normals, cuts ~20% VBO VRAM while keeping minimal draw submission overhead on Apple Silicon & Mobile!)
   const buildDistrictLod1 = (entries, railCol) => {
-    const col = railCol || new GeometryCollector();
+    const col = railCol || new GeometryCollector({ maxVertsPerBucket: 65535 });
     const dummy = new THREE.Object3D();
     for (const e of entries) {
       if (!e.compiledMap || !e.transforms.length) continue;

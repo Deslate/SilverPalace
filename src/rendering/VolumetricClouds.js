@@ -128,28 +128,30 @@ function buildCloudSeaHeightmap(walk) {
     }
   }
 
-  // 2. Smooth 4-pass separable box blur (radius=3 -> ~11m natural misty cloud-cascade slopes between tiers!)
+  // 2. Smooth 4-pass O(W*H) sliding-window separable box blur (radius=3 -> ~11m natural misty cloud-cascade slopes!)
   const tmpTop = new Float32Array(W * H);
   const tmpRel = new Float32Array(W * H);
   const blurPass = (src, dst, rad) => {
     for (let y = 0; y < H; y++) {
       const row = y * W;
-      for (let x = 0; x < W; x++) {
-        let sum = 0;
-        let cnt = 0;
-        const x0 = Math.max(0, x - rad);
-        const x1 = Math.min(W - 1, x + rad);
-        for (let k = x0; k <= x1; k++) { sum += src[row + k]; cnt++; }
+      let sum = 0;
+      for (let k = 0; k <= rad; k++) sum += src[row + k];
+      let cnt = rad + 1;
+      dst[row] = sum / cnt;
+      for (let x = 1; x < W; x++) {
+        if (x + rad < W) { sum += src[row + x + rad]; cnt++; }
+        if (x - rad - 1 >= 0) { sum -= src[row + x - rad - 1]; cnt--; }
         dst[row + x] = sum / cnt;
       }
     }
-    for (let y = 0; y < H; y++) {
-      const y0 = Math.max(0, y - rad);
-      const y1 = Math.min(H - 1, y + rad);
-      for (let x = 0; x < W; x++) {
-        let sum = 0;
-        let cnt = 0;
-        for (let k = y0; k <= y1; k++) { sum += dst[k * W + x]; cnt++; }
+    for (let x = 0; x < W; x++) {
+      let sum = 0;
+      for (let k = 0; k <= rad; k++) sum += dst[k * W + x];
+      let cnt = rad + 1;
+      src[x] = sum / cnt;
+      for (let y = 1; y < H; y++) {
+        if (y + rad < H) { sum += dst[(y + rad) * W + x]; cnt++; }
+        if (y - rad - 1 >= 0) { sum -= dst[(y - rad - 1) * W + x]; cnt--; }
         src[y * W + x] = sum / cnt;
       }
     }
@@ -277,14 +279,24 @@ function buildCloudSeaHeightmap(walk) {
 // (Directly inspired by workroom's 3D atmosphere grid & pallet-town-3d's baked cloud atlas!)
 // Replaces ~100 procedural hashes per raymarch step with 2-3 hardware-filtered texture lookups!
 // =========================================================================
-function pHash2(ix, iy, p) {
-  const x = ((ix % p) + p) % p;
-  const y = ((iy % p) + p) % p;
-  const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return s - Math.floor(s);
+const _vcHash2Tables = new Map();
+function getVcHash2Table(p) {
+  let t = _vcHash2Tables.get(p);
+  if (!t) {
+    t = new Float32Array(p * p);
+    for (let y = 0; y < p; y++) {
+      for (let x = 0; x < p; x++) {
+        const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
+        t[y * p + x] = s - Math.floor(s);
+      }
+    }
+    _vcHash2Tables.set(p, t);
+  }
+  return t;
 }
 
 function pNoise2(u, v, p) {
+  const tbl = getVcHash2Table(p);
   const x = u * p;
   const y = v * p;
   const ix = Math.floor(x);
@@ -293,10 +305,16 @@ function pNoise2(u, v, p) {
   const fy = y - iy;
   const ux = fx * fx * (3.0 - 2.0 * fx);
   const uy = fy * fy * (3.0 - 2.0 * fy);
-  const a = pHash2(ix, iy, p);
-  const b = pHash2(ix + 1, iy, p);
-  const c = pHash2(ix, iy + 1, p);
-  const d = pHash2(ix + 1, iy + 1, p);
+  const x0 = ((ix % p) + p) % p;
+  const x1 = x0 + 1 === p ? 0 : x0 + 1;
+  const y0 = ((iy % p) + p) % p;
+  const y1 = y0 + 1 === p ? 0 : y0 + 1;
+  const r0 = y0 * p;
+  const r1 = y1 * p;
+  const a = tbl[r0 + x0];
+  const b = tbl[r0 + x1];
+  const c = tbl[r1 + x0];
+  const d = tbl[r1 + x1];
   return (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy;
 }
 
@@ -354,21 +372,33 @@ function bakeCauli2DTexture(sunDir) {
   return tex;
 }
 
-function pHash3(ix, iy, iz, p) {
-  const x = ((ix % p) + p) % p;
-  const y = ((iy % p) + p) % p;
-  const z = ((iz % p) + p) % p;
-  let px = (x * 0.3183099 + 0.1) % 1.0;
-  let py = (y * 0.3183099 + 0.2) % 1.0;
-  let pz = (z * 0.3183099 + 0.3) % 1.0;
-  px *= 17.0;
-  py *= 17.0;
-  pz *= 17.0;
-  const r = px * py * pz * (px + py + pz);
-  return r - Math.floor(r);
+const _vcHash3Tables = new Map();
+function getVcHash3Table(p) {
+  let t = _vcHash3Tables.get(p);
+  if (!t) {
+    t = new Float32Array(p * p * p);
+    const p2 = p * p;
+    for (let z = 0; z < p; z++) {
+      const pz = ((z * 0.3183099 + 0.3) % 1.0) * 17.0;
+      const zOff = z * p2;
+      for (let y = 0; y < p; y++) {
+        const py = ((y * 0.3183099 + 0.2) % 1.0) * 17.0;
+        const zyOff = zOff + y * p;
+        for (let x = 0; x < p; x++) {
+          const px = ((x * 0.3183099 + 0.1) % 1.0) * 17.0;
+          const r = px * py * pz * (px + py + pz);
+          t[zyOff + x] = r - Math.floor(r);
+        }
+      }
+    }
+    _vcHash3Tables.set(p, t);
+  }
+  return t;
 }
 
 function pNoise3(u, v, w, p) {
+  const tbl = getVcHash3Table(p);
+  const p2 = p * p;
   const x = u * p;
   const y = v * p;
   const z = w * p;
@@ -389,22 +419,15 @@ function pNoise3(u, v, w, p) {
   const z0i = ((iz % p) + p) % p;
   const z1i = z0i + 1 === p ? 0 : z0i + 1;
 
-  const px0 = ((x0 * 0.3183099 + 0.1) % 1.0) * 17.0;
-  const px1 = ((x1 * 0.3183099 + 0.1) % 1.0) * 17.0;
-  const py0 = ((y0 * 0.3183099 + 0.2) % 1.0) * 17.0;
-  const py1 = ((y1 * 0.3183099 + 0.2) % 1.0) * 17.0;
-  const pz0 = ((z0i * 0.3183099 + 0.3) % 1.0) * 17.0;
-  const pz1 = ((z1i * 0.3183099 + 0.3) % 1.0) * 17.0;
+  const r00 = z0i * p2 + y0 * p;
+  const r10 = z0i * p2 + y1 * p;
+  const r01 = z1i * p2 + y0 * p;
+  const r11 = z1i * p2 + y1 * p;
 
-  let r;
-  r = px0 * py0 * pz0 * (px0 + py0 + pz0); const c000 = r - Math.floor(r);
-  r = px1 * py0 * pz0 * (px1 + py0 + pz0); const c100 = r - Math.floor(r);
-  r = px0 * py1 * pz0 * (px0 + py1 + pz0); const c010 = r - Math.floor(r);
-  r = px1 * py1 * pz0 * (px1 + py1 + pz0); const c110 = r - Math.floor(r);
-  r = px0 * py0 * pz1 * (px0 + py0 + pz1); const c001 = r - Math.floor(r);
-  r = px1 * py0 * pz1 * (px1 + py0 + pz1); const c101 = r - Math.floor(r);
-  r = px0 * py1 * pz1 * (px0 + py1 + pz1); const c011 = r - Math.floor(r);
-  r = px1 * py1 * pz1 * (px1 + py1 + pz1); const c111 = r - Math.floor(r);
+  const c000 = tbl[r00 + x0]; const c100 = tbl[r00 + x1];
+  const c010 = tbl[r10 + x0]; const c110 = tbl[r10 + x1];
+  const c001 = tbl[r01 + x0]; const c101 = tbl[r01 + x1];
+  const c011 = tbl[r11 + x0]; const c111 = tbl[r11 + x1];
 
   const y00 = c000 + (c100 - c000) * ux;
   const y10 = c010 + (c110 - c010) * ux;

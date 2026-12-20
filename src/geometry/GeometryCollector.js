@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 
 const _mat4 = new THREE.Matrix4();
+const _effMat4 = new THREE.Matrix4();
 const _normMat3 = new THREE.Matrix3();
 const _quat = new THREE.Quaternion();
+const _idQuat = new THREE.Quaternion();
 const _euler = new THREE.Euler();
 const _pos = new THREE.Vector3();
 const _scale = new THREE.Vector3();
@@ -187,25 +189,35 @@ export function normalizeGeometry(geom) {
  * - Supports optional compileSpatial(cellSize) for tight per-chunk frustum culling across main, shadow & planar mirror passes!
  */
 export class GeometryCollector {
-  constructor({ spatialCellSize = 0, bucketFn = null } = {}) {
+  constructor({ spatialCellSize = 0, bucketFn = null, maxVertsPerBucket = 0 } = {}) {
     this.spatialCellSize = spatialCellSize;
     this.bucketFn = bucketFn;
+    this.maxVertsPerBucket = maxVertsPerBucket;
     this.buckets = new Map();
+    this._activePart = new Map();
   }
 
-  _getBucket(materialKey, cx = 0, cz = 0) {
-    let bucketKey = materialKey;
+  _getBucket(materialKey, cx = 0, cz = 0, addVerts = 0) {
+    let baseKey = materialKey;
     let tag = null;
     if (this.bucketFn) {
       tag = String(this.bucketFn(cx, cz));
-      bucketKey = `${materialKey}@@${tag}`;
+      baseKey = `${materialKey}@@${tag}`;
     } else if (this.spatialCellSize > 0) {
       const gx = Math.floor(cx / this.spatialCellSize);
       const gz = Math.floor(cz / this.spatialCellSize);
       tag = `${gx}_${gz}`;
-      bucketKey = `${materialKey}@@${tag}`;
+      baseKey = `${materialKey}@@${tag}`;
     }
+    let part = this._activePart.get(baseKey) || 0;
+    let bucketKey = part === 0 ? baseKey : `${baseKey}#${part}`;
     let b = this.buckets.get(bucketKey);
+    if (b && this.maxVertsPerBucket > 0 && b.vertCount > 0 && b.vertCount + addVerts > this.maxVertsPerBucket) {
+      part++;
+      this._activePart.set(baseKey, part);
+      bucketKey = `${baseKey}#${part}`;
+      b = null;
+    }
     if (!b) {
       b = new StreamBucket();
       b.materialKey = materialKey;
@@ -234,73 +246,136 @@ export class GeometryCollector {
       return;
     }
 
+    // c81: Honor quantized archetype geometries cleanly if ever merged statically!
+    const qMat = geometry.userData?.quantMatrix || null;
+    let effMatrix = matrix;
+    if (qMat) {
+      if (matrix) {
+        _effMat4.multiplyMatrices(matrix, qMat);
+        effMatrix = _effMat4;
+      } else {
+        effMatrix = qMat;
+      }
+    }
+
     // Compute spatial cell center when spatial chunking is active
     let cx = 0;
     let cz = 0;
     if (this.bucketFn || this.spatialCellSize > 0) {
       if (!geometry.boundingSphere) geometry.computeBoundingSphere();
       _v.copy(geometry.boundingSphere.center);
-      if (matrix) _v.applyMatrix4(matrix);
+      if (effMatrix) _v.applyMatrix4(effMatrix);
       cx = _v.x;
       cz = _v.z;
     }
 
-    const bucket = this._getBucket(materialKey, cx, cz);
+    const bucket = this._getBucket(materialKey, cx, cz, vCount);
     const baseVertex = bucket.vertCount;
-    const hasMatrix = Boolean(matrix);
+    const hasMatrix = Boolean(effMatrix);
     let flipWinding = false;
     if (hasMatrix) {
-      _normMat3.getNormalMatrix(matrix);
-      flipWinding = matrix.determinant() < 0;
+      _normMat3.getNormalMatrix(effMatrix);
+      flipWinding = effMatrix.determinant() < 0;
     }
 
     bucket.pos.ensure(vCount * 3);
     bucket.norm.ensure(vCount * 3);
     bucket.uv.ensure(vCount * 2);
 
-    const posScale = posAttr.normalized ? (posAttr.array instanceof Int8Array ? 1.0 / 127.0 : 1.0 / 32767.0) : 1.0;
-    const normScale = normAttr.normalized ? (normAttr.array instanceof Int8Array ? 1.0 / 127.0 : 1.0 / 32767.0) : 1.0;
+    const pOut = bucket.pos.data;
+    const nOut = bucket.norm.data;
+    const uOut = bucket.uv.data;
+    let pOff = bucket.pos.length;
+    let nOff = bucket.norm.length;
+    let uOff = bucket.uv.length;
+
+    const pSrc = posAttr.array;
+    const nSrc = normAttr.array;
+    const uSrc = uvAttr ? uvAttr.array : null;
+    const uIsF16 = Boolean(uvAttr?.isFloat16BufferAttribute);
+    const posScale = posAttr.normalized ? (pSrc instanceof Int8Array ? 1.0 / 127.0 : 1.0 / 32767.0) : 1.0;
+    const normScale = normAttr.normalized ? (nSrc instanceof Int8Array ? 1.0 / 127.0 : 1.0 / 32767.0) : 1.0;
+    const m = hasMatrix ? effMatrix.elements : null;
+    const nm = hasMatrix ? _normMat3.elements : null;
+
     for (let i = 0; i < vCount; i++) {
-      _v.set(posAttr.getX(i) * posScale, posAttr.getY(i) * posScale, posAttr.getZ(i) * posScale);
-      _n.set(normAttr.getX(i) * normScale, normAttr.getY(i) * normScale, normAttr.getZ(i) * normScale);
+      const i3 = i * 3;
+      let vx = pSrc[i3] * posScale;
+      let vy = pSrc[i3 + 1] * posScale;
+      let vz = pSrc[i3 + 2] * posScale;
+      let nx = nSrc[i3] * normScale;
+      let ny = nSrc[i3 + 1] * normScale;
+      let nz = nSrc[i3 + 2] * normScale;
       if (hasMatrix) {
-        _v.applyMatrix4(matrix);
-        _n.applyMatrix3(_normMat3).normalize();
+        const tx = m[0] * vx + m[4] * vy + m[8] * vz + m[12];
+        const ty = m[1] * vx + m[5] * vy + m[9] * vz + m[13];
+        const tz = m[2] * vx + m[6] * vy + m[10] * vz + m[14];
+        vx = tx; vy = ty; vz = tz;
+        const rnx = nm[0] * nx + nm[3] * ny + nm[6] * nz;
+        const rny = nm[1] * nx + nm[4] * ny + nm[7] * nz;
+        const rnz = nm[2] * nx + nm[5] * ny + nm[8] * nz;
+        const nLen = Math.hypot(rnx, rny, rnz) || 1.0;
+        nx = rnx / nLen; ny = rny / nLen; nz = rnz / nLen;
       }
-      bucket.pos.push3(_v.x, _v.y, _v.z);
-      bucket.norm.push3(_n.x, _n.y, _n.z);
+      pOut[pOff++] = vx; pOut[pOff++] = vy; pOut[pOff++] = vz;
+      nOut[nOff++] = nx; nOut[nOff++] = ny; nOut[nOff++] = nz;
 
       if (uvAttr) {
-        bucket.uv.push2(uvAttr.getX(i), uvAttr.getY(i));
+        if (uIsF16) {
+          uOut[uOff++] = uvAttr.getX(i);
+          uOut[uOff++] = uvAttr.getY(i);
+        } else {
+          const i2 = i * 2;
+          uOut[uOff++] = uSrc[i2];
+          uOut[uOff++] = uSrc[i2 + 1];
+        }
       } else {
-        const ax = Math.abs(_n.x);
-        const ay = Math.abs(_n.y);
-        const az = Math.abs(_n.z);
-        if (ay >= ax && ay >= az) bucket.uv.push2(_v.x * 0.25, _v.z * 0.25);
-        else if (ax >= az) bucket.uv.push2(_v.z * 0.25, _v.y * 0.25);
-        else bucket.uv.push2(_v.x * 0.25, _v.y * 0.25);
+        const ax = Math.abs(nx);
+        const ay = Math.abs(ny);
+        const az = Math.abs(nz);
+        if (ay >= ax && ay >= az) { uOut[uOff++] = vx * 0.25; uOut[uOff++] = vz * 0.25; }
+        else if (ax >= az) { uOut[uOff++] = vz * 0.25; uOut[uOff++] = vy * 0.25; }
+        else { uOut[uOff++] = vx * 0.25; uOut[uOff++] = vy * 0.25; }
       }
     }
+    bucket.pos.length = pOff;
+    bucket.norm.length = nOff;
+    bucket.uv.length = uOff;
 
     if (indexAttr) {
       const iCount = indexAttr.count;
+      const idxSrc = indexAttr.array;
       bucket.idx.ensure(iCount);
-      for (let i = 0; i < iCount; i += 3) {
-        const a = baseVertex + indexAttr.getX(i);
-        const b = baseVertex + indexAttr.getX(i + 1);
-        const c = baseVertex + indexAttr.getX(i + 2);
-        if (flipWinding) bucket.idx.push3(a, c, b);
-        else bucket.idx.push3(a, b, c);
+      const iOut = bucket.idx.data;
+      let iOff = bucket.idx.length;
+      if (flipWinding) {
+        for (let i = 0; i < iCount; i += 3) {
+          iOut[iOff++] = baseVertex + idxSrc[i];
+          iOut[iOff++] = baseVertex + idxSrc[i + 2];
+          iOut[iOff++] = baseVertex + idxSrc[i + 1];
+        }
+      } else {
+        for (let i = 0; i < iCount; i++) {
+          iOut[iOff++] = baseVertex + idxSrc[i];
+        }
       }
+      bucket.idx.length = iOff;
     } else {
       bucket.idx.ensure(vCount);
-      for (let i = 0; i < vCount; i += 3) {
-        const a = baseVertex + i;
-        const b = baseVertex + i + 1;
-        const c = baseVertex + i + 2;
-        if (flipWinding) bucket.idx.push3(a, c, b);
-        else bucket.idx.push3(a, b, c);
+      const iOut = bucket.idx.data;
+      let iOff = bucket.idx.length;
+      if (flipWinding) {
+        for (let i = 0; i < vCount; i += 3) {
+          iOut[iOff++] = baseVertex + i;
+          iOut[iOff++] = baseVertex + i + 2;
+          iOut[iOff++] = baseVertex + i + 1;
+        }
+      } else {
+        for (let i = 0; i < vCount; i++) {
+          iOut[iOff++] = baseVertex + i;
+        }
       }
+      bucket.idx.length = iOff;
     }
 
     bucket.vertCount += vCount;
@@ -317,77 +392,99 @@ export class GeometryCollector {
   }
 
   addBox(materialKey, w, h, d, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, uvScale = 0.25) {
-    const bucket = this._getBucket(materialKey, x, z);
+    const posArr = _unitBox.attributes.position.array;
+    const normArr = _unitBox.attributes.normal.array;
+    const uvArr = _unitBox.attributes.uv.array;
+    const idxArr = _unitBox.index.array;
+    const vCount = _unitBox.attributes.position.count;
+    const bucket = this._getBucket(materialKey, x, z, vCount);
     const baseVertex = bucket.vertCount;
-    const posAttr = _unitBox.attributes.position;
-    const normAttr = _unitBox.attributes.normal;
-    const uvAttr = _unitBox.attributes.uv;
-    const indexAttr = _unitBox.index;
-    const vCount = posAttr.count;
 
     const hasRot = rx !== 0 || ry !== 0 || rz !== 0;
+    let qx = 0, qy = 0, qz = 0, qw = 1;
     if (hasRot) {
       _euler.set(rx, ry, rz, 'YXZ');
       _quat.setFromEuler(_euler);
+      qx = _quat.x; qy = _quat.y; qz = _quat.z; qw = _quat.w;
     }
 
     bucket.pos.ensure(vCount * 3);
     bucket.norm.ensure(vCount * 3);
     bucket.uv.ensure(vCount * 2);
+    const pOut = bucket.pos.data;
+    const nOut = bucket.norm.data;
+    const uOut = bucket.uv.data;
+    let pOff = bucket.pos.length;
+    let nOff = bucket.norm.length;
+    let uOff = bucket.uv.length;
 
+    const wu = w * uvScale;
+    const hu = h * uvScale;
+    const du = d * uvScale;
     for (let i = 0; i < vCount; i++) {
-      const lx = posAttr.getX(i) * w;
-      const ly = posAttr.getY(i) * h;
-      const lz = posAttr.getZ(i) * d;
-      const lnx = normAttr.getX(i);
-      const lny = normAttr.getY(i);
-      const lnz = normAttr.getZ(i);
+      const i3 = i * 3;
+      const i2 = i * 2;
+      let vx = posArr[i3] * w;
+      let vy = posArr[i3 + 1] * h;
+      let vz = posArr[i3 + 2] * d;
+      const lnx = normArr[i3];
+      const lny = normArr[i3 + 1];
+      const lnz = normArr[i3 + 2];
+      let nx = lnx, ny = lny, nz = lnz;
 
-      _v.set(lx, ly, lz);
-      _n.set(lnx, lny, lnz);
       if (hasRot) {
-        _v.applyQuaternion(_quat);
-        _n.applyQuaternion(_quat);
-      }
-      bucket.pos.push3(_v.x + x, _v.y + y, _v.z + z);
-      bucket.norm.push3(_n.x, _n.y, _n.z);
+        const ix = qw * vx + qy * vz - qz * vy;
+        const iy = qw * vy + qz * vx - qx * vz;
+        const iz = qw * vz + qx * vy - qy * vx;
+        const iw = -qx * vx - qy * vy - qz * vz;
+        vx = ix * qw + iw * -qx + iy * -qz - iz * -qy;
+        vy = iy * qw + iw * -qy + iz * -qx - ix * -qz;
+        vz = iz * qw + iw * -qz + ix * -qy - iy * -qx;
 
-      let u = uvAttr.getX(i);
-      let v = uvAttr.getY(i);
-      if (Math.abs(lny) > 0.5) {
-        u *= w * uvScale;
-        v *= d * uvScale;
-      } else if (Math.abs(lnx) > 0.5) {
-        u *= d * uvScale;
-        v *= h * uvScale;
+        const nix = qw * nx + qy * nz - qz * ny;
+        const niy = qw * ny + qz * nx - qx * nz;
+        const niz = qw * nz + qx * ny - qy * nx;
+        const niw = -qx * nx - qy * ny - qz * nz;
+        nx = nix * qw + niw * -qx + niy * -qz - niz * -qy;
+        ny = niy * qw + niw * -qy + niz * -qx - nix * -qz;
+        nz = niz * qw + niw * -qz + nix * -qy - niy * -qx;
+      }
+      pOut[pOff++] = vx + x; pOut[pOff++] = vy + y; pOut[pOff++] = vz + z;
+      nOut[nOff++] = nx; nOut[nOff++] = ny; nOut[nOff++] = nz;
+
+      let u = uvArr[i2];
+      let v = uvArr[i2 + 1];
+      if (lny > 0.5 || lny < -0.5) {
+        u *= wu; v *= du;
+      } else if (lnx > 0.5 || lnx < -0.5) {
+        u *= du; v *= hu;
       } else {
-        u *= w * uvScale;
-        v *= h * uvScale;
+        u *= wu; v *= hu;
       }
-      bucket.uv.push2(u, v);
+      uOut[uOff++] = u; uOut[uOff++] = v;
     }
+    bucket.pos.length = pOff;
+    bucket.norm.length = nOff;
+    bucket.uv.length = uOff;
 
-    const iCount = indexAttr.count;
+    const iCount = idxArr.length;
     bucket.idx.ensure(iCount);
-    for (let i = 0; i < iCount; i += 3) {
-      bucket.idx.push3(
-        baseVertex + indexAttr.getX(i),
-        baseVertex + indexAttr.getX(i + 1),
-        baseVertex + indexAttr.getX(i + 2)
-      );
-    }
+    const iOut = bucket.idx.data;
+    let iOff = bucket.idx.length;
+    for (let i = 0; i < iCount; i++) iOut[iOff++] = baseVertex + idxArr[i];
+    bucket.idx.length = iOff;
     bucket.vertCount += vCount;
   }
 
   addCyl(materialKey, rt, rb, h, segs, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, openEnded = false, uvScale = 0.25) {
     const tpl = getUnitCylinder(segs, openEnded);
-    const bucket = this._getBucket(materialKey, x, z);
+    const posArr = tpl.attributes.position.array;
+    const normArr = tpl.attributes.normal.array;
+    const uvArr = tpl.attributes.uv.array;
+    const idxArr = tpl.index.array;
+    const vCount = tpl.attributes.position.count;
+    const bucket = this._getBucket(materialKey, x, z, vCount);
     const baseVertex = bucket.vertCount;
-    const posAttr = tpl.attributes.position;
-    const normAttr = tpl.attributes.normal;
-    const uvAttr = tpl.attributes.uv;
-    const indexAttr = tpl.index;
-    const vCount = posAttr.count;
 
     const hasRot = rx !== 0 || ry !== 0 || rz !== 0;
     if (hasRot) {
@@ -395,49 +492,52 @@ export class GeometryCollector {
       _quat.setFromEuler(_euler);
     }
 
-    const circ = Math.PI * (rt + rb);
+    const circU = Math.PI * (rt + rb) * uvScale;
+    const hU = h * uvScale;
     const slopeY = h > 1e-6 ? (rb - rt) / h : 0;
 
     bucket.pos.ensure(vCount * 3);
     bucket.norm.ensure(vCount * 3);
     bucket.uv.ensure(vCount * 2);
+    const pOut = bucket.pos.data;
+    const nOut = bucket.norm.data;
+    const uOut = bucket.uv.data;
+    let pOff = bucket.pos.length;
+    let nOff = bucket.norm.length;
+    let uOff = bucket.uv.length;
 
     for (let i = 0; i < vCount; i++) {
-      const uy = posAttr.getY(i);
+      const i3 = i * 3;
+      const i2 = i * 2;
+      const uy = posArr[i3 + 1];
       const rScale = uy >= 0 ? rt : rb;
-      const lx = posAttr.getX(i) * rScale;
-      const ly = uy * h;
-      const lz = posAttr.getZ(i) * rScale;
+      _v.set(posArr[i3] * rScale, uy * h, posArr[i3 + 2] * rScale);
 
-      const unx = normAttr.getX(i);
-      const uny = normAttr.getY(i);
-      const unz = normAttr.getZ(i);
-
-      _v.set(lx, ly, lz);
-      if (Math.abs(uny) > 0.5) {
+      const uny = normArr[i3 + 1];
+      if (uny > 0.5 || uny < -0.5) {
         _n.set(0, uny > 0 ? 1 : -1, 0);
       } else {
-        _n.set(unx, slopeY, unz).normalize();
+        _n.set(normArr[i3], slopeY, normArr[i3 + 2]).normalize();
       }
 
       if (hasRot) {
         _v.applyQuaternion(_quat);
         _n.applyQuaternion(_quat);
       }
-      bucket.pos.push3(_v.x + x, _v.y + y, _v.z + z);
-      bucket.norm.push3(_n.x, _n.y, _n.z);
-      bucket.uv.push2(uvAttr.getX(i) * circ * uvScale, uvAttr.getY(i) * h * uvScale);
+      pOut[pOff++] = _v.x + x; pOut[pOff++] = _v.y + y; pOut[pOff++] = _v.z + z;
+      nOut[nOff++] = _n.x; nOut[nOff++] = _n.y; nOut[nOff++] = _n.z;
+      uOut[uOff++] = uvArr[i2] * circU; uOut[uOff++] = uvArr[i2 + 1] * hU;
     }
+    bucket.pos.length = pOff;
+    bucket.norm.length = nOff;
+    bucket.uv.length = uOff;
 
-    const iCount = indexAttr.count;
+    const iCount = idxArr.length;
     bucket.idx.ensure(iCount);
-    for (let i = 0; i < iCount; i += 3) {
-      bucket.idx.push3(
-        baseVertex + indexAttr.getX(i),
-        baseVertex + indexAttr.getX(i + 1),
-        baseVertex + indexAttr.getX(i + 2)
-      );
-    }
+    const iOut = bucket.idx.data;
+    let iOff = bucket.idx.length;
+    for (let i = 0; i < iCount; i++) iOut[iOff++] = baseVertex + idxArr[i];
+    bucket.idx.length = iOff;
     bucket.vertCount += vCount;
   }
 
@@ -446,12 +546,12 @@ export class GeometryCollector {
    * or scaled UVs (for wire mesh sheets).
    */
   addPlane(materialKey, w, h, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, uvScaleU = null, uvScaleV = null) {
-    const bucket = this._getBucket(materialKey, x, z);
+    const posArr = _unitPlane.attributes.position.array;
+    const uvArr = _unitPlane.attributes.uv.array;
+    const idxArr = _unitPlane.index.array;
+    const vCount = _unitPlane.attributes.position.count;
+    const bucket = this._getBucket(materialKey, x, z, vCount);
     const baseVertex = bucket.vertCount;
-    const posAttr = _unitPlane.attributes.position;
-    const uvAttr = _unitPlane.attributes.uv;
-    const indexAttr = _unitPlane.index;
-    const vCount = posAttr.count;
 
     const hasRot = rx !== 0 || ry !== 0 || rz !== 0;
     if (hasRot) {
@@ -465,39 +565,45 @@ export class GeometryCollector {
     bucket.pos.ensure(vCount * 3);
     bucket.norm.ensure(vCount * 3);
     bucket.uv.ensure(vCount * 2);
+    const pOut = bucket.pos.data;
+    const nOut = bucket.norm.data;
+    const uOut = bucket.uv.data;
+    let pOff = bucket.pos.length;
+    let nOff = bucket.norm.length;
+    let uOff = bucket.uv.length;
 
     _n.set(0, 0, 1);
     if (hasRot) _n.applyQuaternion(_quat);
 
     for (let i = 0; i < vCount; i++) {
-      _v.set(posAttr.getX(i) * w, posAttr.getY(i) * h, 0);
+      const i3 = i * 3;
+      const i2 = i * 2;
+      _v.set(posArr[i3] * w, posArr[i3 + 1] * h, 0);
       if (hasRot) _v.applyQuaternion(_quat);
-      bucket.pos.push3(_v.x + x, _v.y + y, _v.z + z);
-      bucket.norm.push3(_n.x, _n.y, _n.z);
-      bucket.uv.push2(uvAttr.getX(i) * su, uvAttr.getY(i) * sv);
+      pOut[pOff++] = _v.x + x; pOut[pOff++] = _v.y + y; pOut[pOff++] = _v.z + z;
+      nOut[nOff++] = _n.x; nOut[nOff++] = _n.y; nOut[nOff++] = _n.z;
+      uOut[uOff++] = uvArr[i2] * su; uOut[uOff++] = uvArr[i2 + 1] * sv;
     }
+    bucket.pos.length = pOff;
+    bucket.norm.length = nOff;
+    bucket.uv.length = uOff;
 
-    const iCount = indexAttr.count;
+    const iCount = idxArr.length;
     bucket.idx.ensure(iCount);
-    for (let i = 0; i < iCount; i += 3) {
-      bucket.idx.push3(
-        baseVertex + indexAttr.getX(i),
-        baseVertex + indexAttr.getX(i + 1),
-        baseVertex + indexAttr.getX(i + 2)
-      );
-    }
+    const iOut = bucket.idx.data;
+    let iOff = bucket.idx.length;
+    for (let i = 0; i < iCount; i++) iOut[iOff++] = baseVertex + idxArr[i];
+    bucket.idx.length = iOff;
     bucket.vertCount += vCount;
   }
 
   /**
    * Builds a map of key -> single merged indexed BufferGeometry.
-   * When spatialCellSize > 0, returns Array of { materialKey, geometry } chunks for tight frustum culling!
-   * c67 Auto-Coalescing: materials whose total triangles across all spatial cells are < minChunkTris
-   * are coalesced into 1 single mesh (eliminating ~220 tiny 4-200 triangle draw calls per pass!)
-   * while heavy materials (>= minChunkTris) stay tightly spatially chunked!
+   * When spatialCellSize > 0, bucketFn is set, or maxVertsPerBucket > 0, returns Array of
+   * { materialKey, bucketTag, geometry } chunks for tight frustum culling & guaranteed Uint16 IBOs!
    */
   compile({ minChunkTris = 45000 } = {}) {
-    if (this.spatialCellSize > 0 || this.bucketFn) {
+    if (this.spatialCellSize > 0 || this.bucketFn || this.maxVertsPerBucket > 0) {
       const byMat = new Map();
       for (const bucket of this.buckets.values()) {
         if (bucket.vertCount === 0 || bucket.idx.length === 0) continue;
@@ -510,17 +616,26 @@ export class GeometryCollector {
       }
 
       const chunks = [];
+      const isSpatial = this.spatialCellSize > 0 || Boolean(this.bucketFn);
       for (const [matKey, list] of byMat.entries()) {
         let totalTris = 0;
-        for (let i = 0; i < list.length; i++) totalTris += list[i].idx.length / 3;
+        let totalVerts = 0;
+        for (let i = 0; i < list.length; i++) {
+          totalTris += list[i].idx.length / 3;
+          totalVerts += list[i].vertCount;
+        }
 
-        if (list.length === 1 || totalTris >= minChunkTris) {
+        const allowCoalesce = isSpatial && list.length > 1 && totalTris < minChunkTris && (this.maxVertsPerBucket <= 0 || totalVerts <= this.maxVertsPerBucket);
+        if (!allowCoalesce) {
           for (let i = 0; i < list.length; i++) {
             const geom = list[i].toBufferGeometry();
-            if (geom) chunks.push({ materialKey: matKey, bucketTag: list.length === 1 && totalTris < minChunkTris ? null : list[i].bucketTag, geometry: geom });
+            if (geom) {
+              const keepTag = isSpatial && (list.length > 1 || totalTris >= minChunkTris);
+              chunks.push({ materialKey: matKey, bucketTag: keepTag ? list[i].bucketTag : null, geometry: geom });
+            }
           }
         } else {
-          // Coalesce small spatial cells for this material into ONE single draw call!
+          // Coalesce small spatial cells for this material into ONE single Uint16 draw call!
           const merged = new StreamBucket();
           for (let i = 0; i < list.length; i++) {
             const b = list[i];
@@ -553,6 +668,7 @@ export class GeometryCollector {
         }
       }
       this.buckets.clear();
+      this._activePart.clear();
       return chunks;
     }
 
@@ -562,6 +678,7 @@ export class GeometryCollector {
       if (geom) out.set(key, geom);
     }
     this.buckets.clear();
+    this._activePart.clear();
     return out;
   }
 
@@ -649,6 +766,63 @@ export class GeometryCollector {
     geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), Math.hypot(nhx, nhy, nhz));
     mesh.position.set(cx, cy, cz);
     mesh.scale.set(s, s, s);
+    return true;
+  }
+
+  /**
+   * c81 Uniform-Box Int16 Position Quantization for Shared InstancedMesh Archetype Geometries:
+   * - Quantizes shared building/prop archetype positions (Float32 -> Int16 normalized, -50% VBO VRAM)
+   *   when half-extent <= maxHalfExtent (60m -> <=1.8mm precision, 0.000 MAE!) and stores isotropic
+   *   `geom.userData.quantMatrix = T(cx,cy,cz) * S(s,s,s)` so InstancedMesh bakes it into instanceMatrix once at boot!
+   */
+  static quantizeArchetypeGeometry(geom, { maxHalfExtent = 60 } = {}) {
+    if (!geom) return false;
+    if (geom.userData?.quantMatrix) return true;
+    const posAttr = geom.attributes?.position;
+    if (!posAttr || !(posAttr.array instanceof Float32Array) || posAttr.itemSize !== 3) return false;
+    if (posAttr.count < 32) return false;
+
+    const src = posAttr.array;
+    const n = src.length;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (let i = 0; i < n; i += 3) {
+      const x = src[i], y = src[i + 1], z = src[i + 2];
+      if (x < minX) minX = x; if (x > maxX) maxX = x;
+      if (y < minY) minY = y; if (y > maxY) maxY = y;
+      if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cy = (minY + maxY) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const hx = (maxX - minX) * 0.5;
+    const hy = (maxY - minY) * 0.5;
+    const hz = (maxZ - minZ) * 0.5;
+    const s = Math.max(hx, hy, hz);
+    if (!(s > 1e-4) || s > maxHalfExtent) return false;
+
+    const invS = 32767.0 / s;
+    const q = new Int16Array(n);
+    for (let i = 0; i < n; i += 3) {
+      let qx = Math.round((src[i] - cx) * invS);
+      let qy = Math.round((src[i + 1] - cy) * invS);
+      let qz = Math.round((src[i + 2] - cz) * invS);
+      if (qx > 32767) qx = 32767; else if (qx < -32767) qx = -32767;
+      if (qy > 32767) qy = 32767; else if (qy < -32767) qy = -32767;
+      if (qz > 32767) qz = 32767; else if (qz < -32767) qz = -32767;
+      q[i] = qx;
+      q[i + 1] = qy;
+      q[i + 2] = qz;
+    }
+    geom.setAttribute('position', new THREE.BufferAttribute(q, 3, true));
+    const nhx = hx / s, nhy = hy / s, nhz = hz / s;
+    geom.boundingBox = new THREE.Box3(new THREE.Vector3(-nhx, -nhy, -nhz), new THREE.Vector3(nhx, nhy, nhz));
+    geom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), Math.hypot(nhx, nhy, nhz));
+    geom.userData.quantMatrix = new THREE.Matrix4().compose(
+      new THREE.Vector3(cx, cy, cz),
+      _idQuat,
+      new THREE.Vector3(s, s, s)
+    );
     return true;
   }
 

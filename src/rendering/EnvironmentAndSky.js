@@ -189,7 +189,7 @@ export function createSilverSkyDome(sharedUniforms, renderer = null) {
 
     const mesh = new THREE.Mesh(skyGeom, bakedSkyMat);
     mesh.frustumCulled = false;
-    mesh.renderOrder = 5; // Draw sky AFTER opaque architecture so hardware Early-Z skips ~70% of occluded sky pixels!
+    mesh.renderOrder = 6; // Draw sky LAST among opaque objects (after hero=1..terrain=4 & basePlane=5) so hardware Early-Z skips ~75% of occluded sky pixels!
     mesh.userData.bakedSkyRT = bakeRT;
     return mesh;
   }

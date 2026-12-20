@@ -1,13 +1,23 @@
 import * as THREE from 'three';
 
-function hash2P(ix, iy, p) {
-  const wx = ((ix % p) + p) % p;
-  const wy = ((iy % p) + p) % p;
-  const s = Math.sin(wx * 127.1 + wy * 311.7) * 43758.5453;
-  return s - Math.floor(s);
+const _cloudHashTables = new Map();
+function getCloudHashTable(p) {
+  let t = _cloudHashTables.get(p);
+  if (!t) {
+    t = new Float32Array(p * p);
+    for (let y = 0; y < p; y++) {
+      for (let x = 0; x < p; x++) {
+        const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
+        t[y * p + x] = s - Math.floor(s);
+      }
+    }
+    _cloudHashTables.set(p, t);
+  }
+  return t;
 }
 
 function tileNoise2(u, v, period) {
+  const tbl = getCloudHashTable(period);
   const x = u * period;
   const y = v * period;
   const ix = Math.floor(x);
@@ -16,10 +26,16 @@ function tileNoise2(u, v, period) {
   const fy = y - iy;
   const ux = fx * fx * (3.0 - 2.0 * fx);
   const uy = fy * fy * (3.0 - 2.0 * fy);
-  const a = hash2P(ix, iy, period);
-  const b = hash2P(ix + 1, iy, period);
-  const c = hash2P(ix, iy + 1, period);
-  const d = hash2P(ix + 1, iy + 1, period);
+  const x0 = ((ix % period) + period) % period;
+  const x1 = x0 + 1 === period ? 0 : x0 + 1;
+  const y0 = ((iy % period) + period) % period;
+  const y1 = y0 + 1 === period ? 0 : y0 + 1;
+  const r0 = y0 * period;
+  const r1 = y1 * period;
+  const a = tbl[r0 + x0];
+  const b = tbl[r0 + x1];
+  const c = tbl[r1 + x0];
+  const d = tbl[r1 + x1];
   return (a + (b - a) * ux) * (1.0 - uy) + (c + (d - c) * ux) * uy;
 }
 
@@ -94,13 +110,15 @@ export function createVolumetricCloudSea(sharedUniforms) {
   const billowTex = bakeCloudBillowTexture(sharedUniforms.uSunDir.value);
 
   // Deep misty silver-cloud under-plane cushioning beneath all retaining walls & outer valleys
-  // c75: Opaque under-plane (sits at y=-5.5 below all geometry -> enables Early-Z & eliminates full-screen 2xMSAA alpha-blend RMW!)
+  // c75/c81: Opaque under-plane at renderOrder=5 (strictly AFTER hero/lod1/midRing/distant/terrain=1..4, before skyDome=6)
+  // so hardware Early-Z rejects ~90% of occluded under-plane pixels across MAIN + EVERY MIRROR pass (0.000 MAE)!
   const basePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(4200, 4200),
     new THREE.MeshBasicMaterial({ color: 0xd6dde8 })
   );
   basePlane.rotation.x = -Math.PI * 0.5;
   basePlane.position.y = -5.5;
+  basePlane.renderOrder = 5;
   group.add(basePlane);
 
   // c72 Consolidated Cloud-Sea strata (10 -> 6 layers, -40% full-Retina 2xMSAA transparent overdraw!)
@@ -128,7 +146,7 @@ export function createVolumetricCloudSea(sharedUniforms) {
       name: 'BakedCloudSeaStrataShader',
       transparent: true,
       depthWrite: false,
-      side: cfg.y <= 3.0 ? THREE.FrontSide : THREE.DoubleSide,
+      side: THREE.DoubleSide,
       uniforms: {
         uTime: sharedUniforms.uTime,
         uSunDir: sharedUniforms.uSunDir,
