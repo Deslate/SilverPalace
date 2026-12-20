@@ -255,13 +255,14 @@ export function createPostPipeline(
       samples: gtaoSamples,
       distanceFallOff: 0.88
     });
-    // Tighter Poisson denoise (radius 3.4, depthPhi 1.65) preserves razor-crisp under-eave & filigree crevices!
+    // Balanced edge-preserving Poisson denoise (radius 4.0, depthPhi 1.55, 8 samples) keeps crisp under-eave shadows
+    // while eliminating dark-cavity stochastic GTAO grain!
     gtaoPass.updatePdMaterial({
       lumaPhi: 10,
-      depthPhi: 1.65,
-      normalPhi: 3.4,
-      radius: 3.4,
-      radiusExponent: 1.75,
+      depthPhi: 1.55,
+      normalPhi: 3.6,
+      radius: 4.0,
+      radiusExponent: 1.70,
       rings: 2,
       samples: gtaoPdSamples
     });
