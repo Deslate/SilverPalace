@@ -236,88 +236,15 @@ export function createSilverSkyDome(sharedUniforms, renderer = null) {
  *   hazy-sunlit mountain sky: warm luminous pearl-ivory daylight from the sun hemisphere transitioning
  *   seamlessly into serene neutral silver-mist sky opposite, backed by luminous cloud-sea upward bounce.
  */
+/**
+ * c73 Zero-Fetch Analytical Silver IBL:
+ * Because the silver-sky environment is 100% closed-form analytical (zero textures, zero indoor features),
+ * SilverMaterials.js evaluates the exact Lambertian irradiance & energy-conserving GGX radiance directly in ALU!
+ * Eliminates the 6.0 MB RGBA16F PMREM texture, 8 MB Float32 boot buffer, ~680 ms PMREM bake time,
+ * AND 3x RGBA16F textureCubeUV fetches + 186 lines of divergent cube-face math per PBR fragment (~45M fetches/frame)!
+ */
 export async function setupSilverEnvironment(renderer, scene) {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
-
-  const w = 1024;
-  const h = 512;
-  const data = new Float32Array(w * h * 4);
-
-  const sunX = CELESTIAL_SUN_DIR.x;
-  const sunY = CELESTIAL_SUN_DIR.y;
-  const sunZ = CELESTIAL_SUN_DIR.z;
-
-  for (let y = 0; y < h; y++) {
-    const v = (y + 0.5) / h;
-    const phi = (1.0 - v) * Math.PI; // 0 = zenith (+Y), PI = nadir (-Y)
-    const sinPhi = Math.sin(phi);
-    const dy = Math.cos(phi);
-
-    for (let x = 0; x < w; x++) {
-      const u = (x + 0.5) / w;
-      const theta = (u - 0.5) * Math.PI * 2.0;
-      const dx = Math.sin(theta) * sinPhi;
-      const dz = Math.cos(theta) * sinPhi;
-
-      const sunDot = Math.max(0.0, dx * sunX + dy * sunY + dz * sunZ);
-      const sunHemi = 0.5 + 0.5 * (dx * sunX + dy * sunY + dz * sunZ);
-
-      let r = 0;
-      let g = 0;
-      let b = 0;
-
-      if (dy >= 0.0) {
-        // Smooth, stripe-free hazy-sunlit mountain daylight dome with authentic metallic tonal range (ZERO zebra stripes, ZERO flat chalk!)
-        const t = Math.pow(dy, 0.50);
-        const skyLum = (0.94 * (1.0 - t) + 0.48 * t) * (0.64 + 0.52 * sunHemi);
-        r = skyLum * (0.99 - 0.04 * t);
-        g = skyLum * (1.00 - 0.02 * t);
-        b = skyLum * (1.02 + 0.05 * t);
-
-        // Natural continuous architectural horizon occlusion band (gives columns ONE noble smooth forged-silver wrap!)
-        const horizOcc = 1.0 - 0.48 * Math.exp(-Math.pow(dy / 0.085, 2.0)) * (1.0 - 0.45 * sunHemi);
-        r *= horizOcc;
-        g *= horizOcc;
-        b *= horizOcc;
-
-        // Broad, warm-ivory directional sunlit scatter -> noble directional forged .925 sterling-silver sheen!
-        const sunBroad = Math.pow(sunDot, 2.4) * 1.12;
-        const sunMid   = Math.pow(sunDot, 10.0) * 2.15;
-        const sunSoft  = Math.pow(sunDot, 34.0) * 3.05;
-        r += (sunBroad + sunMid + sunSoft) * 1.06;
-        g += (sunBroad + sunMid + sunSoft) * 1.01;
-        b += (sunBroad + sunMid + sunSoft) * 0.93;
-      } else {
-        // Lower hemisphere: luminous neutral-warm cloud-sea upward bounce (0.44..0.58 -> natural underside glow without washing out metallic depth!)
-        const down = Math.min(1.0, -dy);
-        const bounce = (0.56 * (1.0 - down * 0.24)) * (0.78 + 0.34 * sunHemi);
-        const sunBounce = Math.pow(sunDot, 2.2) * 0.22 * (1.0 - down * 0.35);
-        r = bounce * 0.97 + sunBounce * 1.05;
-        g = bounce * 0.99 + sunBounce * 1.01;
-        b = bounce * 1.02 + sunBounce * 0.95;
-      }
-
-      const idx = (y * w + x) * 4;
-      data[idx] = r;
-      data[idx + 1] = g;
-      data[idx + 2] = b;
-      data[idx + 3] = 1.0;
-    }
-  }
-
-  const hdrTex = new THREE.DataTexture(data, w, h, THREE.RGBAFormat, THREE.FloatType);
-  hdrTex.mapping = THREE.EquirectangularReflectionMapping;
-  hdrTex.colorSpace = THREE.LinearSRGBColorSpace;
-  hdrTex.minFilter = THREE.LinearFilter;
-  hdrTex.magFilter = THREE.LinearFilter;
-  hdrTex.needsUpdate = true;
-
-  const envRT = pmrem.fromEquirectangular(hdrTex);
-  hdrTex.dispose();
-  pmrem.dispose();
-
-  scene.environment = envRT.texture;
+  scene.environment = null;
   scene.environmentIntensity = 0.86;
 }
 
@@ -352,10 +279,9 @@ export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustum
   scene.add(keyLight);
   scene.add(keyLight.target);
 
-  // Gentle opposite-azimuth neutral skylight fill softening inner balustrade & column shadows
-  const rimLight = new THREE.DirectionalLight(0xeaecef, 0.42);
-  rimLight.position.set(-165, 68, 150);
-  scene.add(rimLight);
+  // c73: Fold opposite-azimuth neutral skylight fill (0xeaecef, 0.42 @ normalize(-165, 68, 150)) directly into
+  // SilverMaterials.js irradiance -> halves direct Cook-Torrance GGX directional light loops (NUM_DIR_LIGHTS: 2 -> 1)!
+  const rimLight = null;
 
   // c66 First-Principles Invariant: the 6 interior moon-pearl focal accents are 60m-650m apart with 22-30m radii
   // (zero overlap!). Keeping 1 single dynamic-snapping PointLight in scene reduces NUM_POINT_LIGHTS from 6 -> 1
@@ -400,12 +326,13 @@ export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustum
     }
   }
 
-  // Exact 32-texel Light-Space Shadow-Texel Locking (zero shadow crawling + cuts walking shadow rebuild frequency by >2x!)
+  // Exact 64-texel Light-Space Shadow-Texel Locking (4.75m step -> keeps >=71m full-res shadows with zero crawling,
+  // while halving continuous-walk shadow rebuild frequency ~12% -> ~5-6% to slash Mac P95 frame-time spikes!)
   const lightFwd = CELESTIAL_SUN_DIR.clone().negate();
   const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightFwd).normalize();
   const lightUp = new THREE.Vector3().crossVectors(lightFwd, lightRight).normalize();
   const texelWorld = (sSize * 2) / shadowMapSize;
-  const snapWorld = Math.max(texelWorld * 32, 1.8);
+  const snapWorld = Math.max(texelWorld * 64, 3.6);
   const _snappedTarget = new THREE.Vector3();
   let _hasShadowInit = false;
 

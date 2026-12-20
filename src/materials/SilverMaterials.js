@@ -74,6 +74,10 @@ function bakeWeatheringLUT() {
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
   return tex;
 }
 
@@ -136,12 +140,18 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   const grazingBoost = options.grazingBoost ?? 0.52;
   const baseFill = options.baseFill ?? 0.06;
 
+  const isLambert = Boolean(material.isMeshLambertMaterial);
+  // Exact Three.js WebGLRenderer.js:2696 behavior: when material.envMap === null && scene.environment !== null,
+  // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
+  const envIntensityVal = 0.86;
+
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v25-fast-${wireMode || 'solid'}-${surfaceMode || 'std'}-${emissiveGlow ? 'em' : 'noem'}`;
+    `silver-ethereal-v27-aibl-${wireMode || 'solid'}-${surfaceMode || 'std'}-${emissiveGlow ? 'em' : 'noem'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
     if (surfaceMode) shader.uniforms.uWeatherLUT = sharedUniforms.uWeatherLUT;
+    shader.uniforms.uSilverEnvIntensity = { value: envIntensityVal };
     shader.uniforms.uSunDir = sharedUniforms.uSunDir;
     shader.uniforms.uFogHorizon = sharedUniforms.uFogHorizon;
     shader.uniforms.uFogMid = sharedUniforms.uFogMid;
@@ -242,6 +252,74 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       `
       : '';
 
+    const analyticalIblGlsl = `
+        uniform float uSilverEnvIntensity;
+        // c73 Zero-Fetch Closed-Form Analytical Silver IBL (replaces 3x RGBA16F textureCubeUV fetches + 186L cube-face math!):
+        // Exact sun orientation matching Three.js PMREMGenerator equirectUv(dir) -> setupSilverEnvironment!
+        const vec3 SILVER_IBL_SUN = vec3(-0.58139, 0.28568, 0.76182);
+        const vec3 SILVER_RIM_DIR = vec3(-0.70810, 0.29182, 0.64373);
+
+        vec3 evalSilverIrr(vec3 n) {
+          float ny = n.y;
+          float ns = dot(n, SILVER_IBL_SUN);
+          return vec3(0.6685, 0.6722, 0.6854)
+               + ny * vec3(0.0878, 0.0868, 0.0944)
+               + (ny * ny) * vec3(-0.0598, -0.0592, -0.0573)
+               + ns * vec3(0.5212, 0.5026, 0.4742)
+               + (ns * ns) * vec3(0.2964, 0.2825, 0.2604)
+               + (ny * ns) * vec3(0.1094, 0.1054, 0.1001);
+        }
+        ${
+          !isLambert
+            ? `
+        vec3 evalSilverRad(vec3 r, float rough) {
+          float ny = r.y;
+          float ns = dot(r, SILVER_IBL_SUN);
+          float sh = 0.5 + 0.5 * ns;
+          float sd = max(0.0, ns);
+          float sd2 = sd * sd;
+          float sd4 = sd2 * sd2;
+          float sd8 = sd4 * sd4;
+          float r2 = rough * rough;
+
+          float hw = 0.02 + 0.38 * rough;
+          float upT = clamp((ny + hw) / (2.0 * hw), 0.0, 1.0);
+          float upW = upT * upT * (3.0 - 2.0 * upT);
+
+          float t = sqrt(max(0.0, ny) + 0.05 * r2);
+          float sky = (0.94 * (1.0 - t) + 0.48 * t) * (0.64 + 0.52 * sh);
+          float hx = ny / (0.085 + 0.30 * rough);
+          float hx2 = hx * hx;
+          float ho = 1.0 - (0.48 / (1.0 + 3.5 * rough)) * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
+          vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
+
+          float down = min(1.0, max(0.0, -ny));
+          float bnc = (0.56 * (1.0 - down * 0.24)) * (0.78 + 0.34 * sh);
+          vec3 bncRgb = vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02);
+          vec3 base = mix(bncRgb, skyRgb, upW);
+
+          float sd24 = sd2 * sqrt(sd + 1e-5);
+          float sd10 = sd8 * sd2;
+          float sd32 = sd8 * sd8 * sd8 * sd8;
+          float w32 = 1.0 / (1.0 + 85.0 * r2);
+          float w10 = 1.0 / (1.0 + 14.0 * r2);
+          float w24 = 1.0 / (1.0 + 1.8 * r2);
+          float c32 = 3.05 * w32;
+          float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
+          float c24 = (1.12 + 0.62 * (1.0 - w10)) * w24;
+          vec3 sunLobe = (c24 * sd24 * (0.20 + 0.80 * upW) + (c10 * sd10 + c32 * sd32) * upW) * vec3(1.06, 1.01, 0.93);
+          vec3 sharp = base + sunLobe;
+
+          vec3 irr = evalSilverIrr(r);
+          float blend = clamp(rough * (0.35 + 0.65 * rough), 0.0, 1.0);
+          float energyNorm = 1.0 + 0.085 * rough * (1.0 - 0.30 * rough);
+          return mix(sharp, irr, blend) * energyNorm;
+        }
+        `
+            : ''
+        }
+      `;
+
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       `#include <common>
@@ -265,7 +343,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        uniform vec4 uFogCamParams;
        ${gridHelperGlsl}
        ${wireUniformsGlsl}
-       ${surfaceHelperGlsl}`
+       ${surfaceHelperGlsl}
+       ${analyticalIblGlsl}`
     );
 
     // AAA World-Space Procedural Surface Weathering, Damp-Stone Puddles & Granite Cliff Strata!
@@ -488,6 +567,35 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       );
     }
 
+    // c73 Zero-Fetch Analytical Silver IBL + Folded rimLight Diffuse Fill (for BOTH MeshStandardMaterial & MeshLambertMaterial!):
+    if (!isLambert) {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+         {
+           vec3 _wNorm = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+           iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
+           // Folded rimLight (DirectionalLight 0xeaecef, 0.42 @ normalize(-165, 68, 150)) -> halves direct GGX loop!
+           irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
+           vec3 _reflV = reflect( -geometryViewDir, geometryNormal );
+           float _r2 = material.roughness * material.roughness;
+           _reflV = normalize( mix( _reflV, geometryNormal, _r2 * _r2 ) );
+           _reflV = transformDirectionByInverseViewMatrix( _reflV, viewMatrix );
+           radiance += evalSilverRad( _reflV, material.roughness ) * uSilverEnvIntensity;
+         }`
+      );
+    } else {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_maps>',
+        `#include <lights_fragment_maps>
+         {
+           vec3 _wNorm = transformNormalByInverseViewMatrix( geometryNormal, viewMatrix );
+           iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
+           irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
+         }`
+      );
+    }
+
     // Replace standard fog with UE5 / Inigo Quilez Closed-Form Exponential Height-Fog Integral:
     // c70: precomputed frame-constant uFogCamParams + fast exact algebraic pow/tanh replacements (0.00 visual diff!)
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -500,7 +608,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          float sunAlign2 = sunAlign * sunAlign;
          float sunAlign25 = sunAlign2 * sqrt(sunAlign);
 
-         // Analytical silver metallic sky-bounce & sun sheen for lightweight Lambert farRoof/farCompound (calibrated to PBR metalness=0.62, ZERO PMREM/GGX!)
+         // Analytical silver metallic sky-bounce & sun sheen for lightweight Lambert farRoof/farCompound (rimLight & IBL already injected in lights_fragment_maps!)
          ${
            surfaceMode === 'farRoof'
              ? `{

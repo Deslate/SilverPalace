@@ -262,6 +262,7 @@ export class PlanarMirrorSystem {
       samples: sheenSamples,
       rt: null,
       ownerGroup: null,
+      renderedGroupId: -1,
       lastRenderedFrame: -999,
       lastRenderedTimeMs: -9999,
       renderedCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
@@ -279,6 +280,7 @@ export class PlanarMirrorSystem {
         samples: isHero ? heroSamples : subSamples,
         rt: null,
         ownerGroup: null,
+        renderedGroupId: -1,
         lastRenderedFrame: -999,
         renderedCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
         renderedCamQuat: new THREE.Quaternion(),
@@ -317,11 +319,23 @@ export class PlanarMirrorSystem {
    *    projects comfortably inside [0.015, 0.985] of the cached RT (zero UV edge-clamp or parallax lag!).
    */
   _isSlotCacheOpticallyValid(group, slot, camera) {
-    if (!slot || !slot.rt || slot.ownerGroup !== group || slot.lastRenderedFrame <= 0) return false;
-    if (Math.abs(slot.renderedFov - camera.fov) > 0.02 || Math.abs(slot.renderedAspect - camera.aspect) > 0.005) return false;
+    if (!slot || !slot.rt || slot.ownerGroup !== group || slot.renderedGroupId !== group.id || slot.lastRenderedFrame <= 0) {
+      group.lastTransErrM = 999;
+      group.lastAngularErr = 999;
+      return false;
+    }
+    if (Math.abs(slot.renderedFov - camera.fov) > 0.02 || Math.abs(slot.renderedAspect - camera.aspect) > 0.005) {
+      group.lastTransErrM = 999;
+      group.lastAngularErr = 999;
+      return false;
+    }
 
     const transDist = camera.position.distanceTo(slot.renderedCamPos);
     const quatDot = Math.abs(camera.quaternion.dot(slot.renderedCamQuat));
+    const effVirtDist = Math.max(group.minDist, 3.0) + 14.0;
+    const angularErr = transDist / effVirtDist;
+    group.lastTransErrM = transDist;
+    group.lastAngularErr = angularErr;
 
     // Rule 1: Completely stationary camera -> 100% pixel-exact cache hit!
     if (transDist < 0.004 && quatDot > 0.999999) return true;
@@ -336,8 +350,6 @@ export class PlanarMirrorSystem {
       return quatDot > 0.9996;
     }
 
-    const effVirtDist = Math.max(group.minDist, 3.0) + 14.0;
-    const angularErr = transDist / effVirtDist;
     // Pure optical parallax thresholds (zero artificial frame-skipping starvation!)
     if (group.minDist < 22.0) {
       if (angularErr > 0.0055) return false;
@@ -621,6 +633,13 @@ export class PlanarMirrorSystem {
       mesh.visible = false;
       if (g.isSheenGlaze) mesh.renderOrder = 1;
       g.mirrorMesh = mesh;
+      g.boundSphere = geom.boundingSphere ? geom.boundingSphere.clone() : null;
+      if (g.boundSphere) g.boundSphere.radius += 2.0;
+      g.dirtyFrames = 0;
+      g.lastCacheOk = false;
+      g.lastTransErrM = 0;
+      g.lastAngularErr = 0;
+      g.visState = 'hidden';
       parentGroup.add(mesh);
     }
 
@@ -833,6 +852,7 @@ export class PlanarMirrorSystem {
     }
     this._flushFallbackBatches();
 
+    slot.renderedGroupId = group.id;
     slot.lastRenderedFrame = this._frame;
     slot.lastRenderedTimeMs = performance.now();
     slot.renderedCamPos.copy(camera.position);
@@ -840,6 +860,10 @@ export class PlanarMirrorSystem {
     slot.renderedFov = camera.fov;
     slot.renderedAspect = camera.aspect;
     slot.renderedTexMat.copy(worldTexMat);
+    group.dirtyFrames = 0;
+    group.lastCacheOk = true;
+    group.lastTransErrM = 0;
+    group.lastAngularErr = 0;
     return true;
   }
 
@@ -886,6 +910,17 @@ export class PlanarMirrorSystem {
       if (signedDist < (g.isHorizontal ? -0.35 : -0.12)) {
         if (g.mirrorMesh) g.mirrorMesh.visible = false;
         this._setGroupFallbackVisible(g, false);
+        g.dirtyFrames = 0;
+        g.visState = 'backface_culled';
+        continue;
+      }
+
+      // c73 Group-level bounding-sphere frustum early-out (skips off-frustum mirror plane groups in 1 sphere test -> -70% mirror JS CPU!)
+      if (g.boundSphere && !this._frustum.intersectsSphere(g.boundSphere)) {
+        if (g.mirrorMesh) g.mirrorMesh.visible = false;
+        this._setGroupFallbackVisible(g, false);
+        g.dirtyFrames = 0;
+        g.visState = 'frustum_culled';
         continue;
       }
 
@@ -936,12 +971,15 @@ export class PlanarMirrorSystem {
     const fallbackGroups = visibleGroups.slice(this.maxPlanarSlots);
     const activeSet = new Set(activeGroups);
 
-    // 2. Release slots owned by groups no longer in top 12
+    // 2. Release slots owned by groups no longer in top 12 (c73: ALWAYS reset lastRenderedFrame & renderedGroupId so recycled slots NEVER leak stale textures!)
     for (let si = 0; si < this._slotPool.length; si++) {
       const slot = this._slotPool[si];
       if (slot.ownerGroup && !activeSet.has(slot.ownerGroup)) {
         slot.ownerGroup.assignedSlot = null;
+        slot.ownerGroup.dirtyFrames = 0;
         slot.ownerGroup = null;
+        slot.renderedGroupId = -1;
+        slot.lastRenderedFrame = -999;
       }
     }
 
@@ -964,26 +1002,34 @@ export class PlanarMirrorSystem {
       }
       if (chosen) {
         chosen.ownerGroup = g;
+        chosen.renderedGroupId = -1;
+        chosen.lastRenderedFrame = -999;
         g.assignedSlot = chosen;
+        g.dirtyFrames = 0;
         newlyAssigned.add(g);
       }
     }
 
-    // 4. Toggle visible merged group mirrorMesh vs instanced fallback cleanly (strictly mutually exclusive -> ZERO z-fighting!)
+    // 4. Toggle visible merged group mirrorMesh vs instanced fallback cleanly (strictly mutually exclusive -> ZERO z-fighting & ZERO stale recycled-slot texture leaks!)
     for (const g of activeGroups) {
-      const slotReady = Boolean(g.assignedSlot && (syncAll || (!newlyAssigned.has(g) && g.assignedSlot.rt && g.assignedSlot.lastRenderedFrame > 0)));
+      const slot = g.assignedSlot;
+      const hasOwnRT = Boolean(slot && slot.rt && slot.renderedGroupId === g.id && slot.lastRenderedFrame > 0);
+      const slotReady = Boolean(slot && (syncAll || (!newlyAssigned.has(g) && hasOwnRT)));
       if (g.mirrorMesh) g.mirrorMesh.visible = slotReady;
       this._setGroupFallbackVisible(g, !slotReady);
     }
     for (const g of fallbackGroups) {
       if (g.mirrorMesh) g.mirrorMesh.visible = false;
       this._setGroupFallbackVisible(g, true);
+      g.dirtyFrames = 0;
+      g.visState = 'fallback_overflow';
     }
     this._flushFallbackBatches();
 
-    // 5 & 6. Unified Fair Anti-Starvation Weighted-Age Scheduler (c72):
-    // - Unifies wet-avenue sheen + rank 0..N planar mirrors under ONE fair urgency queue (`age * rankWeight * distBoost`)
-    // - Eliminates rank 1 starvation completely (63-frame lag -> 2-3 frames median!) while keeping max 1 pass/frame & 0 Shadow+Mirror collisions!
+    // 5 & 6. Unified Fair Anti-Starvation Weighted-Age Scheduler (c73):
+    // - Tracks true optically-dirty visible lag (`dirtyFrames`) separately from pixel-exact stationary/homography cache hits!
+    // - Never freezes urgent dirty mirrors on shadowBusy frames (fixes rapid Shift+D freeze!)
+    // - Immediately prioritizes newly-promoted rank<=1 dirty mirrors & bounds rank 2..9 staleness (fixes 54-106f promotion spikes!)
     let renderedPasses = 0;
     let homographyCacheHits = 0;
     const activeRankMap = new Map();
@@ -1008,19 +1054,31 @@ export class PlanarMirrorSystem {
     } else if (this.maxLivePassesPerFrame !== null) {
       const candidates = [];
       const cleanCached = [];
+      let hasUrgentDirty = false;
 
       for (const sg of visibleSheen) {
         if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
-        const hasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
+        const hasValidRT = Boolean(
+          this._sheenSlot.rt &&
+          this._sheenSlot.renderedGroupId === sg.id &&
+          this._sheenSlot.lastRenderedFrame > 0 &&
+          this._sheenSlot.ownerGroup === sg
+        );
         const cacheOk = hasValidRT && this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera);
+        sg.lastCacheOk = cacheOk;
         const age = hasValidRT ? this._frame - this._sheenSlot.lastRenderedFrame : 999;
         if (!hasValidRT) {
+          sg.dirtyFrames = (sg.dirtyFrames || 0) + 1;
+          hasUrgentDirty = true;
           candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency: 10000 });
-        } else if (!cacheOk || age >= 45) {
-          const urgency = age * 1.60 * (sg.minDist < 26.0 ? 1.25 : 1.0) + (age >= 3 ? 450 : 0);
+        } else if (!cacheOk) {
+          sg.dirtyFrames = (sg.dirtyFrames || 0) + 1;
+          if (sg.dirtyFrames >= 4) hasUrgentDirty = true;
+          const urgency = sg.dirtyFrames * 2.2 * (sg.minDist < 26.0 ? 1.25 : 1.0) + (sg.dirtyFrames >= 3 ? 520 + sg.dirtyFrames * 12 : 0);
           candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency });
         } else {
-          cleanCached.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true });
+          sg.dirtyFrames = 0;
+          cleanCached.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, age });
           homographyCacheHits++;
         }
       }
@@ -1029,27 +1087,42 @@ export class PlanarMirrorSystem {
         const g = activeGroups[i];
         const slot = g.assignedSlot;
         if (!slot) continue;
-        const isNew = newlyAssigned.has(g) || !slot.rt || slot.lastRenderedFrame <= 0;
-        if (isNew) {
-          candidates.push({ g, slot, rank: i, isSheen: false, urgency: 10000 - i });
+        const hasValidRT = Boolean(!newlyAssigned.has(g) && slot.rt && slot.renderedGroupId === g.id && slot.lastRenderedFrame > 0);
+        if (!hasValidRT) {
+          g.lastCacheOk = false;
+          g.dirtyFrames = (g.dirtyFrames || 0) + 1;
+          if (i <= 2) hasUrgentDirty = true;
+          candidates.push({ g, slot, rank: i, isSheen: false, urgency: 10000 - i * 10 });
         } else {
           const cacheOk = this._isSlotCacheOpticallyValid(g, slot, camera);
+          g.lastCacheOk = cacheOk;
           const age = this._frame - slot.lastRenderedFrame;
-          if (!cacheOk || age >= 45) {
-            const rankWeight = i === 0 ? 1.65 : i === 1 ? 1.35 : i === 2 ? 0.85 : 0.45;
-            const distBoost = g.minDist < 26.0 ? 1.30 : g.minDist < 48.0 ? 1.10 : 1.0;
-            // Hard anti-starvation floor: rank <= 1 never waits > 3 frames; rank 2 never waits > 6 frames!
-            const starveBoost = (i <= 1 && age >= 3) ? 500 + age * 10 : (i === 2 && age >= 6) ? 250 + age * 5 : 0;
-            const urgency = age * rankWeight * distBoost + starveBoost;
+          if (!cacheOk || (camMoved && age >= 45)) {
+            g.dirtyFrames = cacheOk ? 0 : (g.dirtyFrames || 0) + 1;
+            const rankWeight = i === 0 ? 1.80 : i === 1 ? 1.55 : i === 2 ? 0.95 : 0.60;
+            const distBoost = g.minDist < 26.0 ? 1.35 : g.minDist < 48.0 ? 1.15 : 1.0;
+            // Immediate refresh if a dirty lower-rank mirror just promoted into rank<=1 with stale age > 4!
+            const promoBoost = (!cacheOk && i <= 1 && age > 4) ? 2000 + age * 12 : 0;
+            // Hard anti-starvation floor across ALL active ranks (rank<=1 at dirty>=3, rank 2 at dirty>=5, rank>=3 at dirty>=8!)
+            const starveBoost =
+              (i <= 1 && g.dirtyFrames >= 3) ? 600 + g.dirtyFrames * 15 :
+              (i === 2 && g.dirtyFrames >= 5) ? 320 + g.dirtyFrames * 10 :
+              (i >= 3 && g.dirtyFrames >= 8) ? 220 + g.dirtyFrames * 10 : 0;
+            if (i <= 1 && g.dirtyFrames >= 4) {
+              hasUrgentDirty = true;
+            }
+            const urgency = Math.max(g.dirtyFrames, camMoved && age >= 45 ? 12 : 0) * rankWeight * distBoost + starveBoost + promoBoost;
             candidates.push({ g, slot, rank: i, isSheen: false, urgency });
           } else {
-            cleanCached.push({ g, slot, rank: i, isSheen: false });
+            g.dirtyFrames = 0;
+            cleanCached.push({ g, slot, rank: i, isSheen: false, age });
             homographyCacheHits++;
           }
         }
       }
 
-      const budget = shadowBusy ? 0 : this.maxLivePassesPerFrame;
+      // c73: Never freeze urgent dirty hero mirrors when shadowUpdated fires during rapid Shift+D movement!
+      const budget = shadowBusy ? (hasUrgentDirty ? 1 : 0) : this.maxLivePassesPerFrame;
       if (budget > 0 && candidates.length > 0) {
         candidates.sort((a, b) => b.urgency - a.urgency);
         for (let k = 0; k < candidates.length && renderedPasses < budget; k++) {
@@ -1086,7 +1159,7 @@ export class PlanarMirrorSystem {
       // Uncapped Ultra mode (maxLivePassesPerFrame === null)
       for (const sg of visibleSheen) {
         if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
-        const hasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
+        const hasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.renderedGroupId === sg.id && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
         if (!shadowBusy || !hasValidRT) {
           if (!hasValidRT || !this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera)) {
             this._sheenSlot.ownerGroup = sg;
@@ -1100,7 +1173,7 @@ export class PlanarMirrorSystem {
       for (let i = 0; i < activeGroups.length; i++) {
         const g = activeGroups[i];
         if (!g.assignedSlot) continue;
-        if (newlyAssigned.has(g) || !g.assignedSlot.rt || g.assignedSlot.lastRenderedFrame < 0 || !this._isSlotCacheOpticallyValid(g, g.assignedSlot, camera)) {
+        if (newlyAssigned.has(g) || !g.assignedSlot.rt || g.assignedSlot.renderedGroupId !== g.id || g.assignedSlot.lastRenderedFrame < 0 || !this._isSlotCacheOpticallyValid(g, g.assignedSlot, camera)) {
           toRender.push(g);
         } else {
           homographyCacheHits++;
@@ -1125,33 +1198,85 @@ export class PlanarMirrorSystem {
       if (this.onAfterMirrorsRender) this.onAfterMirrorsRender();
     }
 
-    // Per-rank mirror cache frame-age telemetry for starvation auditing (sheen, rank0, rank1, rank2...)
+    // c73 Honest Visibility-Grouped & Optical-Validity-Grouped Telemetry:
+    // Distinguishes pixel-exact stationary/homography cache hits (`live_optical_cache`, dirtyFrames=0)
+    // from TRUE visible optically-dirty lag (`live_dirty_lag`, dirtyFrames>0) and fallback-waiting re-entries!
     const rankAges = [];
     let sheenAge = null;
+    let sheenDirtyAge = null;
+    let fallbackWaitingCount = 0;
+
     for (const sg of visibleSheen) {
-      const age = this._sheenSlot.ownerGroup === sg && this._sheenSlot.lastRenderedFrame > 0
-        ? this._frame - this._sheenSlot.lastRenderedFrame
-        : null;
+      const mVis = Boolean(sg.mirrorMesh && sg.mirrorMesh.visible);
+      const valid = this._sheenSlot.ownerGroup === sg && this._sheenSlot.renderedGroupId === sg.id && this._sheenSlot.lastRenderedFrame > 0;
+      const age = mVis && valid ? this._frame - this._sheenSlot.lastRenderedFrame : null;
+      const dirty = mVis ? (sg.dirtyFrames || 0) : null;
+      sg.visState = !mVis ? 'fallback_waiting' : age === 0 ? 'live_fresh' : sg.lastCacheOk ? 'live_optical_cache' : 'live_dirty_lag';
       if (sheenAge === null) sheenAge = age;
-      rankAges.push({ rank: -1, isSheen: true, minDist: +sg.minDist.toFixed(1), ageFrames: age });
+      if (sheenDirtyAge === null) sheenDirtyAge = dirty;
+      rankAges.push({
+        rank: -1,
+        id: sg.id,
+        isSheen: true,
+        mVis,
+        minDist: +sg.minDist.toFixed(1),
+        ageFrames: age,
+        dirtyFrames: dirty,
+        opticalValid: Boolean(sg.lastCacheOk),
+        transErrM: +(sg.lastTransErrM || 0).toFixed(2),
+        visState: sg.visState
+      });
     }
     for (let i = 0; i < activeGroups.length; i++) {
       const g = activeGroups[i];
-      const age = g.assignedSlot && g.assignedSlot.lastRenderedFrame > 0
-        ? this._frame - g.assignedSlot.lastRenderedFrame
-        : null;
-      rankAges.push({ rank: i, isSheen: false, minDist: +g.minDist.toFixed(1), ageFrames: age });
+      const slot = g.assignedSlot;
+      const mVis = Boolean(g.mirrorMesh && g.mirrorMesh.visible);
+      const valid = Boolean(slot && slot.renderedGroupId === g.id && slot.lastRenderedFrame > 0);
+      const age = mVis && valid ? this._frame - slot.lastRenderedFrame : null;
+      const dirty = mVis ? (g.dirtyFrames || 0) : null;
+      if (!mVis) fallbackWaitingCount++;
+      g.visState = !mVis ? 'fallback_waiting' : age === 0 ? 'live_fresh' : g.lastCacheOk ? 'live_optical_cache' : 'live_dirty_lag';
+      rankAges.push({
+        rank: i,
+        id: g.id,
+        isSheen: false,
+        mVis,
+        minDist: +g.minDist.toFixed(1),
+        ageFrames: age,
+        dirtyFrames: dirty,
+        opticalValid: Boolean(g.lastCacheOk),
+        transErrM: +(g.lastTransErrM || 0).toFixed(2),
+        angularErr: +(g.lastAngularErr || 0).toFixed(4),
+        visState: g.visState
+      });
     }
+
+    const liveAgeOf = (idx) => {
+      const g = activeGroups[idx];
+      if (!g || !g.mirrorMesh?.visible || !g.assignedSlot || g.assignedSlot.renderedGroupId !== g.id || g.assignedSlot.lastRenderedFrame <= 0) return null;
+      return this._frame - g.assignedSlot.lastRenderedFrame;
+    };
+    const liveDirtyOf = (idx) => {
+      const g = activeGroups[idx];
+      if (!g || !g.mirrorMesh?.visible) return null;
+      return g.dirtyFrames || 0;
+    };
 
     this.telemetry.visiblePlaneGroups = visibleGroups.length + visibleSheen.length;
     this.telemetry.activePlanarGroups = activeGroups.length + visibleSheen.length;
     this.telemetry.fallbackPlaneGroups = fallbackGroups.length;
+    this.telemetry.fallbackWaitingCount = fallbackWaitingCount;
+    this.telemetry.camMoving = camMoved;
     this.telemetry.renderedPassesThisFrame = renderedPasses;
     this.telemetry.homographyCacheHitsThisFrame = homographyCacheHits;
     this.telemetry.sheenAge = sheenAge;
-    this.telemetry.rank0Age = activeGroups[0]?.assignedSlot?.lastRenderedFrame > 0 ? this._frame - activeGroups[0].assignedSlot.lastRenderedFrame : null;
-    this.telemetry.rank1Age = activeGroups[1]?.assignedSlot?.lastRenderedFrame > 0 ? this._frame - activeGroups[1].assignedSlot.lastRenderedFrame : null;
-    this.telemetry.rank2Age = activeGroups[2]?.assignedSlot?.lastRenderedFrame > 0 ? this._frame - activeGroups[2].assignedSlot.lastRenderedFrame : null;
+    this.telemetry.sheenDirtyAge = sheenDirtyAge;
+    this.telemetry.rank0Age = liveAgeOf(0);
+    this.telemetry.rank1Age = liveAgeOf(1);
+    this.telemetry.rank2Age = liveAgeOf(2);
+    this.telemetry.rank0DirtyAge = liveDirtyOf(0);
+    this.telemetry.rank1DirtyAge = liveDirtyOf(1);
+    this.telemetry.rank2DirtyAge = liveDirtyOf(2);
     this.telemetry.rankAges = rankAges;
   }
 

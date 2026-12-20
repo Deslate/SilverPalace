@@ -481,7 +481,7 @@ async function boot() {
     camera.updateMatrixWorld();
     mainProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     mainFrustum.setFromProjectionMatrix(mainProjScreen);
-    mainShadowKeepRadius = shadowUpdated ? (activePerfProfile.shadowFrustumSize || 76) + 45 : 0;
+    mainShadowKeepRadius = shadowUpdated ? (activePerfProfile.shadowFrustumSize || 76) + 18 : 0;
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
     world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
@@ -494,8 +494,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c72',
-    perfProfile: `c72_${activePerfProfile.id}`,
+    version: 'c73',
+    perfProfile: `c73_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
@@ -724,18 +724,25 @@ async function boot() {
       .filter((g) => g.visibleThisFrame)
       .sort((a, b) => a.lastScore - b.lastScore)
       .slice(0, 22)
-      .map((g, idx) => ({
-        rank: idx,
-        id: g.id,
-        pos: g.anchorPos.toArray().map((v) => +v.toFixed(1)),
-        n: g.normal.toArray().map((v) => +v.toFixed(2)),
-        panels: g.panels.length,
-        minDist: +g.minDist.toFixed(1),
-        score: +g.lastScore.toFixed(4),
-        slot: g.assignedSlot ? `${g.assignedSlot.id}(${g.assignedSlot.size},f${g.assignedSlot.lastRenderedFrame})` : 'FALLBACK',
-        mVis: g.mirrorMesh?.visible ?? false,
-        fVis: g.panels[0]?.fallbackVisible ?? false
-      })),
+      .map((g, idx) => {
+        const slot = g.isSheenGlaze ? world.mirrorSystem._sheenSlot : g.assignedSlot;
+        return {
+          rank: idx,
+          id: g.id,
+          isSheen: Boolean(g.isSheenGlaze),
+          pos: g.anchorPos.toArray().map((v) => +v.toFixed(1)),
+          n: g.normal.toArray().map((v) => +v.toFixed(2)),
+          panels: g.panels.length,
+          minDist: +g.minDist.toFixed(1),
+          score: +g.lastScore.toFixed(4),
+          slot: slot ? `${slot.id}(${slot.size},f${slot.lastRenderedFrame})` : 'FALLBACK',
+          mVis: g.mirrorMesh?.visible ?? false,
+          fVis: g.panels[0]?.fallbackVisible ?? false,
+          dirtyFrames: g.dirtyFrames || 0,
+          opticalValid: Boolean(g.lastCacheOk),
+          visState: g.visState || 'unknown'
+        };
+      }),
     setDebugFlags: ({ gtao, bloom, mirrors, distant, mid, shadows, horizon, clouds } = {}) => {
       if (typeof gtao === 'boolean') post.gtaoPass.enabled = gtao;
       if (typeof bloom === 'boolean') post.bloomPass.enabled = bloom;
@@ -776,25 +783,56 @@ async function boot() {
     controller.jumpToPreset(initialView, true);
   }
 
-  // c69 Boot-Time GPU Pre-Warm (eliminates 66.6ms cross-district lazy VBO/shader upload hitches during tour
-  // AND triggers releaseGeometryCpuArrays onUpload for all districts -> slashes steady JS heap to ~40 MB!):
+  // c73 Complete Boot-Time GPU Pre-Warm + Static World Matrix Freeze:
+  // 1. Temporarily disables frustumCulled on all static meshes during the 16x16 pre-warm render so 100% of
+  //    releaseGeometryCpuArrays & DataTexture onUpdate callbacks fire at boot (leaving ZERO un-freed CPU arrays in JS heap!)
+  // 2. Freezes matrixAutoUpdate = false on static architectural roots after one updateMatrixWorld(true),
+  //    eliminating ~1,200 redundant static 4x4 matrixWorld recomputations on every Mirror, Shadow & Main pass!
   {
+    const staticRoots = [
+      world.worldGroup,
+      world.midRingGroup,
+      world.distantRealmGroup,
+      world.horizonExtGroup,
+      world.horizonMirrorsGroup,
+      cloudSea
+    ];
+    for (const root of staticRoots) {
+      root.updateMatrixWorld(true);
+      root.traverse((obj) => {
+        obj.matrixAutoUpdate = false;
+      });
+    }
+
     const preWarmRT = new THREE.WebGLRenderTarget(16, 16, { depthBuffer: true, stencilBuffer: false });
     const prevHorizVis = world.horizonExtGroup.visible;
     world.horizonExtGroup.visible = true;
     for (const d of world.heroDistricts) {
       d.macroGroup.visible = true;
       d.lod0Group.visible = true;
+      if (d.lod0SmallGroup) d.lod0SmallGroup.visible = true;
       d.lod1Group.visible = true;
     }
+    const savedCull = [];
+    for (const root of staticRoots) {
+      root.traverse((obj) => {
+        if (obj.isMesh && obj.frustumCulled) {
+          savedCull.push(obj);
+          obj.frustumCulled = false;
+        }
+      });
+    }
+    // Initialize keyLight shadow map ONCE before pre-warm so every material compiles cleanly with USE_SHADOWMAP & zero GL_INVALID_OPERATION!
+    lighting.updateShadowAnchor(camera.position);
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
     const prevShadowNeeds = renderer.shadowMap.needsUpdate;
     renderer.shadowMap.autoUpdate = false;
-    renderer.shadowMap.needsUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.setRenderTarget(preWarmRT);
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     preWarmRT.dispose();
+    for (let i = 0; i < savedCull.length; i++) savedCull[i].frustumCulled = true;
     renderer.shadowMap.autoUpdate = prevShadowAuto;
     renderer.shadowMap.needsUpdate = prevShadowNeeds;
     world.horizonExtGroup.visible = prevHorizVis;

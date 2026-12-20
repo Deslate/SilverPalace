@@ -320,6 +320,51 @@ function createNativeInstancedGroup(
   return group;
 }
 
+// Top-level updater factories (c73: keeps V8 from retaining buildPalaceWorld's giant boot lexical Context in JS heap!)
+function testBoxVisibleStatic(box, frustum, clipPlane) {
+  if (clipPlane) {
+    const n = clipPlane.normal;
+    const maxX = n.x >= 0 ? box.max.x : box.min.x;
+    const maxY = n.y >= 0 ? box.max.y : box.min.y;
+    const maxZ = n.z >= 0 ? box.max.z : box.min.z;
+    if (n.x * maxX + n.y * maxY + n.z * maxZ + clipPlane.constant < -0.5) return false;
+  }
+  return !frustum || frustum.intersectsBox(box);
+}
+
+function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCulledCells) {
+  return function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false) {
+    if (heroGlobalSmallGroup) heroGlobalSmallGroup.visible = !hideTinyDetail;
+    for (let i = 0; i < heroDistricts.length; i++) {
+      const d = heroDistricts[i];
+      const dist = d.box.distanceToPoint(refPos);
+      const inShadowZone = keepShadowRadius > 0 && dist <= keepShadowRadius;
+      const inView = inShadowZone || testBoxVisibleStatic(d.box, frustum, clipPlane);
+      if (!inView) {
+        d.macroGroup.visible = false;
+        d.lod0Group.visible = false;
+        d.lod1Group.visible = false;
+        continue;
+      }
+      d.macroGroup.visible = true;
+      const useLod0 = dist <= lod0Dist;
+      d.lod0Group.visible = useLod0;
+      if (d.lod0SmallGroup) d.lod0SmallGroup.visible = useLod0 && !hideTinyDetail;
+      d.lod1Group.visible = !useLod0;
+    }
+    for (let i = 0; i < spatialCulledCells.length; i++) {
+      const c = spatialCulledCells[i];
+      c.group.visible = testBoxVisibleStatic(c.box, frustum, clipPlane);
+    }
+  };
+}
+
+function createMirrorUpdater(mirrorSystem) {
+  return function updateMirrors(renderer, sceneRef, camera, forceAll = false, shadowUpdated = false) {
+    mirrorSystem.update(renderer, sceneRef, camera, { forceAll, shadowUpdated });
+  };
+}
+
 /**
  * Helper: Instantiates a compiled multi-material archetype at an array of transforms
  * using THREE.InstancedMesh (1 draw call per material across hundreds of buildings!).
@@ -3031,41 +3076,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     return t.x < 0 ? 2 : 3;     // West / East
   };
 
-  const testBoxVisible = (box, frustum, clipPlane) => {
-    if (clipPlane) {
-      const n = clipPlane.normal;
-      const maxX = n.x >= 0 ? box.max.x : box.min.x;
-      const maxY = n.y >= 0 ? box.max.y : box.min.y;
-      const maxZ = n.z >= 0 ? box.max.z : box.min.z;
-      if (n.x * maxX + n.y * maxY + n.z * maxZ + clipPlane.constant < -0.5) return false;
-    }
-    return !frustum || frustum.intersectsBox(box);
-  };
-
-  function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false) {
-    if (heroGlobalSmallGroup) heroGlobalSmallGroup.visible = !hideTinyDetail;
-    for (let i = 0; i < heroDistricts.length; i++) {
-      const d = heroDistricts[i];
-      const dist = d.box.distanceToPoint(refPos);
-      const inShadowZone = keepShadowRadius > 0 && dist <= keepShadowRadius;
-      const inView = inShadowZone || testBoxVisible(d.box, frustum, clipPlane);
-      if (!inView) {
-        d.macroGroup.visible = false;
-        d.lod0Group.visible = false;
-        d.lod1Group.visible = false;
-        continue;
-      }
-      d.macroGroup.visible = true;
-      const useLod0 = dist <= lod0Dist;
-      d.lod0Group.visible = useLod0;
-      if (d.lod0SmallGroup) d.lod0SmallGroup.visible = useLod0 && !hideTinyDetail;
-      d.lod1Group.visible = !useLod0;
-    }
-    for (let i = 0; i < spatialCulledCells.length; i++) {
-      const c = spatialCulledCells[i];
-      c.group.visible = testBoxVisible(c.box, frustum, clipPlane);
-    }
-  }
+  const updateDistrictLOD = createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCulledCells);
 
   const skylineFarBatchEntries = [
     { compiledMap: archGrandHall5Far, transforms: grandHall5List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
@@ -3411,9 +3422,16 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
 
   scene.add(worldGroup);
 
-  function updateMirrors(renderer, sceneRef, camera, forceAll = false, shadowUpdated = false) {
-    mirrorSystem.update(renderer, sceneRef, camera, { forceAll, shadowUpdated });
-  }
+  // c73: Explicitly release temporary boot-time caches & arrays before returning so V8 GC reclaims peak boot heap immediately!
+  mergedGeomCache.clear();
+  usedSharedGeoms.clear();
+  heroLodPairs.length = 0;
+  outerLists.length = 0;
+  distantBatchEntries.length = 0;
+  horizonBatchEntries.length = 0;
+  viaductTransforms.length = 0;
+
+  const updateMirrors = createMirrorUpdater(mirrorSystem);
 
   return {
     worldGroup,
