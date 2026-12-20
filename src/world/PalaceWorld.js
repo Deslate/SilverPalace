@@ -61,6 +61,108 @@ function mulberry32(seed) {
  * - Shares archetype BufferGeometries across all spatial bands (zero VBO duplication!) and releases CPU TypedArrays
  *   after GPU upload (`usedSharedGeoms` tracks live GPU-referenced geometries so cleanup never disposes them!).
  */
+const _compoundColorTmp = new THREE.Color();
+const COMPOUND_COLOR_HEX = {
+  farRoofSilver: 0xc4c7cc,
+  farRoofDark: 0xafb3ba,
+  farRoofMist: 0xcdd0d4,
+  silver: 0xd8dade,
+  plinth: 0x888a8e
+};
+
+/**
+ * c70 Unified Single-Draw Distant Compound Merger:
+ * Collapses an outer/horizon palace compound's 3 materials (farRoof*, brightSilver, outerPlinthSlate)
+ * into ONE indexed BufferGeometry with Int16 normalized normals + Uint8 normalized linear vertex colors
+ * + UV sentinel (-10 for silver columns, -20 for granite plinths) -> cuts distant/horizon draws 3x (57 -> 19)!
+ */
+function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver') {
+  let totalVerts = 0;
+  let totalIdx = 0;
+  const parts = [];
+  for (const [key, geom] of compiledMap.entries()) {
+    const pos = geom.attributes.position;
+    if (!pos || pos.count === 0) continue;
+    const isRoof = key === 'wireRoofTile' || key === 'wireEaveSoffit' || key === 'farRoofSilver' || key === 'farRoofDark' || key === 'farRoofMist';
+    const isPlinth = key === 'terraceStone' || key === 'plinthSlate' || key === 'outerPlinthSlate';
+    if (!isRoof && !isPlinth && key === 'fretworkMat') continue;
+    const kind = isRoof ? 0 : isPlinth ? 2 : 1;
+    const hex = kind === 0 ? (COMPOUND_COLOR_HEX[farRoofKey] || 0xc4c7cc) : kind === 2 ? COMPOUND_COLOR_HEX.plinth : COMPOUND_COLOR_HEX.silver;
+    const idxAttr = geom.index;
+    const iCount = idxAttr ? idxAttr.count : pos.count;
+    parts.push({ geom, kind, hex, vCount: pos.count, iCount });
+    totalVerts += pos.count;
+    totalIdx += iCount;
+  }
+  if (totalVerts === 0 || totalIdx === 0) return null;
+
+  const positions = new Float32Array(totalVerts * 3);
+  const normals = new Int16Array(totalVerts * 3);
+  const uvs = new Float32Array(totalVerts * 2);
+  const colors = new Uint8Array(totalVerts * 3);
+  const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx);
+
+  let vOff = 0;
+  let iOff = 0;
+  for (let pi = 0; pi < parts.length; pi++) {
+    const { geom, kind, hex, vCount, iCount } = parts[pi];
+    const pArr = geom.attributes.position.array;
+    const nAttr = geom.attributes.normal;
+    const nArr = nAttr ? nAttr.array : null;
+    const nIsI16 = nArr instanceof Int16Array;
+    const uArr = geom.attributes.uv ? geom.attributes.uv.array : null;
+    const idxArr = geom.index ? geom.index.array : null;
+
+    positions.set(pArr, vOff * 3);
+    if (nArr) {
+      if (nIsI16) {
+        normals.set(nArr, vOff * 3);
+      } else {
+        for (let k = 0; k < vCount * 3; k++) {
+          const v = nArr[k];
+          normals[vOff * 3 + k] = v >= 1.0 ? 32767 : v <= -1.0 ? -32767 : Math.round(v * 32767);
+        }
+      }
+    }
+    if (kind === 0 && uArr) {
+      uvs.set(uArr, vOff * 2);
+    } else {
+      const sentinel = kind === 1 ? -10.0 : -20.0;
+      for (let k = 0; k < vCount; k++) {
+        uvs[(vOff + k) * 2] = sentinel;
+        uvs[(vOff + k) * 2 + 1] = sentinel;
+      }
+    }
+    _compoundColorTmp.setHex(hex);
+    const cr = Math.max(0, Math.min(255, Math.round(_compoundColorTmp.r * 255)));
+    const cg = Math.max(0, Math.min(255, Math.round(_compoundColorTmp.g * 255)));
+    const cb = Math.max(0, Math.min(255, Math.round(_compoundColorTmp.b * 255)));
+    for (let k = 0; k < vCount; k++) {
+      colors[(vOff + k) * 3] = cr;
+      colors[(vOff + k) * 3 + 1] = cg;
+      colors[(vOff + k) * 3 + 2] = cb;
+    }
+    if (idxArr) {
+      for (let k = 0; k < iCount; k++) indices[iOff + k] = idxArr[k] + vOff;
+    } else {
+      for (let k = 0; k < iCount; k++) indices[iOff + k] = k + vOff;
+    }
+    vOff += vCount;
+    iOff += iCount;
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(normals, 3, true));
+  out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  out.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
+  out.setIndex(new THREE.BufferAttribute(indices, 1));
+  out.computeBoundingSphere();
+  out.computeBoundingBox();
+  GeometryCollector.releaseGeometryCpuArrays(out);
+  return out;
+}
+
 function createNativeInstancedGroup(
   entries,
   materials,
@@ -69,6 +171,7 @@ function createNativeInstancedGroup(
     receiveShadow = true,
     mergeFarMaterials = false,
     mergeOuterSilver = false,
+    mergeSingleCompound = false,
     minInstancedCount = 2,
     usedSharedGeoms = null,
     mergedGeomCache = null
@@ -76,7 +179,7 @@ function createNativeInstancedGroup(
 ) {
   const group = new THREE.Group();
   const byMat = new Map();
-  const cacheTag = `${mergeFarMaterials ? 1 : 0}_${mergeOuterSilver ? 1 : 0}`;
+  const cacheTag = `${mergeFarMaterials ? 1 : 0}_${mergeOuterSilver ? 1 : 0}_${mergeSingleCompound ? 1 : 0}`;
 
   for (const entry of entries) {
     const { compiledMap, transforms, useFarRoofMat = false, farRoofKey = 'farRoofSilver' } = entry;
@@ -86,6 +189,20 @@ function createNativeInstancedGroup(
     if (mergedGeomCache && !entryCache) {
       entryCache = new Map();
       mergedGeomCache.set(compiledMap, entryCache);
+    }
+
+    if (mergeSingleCompound && materials.farDistantCompound) {
+      const cKey = `single|${farRoofKey}`;
+      let singleGeom = entryCache ? entryCache.get(cKey) : null;
+      if (!singleGeom) {
+        singleGeom = mergeCompoundToSingleGeometry(compiledMap, farRoofKey);
+        if (entryCache && singleGeom) entryCache.set(cKey, singleGeom);
+      }
+      if (singleGeom) {
+        if (!byMat.has('farDistantCompound')) byMat.set('farDistantCompound', []);
+        byMat.get('farDistantCompound').push({ geom: singleGeom, transforms });
+      }
+      continue;
     }
 
     // Group sub-geometries of THIS archetype that map to the SAME target material so merging far materials
@@ -2777,7 +2894,13 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     }
     const compiled = col.compile();
     const mg = GeometryCollector.toGroup(compiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
-    mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+    mg.traverse((o) => {
+      if (o.isMesh) {
+        o.frustumCulled = false;
+        // c70: skip 9-tap PCF shadow sampling on >36m transparent wire roofs (solid columns & plinths keep shadows!)
+        if (o.material === materials.wireRoofTile) o.receiveShadow = false;
+      }
+    });
     return mg;
   };
 
@@ -2806,11 +2929,19 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     lod0Group.name = `lod0_${DISTRICT_NAMES[di]}`;
     lod1Group.name = `lod1_${DISTRICT_NAMES[di]}`;
     lod1Group.visible = false;
+    const setRenderOrder = (root, ro) => {
+      root.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = ro; });
+    };
+    setRenderOrder(macroGroup, 1);
+    setRenderOrder(lod0Group, 1);
+    setRenderOrder(lod1Group, 2);
     worldGroup.add(macroGroup);
     worldGroup.add(lod0Group);
     worldGroup.add(lod1Group);
     heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod1Group });
   }
+  if (heroGlobalSmallGroup) heroGlobalSmallGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
+  customMacroGlobalGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
 
   // Non-overlapping Axis-Aligned Box3 Spatial Cell Builder for MidRing / Distant / Horizon / SkylineFar:
   // Eliminates loose Three.js bounding-sphere overlap at the palace center so behind-camera & off-axis outer rings
@@ -2849,15 +2980,17 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
       if (!hasAny[c] || buckets[c].length === 0) continue;
       const cellGroup = createNativeInstancedGroup(buckets[c], materials, {
         castShadow: false,
-        receiveShadow: tag !== 'distant' && tag !== 'horizon',
+        receiveShadow: false,
         mergeFarMaterials: true,
         mergeOuterSilver: tag === 'distant' || tag === 'horizon' || tag === 'midRing',
+        mergeSingleCompound: tag === 'distant' || tag === 'horizon' || tag === 'midRing',
         minInstancedCount: 2,
         usedSharedGeoms,
         mergedGeomCache
       });
       cellGroup.name = `${tag}_c${c}`;
-      cellGroup.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      const cellRo = tag === 'midRing' ? 3 : 4;
+      cellGroup.traverse((o) => { if (o.isMesh) { o.frustumCulled = false; if (!o.material?.transparent) o.renderOrder = cellRo; } });
       parentGroup.add(cellGroup);
       spatialCulledCells.push({ group: cellGroup, box: boxes[c], tag });
     }
@@ -2912,14 +3045,16 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   ];
   const skylineFarGroup = createNativeInstancedGroup(skylineFarBatchEntries, materials, {
     castShadow: false,
-    receiveShadow: true,
+    receiveShadow: false,
     mergeFarMaterials: true,
     mergeOuterSilver: true,
+    mergeSingleCompound: true,
     minInstancedCount: 2,
     usedSharedGeoms,
     mergedGeomCache
   });
   skylineFarGroup.name = 'skylineFar';
+  skylineFarGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 3; });
   worldGroup.add(skylineFarGroup);
 
   // Separate midRingGroup (188 structures 120..420m away) -> 2 clean N/S native InstancedMesh bands (~15 native draws!)
@@ -2932,7 +3067,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     { compiledMap: archPagoda3Mid, transforms: midPagoda3List, useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
     { compiledMap: archCornerTowerMid, transforms: midCornerTowerList, useFarRoofMat: true, farRoofKey: 'farRoofSilver' }
   ];
-  createBoxCulledBatchCells(midBatchEntries, midRingGroup, (t) => (t.z > 235 ? 1 : 0), 2, 28, 56, 48, 'midRing');
+  createBoxCulledBatchCells(midBatchEntries, midRingGroup, makeOuter4Classifier(-220, 235), 4, 28, 56, 48, 'midRing');
   scene.add(midRingGroup);
 
   // Release CPU arrays of shared InstancedMesh geometries after GPU upload; dispose unused intermediate archetypes!
@@ -3076,8 +3211,10 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     useFarRoofMat: true,
     farRoofKey: 'farRoofDark'
   });
-  // 2 clean N/S native InstancedMesh bands (South z>245 culls 100% looking North; only ~57 true hardware DrawIndexedInstanced calls!)
-  createBoxCulledBatchCells(distantBatchEntries, distantRealmGroup, (t) => (t.z > 245 ? 1 : 0), 2, 36, 62, 55, 'distant');
+  // 3 clean non-overlapping Z bands (FarNorth z<-240, Mid -240..245, South z>245) x 19 single-draw Lambert InstancedMeshes!
+  // Always <= 38 draws (down from 57), and culls BOTH South & MidBand (only 19 draws!) from imperial_hall / north tour!
+  const distant3Classifier = (t) => (t.z < -240 ? 0 : t.z > 245 ? 1 : 2);
+  createBoxCulledBatchCells(distantBatchEntries, distantRealmGroup, distant3Classifier, 3, 36, 62, 55, 'distant');
   stats.outerViaductSegments = viaductTransforms.length;
 
   // =========================================================================
@@ -3112,6 +3249,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   GeometryCollector.releaseGeometryCpuArrays(terrainGeom);
   const terrainMesh = new THREE.Mesh(terrainGeom, materials.mountainRockMat);
   terrainMesh.name = 'terrain';
+  terrainMesh.renderOrder = 4;
   terrainMesh.receiveShadow = true;
   worldGroup.add(terrainMesh);
 
@@ -3166,7 +3304,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     useFarRoofMat: true,
     farRoofKey: 'farRoofDark'
   });
-  // 2 clean N/S native InstancedMesh bands for >1185m horizon extension (only visible when cam.y >= 18m!)
+  // 2 clean N/S single-draw Lambert InstancedMesh bands for >1185m horizon extension (19 draws/band instead of 57!)
   createBoxCulledBatchCells(
     horizonBatchEntries,
     horizonExtGroup,

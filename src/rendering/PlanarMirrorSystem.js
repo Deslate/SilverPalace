@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { updateSharedFogCamParams } from '../materials/SilverMaterials.js';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
 
 /**
@@ -261,6 +262,7 @@ export class PlanarMirrorSystem {
       rt: null,
       ownerGroup: null,
       lastRenderedFrame: -999,
+      lastRenderedTimeMs: -9999,
       renderedCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
       renderedCamQuat: new THREE.Quaternion(),
       renderedFov: 0,
@@ -776,6 +778,9 @@ export class PlanarMirrorSystem {
     if (group.isHorizontal && this.sharedUniforms?.uFogCamYOverride) {
       this.sharedUniforms.uFogCamYOverride.value = Math.max(camera.position.y, planePos.y + 0.5);
     }
+    if (this.sharedUniforms?.uFogCamParams) {
+      updateSharedFogCamParams(this.sharedUniforms, reflCam.position.y);
+    }
 
     if (this.onBeforeMirrorRender) {
       this.onBeforeMirrorRender(planePos, group, rank, this._reflFrustum, this._worldClipPlane);
@@ -806,6 +811,7 @@ export class PlanarMirrorSystem {
 
     if (this.sharedUniforms?.uFogCamYOverride) {
       this.sharedUniforms.uFogCamYOverride.value = prevFogOverride;
+      if (this.sharedUniforms.uFogCamParams) updateSharedFogCamParams(this.sharedUniforms, camera.position.y);
     }
 
     for (let i = 0; i < this.excludeObjects.length; i++) this.excludeObjects[i].visible = prevExcl[i];
@@ -826,6 +832,7 @@ export class PlanarMirrorSystem {
     this._flushFallbackBatches();
 
     slot.lastRenderedFrame = this._frame;
+    slot.lastRenderedTimeMs = performance.now();
     slot.renderedCamPos.copy(camera.position);
     slot.renderedCamQuat.copy(camera.quaternion);
     slot.renderedFov = camera.fov;
@@ -972,17 +979,19 @@ export class PlanarMirrorSystem {
     }
     this._flushFallbackBatches();
 
-    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached + deferred 1 frame on shadowBusy to eliminate P95 spikes!)
+    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached + FPS-adaptive 33Hz floor + deferred 1 frame on shadowBusy!)
+    const nowMs = performance.now();
     let renderedPasses = 0;
     let homographyCacheHits = 0;
     for (const sg of visibleSheen) {
       if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
       const sheenHasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
       const sheenCacheOk = !syncAll && this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera);
+      const sheenTimeFresh = sheenHasValidRT && (nowMs - (this._sheenSlot.lastRenderedTimeMs || 0) < 28.0);
       const deferForShadow = shadowBusy && sheenHasValidRT;
       const sheenNeedsRender =
         syncAll ||
-        (!deferForShadow && (!sheenCacheOk || this._frame - this._sheenSlot.lastRenderedFrame >= 45));
+        (!deferForShadow && !sheenTimeFresh && (!sheenCacheOk || this._frame - this._sheenSlot.lastRenderedFrame >= 45));
       if (sheenNeedsRender) {
         this._sheenSlot.ownerGroup = sg;
         if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true, false, 0)) renderedPasses++;
@@ -1008,6 +1017,10 @@ export class PlanarMirrorSystem {
         if (!g.assignedSlot) continue;
         if (newlyAssigned.has(g) || !g.assignedSlot.rt || g.assignedSlot.lastRenderedFrame < 0) {
           newlyQueue.push(g);
+        } else if (i >= 1 && nowMs - (g.assignedSlot.lastRenderedTimeMs || 0) < 30.0) {
+          // Secondary mirrors (rank >= 1): FPS-adaptive 33Hz floor (skips alternating frames at 60 FPS, full-rate <=33 FPS!)
+          cleanCached.push(g);
+          homographyCacheHits++;
         } else if (!this._isSlotCacheOpticallyValid(g, g.assignedSlot, camera)) {
           dirtyQueue.push(g);
         } else {

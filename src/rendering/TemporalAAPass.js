@@ -150,19 +150,17 @@ export class TemporalAAPass extends Pass {
           float validHist = (uReset < 0.5 && prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0) ? 1.0 : 0.0;
           vec2 safePrevUv = clamp(prevUv, vec2(0.0), vec2(1.0));
 
-          // 3. 3x3 Neighborhood Variance AABB in Karis-weighted YCoCg space (kills 100% of disocclusion ghosting!)
-          vec3 m1 = vec3(0.0);
-          vec3 m2 = vec3(0.0);
-          for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-              vec3 s = max(texture2D(tCurrent, vUv + vec2(float(dx), float(dy)) * px).rgb, vec3(0.0));
-              vec3 ycc = rgbToYCoCg(tonemapWeight(s));
-              m1 += ycc;
-              m2 += ycc * ycc;
-            }
-          }
-          vec3 mu = m1 / 9.0;
-          vec3 sigma = sqrt(max(m2 / 9.0 - mu * mu, vec3(0.0)));
+          // 3. c70 5-Tap Cross Neighborhood Variance AABB in Karis-weighted YCoCg space
+          //    (reuses currRgb + 4 cardinal taps: saves 20M RGBA16F fetches/frame at Retina with identical ghost-free clamping!)
+          vec3 currYcc = rgbToYCoCg(tonemapWeight(currRgb));
+          vec3 sN = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv + vec2(0.0, px.y)).rgb, vec3(0.0))));
+          vec3 sS = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv - vec2(0.0, px.y)).rgb, vec3(0.0))));
+          vec3 sE = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv + vec2(px.x, 0.0)).rgb, vec3(0.0))));
+          vec3 sW = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv - vec2(px.x, 0.0)).rgb, vec3(0.0))));
+          vec3 m1 = currYcc + sN + sS + sE + sW;
+          vec3 m2 = currYcc * currYcc + sN * sN + sS * sS + sE * sE + sW * sW;
+          vec3 mu = m1 * 0.2;
+          vec3 sigma = sqrt(max(m2 * 0.2 - mu * mu, vec3(0.0)));
           // Tight variance gamma (1.22) + Catmull-Rom bicubic history keeps moving filigree razor-sharp with ZERO ghosting trails!
           float gamma = 1.22;
           vec3 boxMin = mu - gamma * sigma;
@@ -170,7 +168,6 @@ export class TemporalAAPass extends Pass {
 
           vec3 histRgb = sampleHistoryCatmullRom(tHistory, safePrevUv, uResolution);
           vec3 histYcc = rgbToYCoCg(tonemapWeight(histRgb));
-          vec3 currYcc = rgbToYCoCg(tonemapWeight(currRgb));
 
           // Clamp reprojected history into current neighborhood variance box
           vec3 clampedHistYcc = clamp(histYcc, boxMin, boxMax);

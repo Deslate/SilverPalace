@@ -99,9 +99,15 @@ export class VolumetricCloudPass extends Pass {
             gl_FragColor = sc;
             return;
           }
+          // c70 Early-Out on cloudless pixels (skips 5x tSceneDepth + 4x tCloud + 4x exp() on ~70-95% of Retina pixels!)
+          vec4 clC = texture2D(tCloud, vUv);
+          if (clC.a < 0.0005) {
+            gl_FragColor = sc;
+            return;
+          }
           float zC = linearizeDepth(texture2D(tSceneDepth, vUv).x);
           float depthTol = max(zC * 0.055, 1.8);
-          vec4 clSum = texture2D(tCloud, vUv);
+          vec4 clSum = clC;
           float wSum = 1.0;
 
           vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;

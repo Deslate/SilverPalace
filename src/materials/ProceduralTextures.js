@@ -7,13 +7,18 @@ function makeCanvas(w, h) {
   return c;
 }
 
+let _defaultAnisotropy = 8;
+export function setProceduralAnisotropy(aniso) {
+  _defaultAnisotropy = Math.max(1, Math.min(16, aniso | 0));
+}
+
 function finalizeTexture(canvas, { repeatX = 1, repeatY = 1, srgb = false, clamp = false, mipmaps = true } = {}) {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.repeat.set(repeatX, repeatY);
   tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.anisotropy = 16;
+  tex.anisotropy = _defaultAnisotropy;
   tex.generateMipmaps = mipmaps;
   tex.minFilter = mipmaps ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
