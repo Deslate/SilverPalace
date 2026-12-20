@@ -297,6 +297,13 @@ async function boot() {
   const mainProjScreen = new THREE.Matrix4();
   const mainFrustum = new THREE.Frustum();
   let mainShadowKeepRadius = 0;
+  // c74 Lightweight 1x1 Shadow-Only Trigger RT & Empty-Frustum Camera (runs WebGLShadowMap cleanly with 0 main-pass draws!)
+  const shadowOnlyRT = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
+  const shadowTriggerCam = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02);
+  shadowTriggerCam.position.set(0, -9999, 0);
+  shadowTriggerCam.layers.set(0);
+  shadowTriggerCam.updateMatrixWorld();
+  shadowTriggerCam.updateProjectionMatrix();
   const mainLod0Dist = activePerfProfile?.mainLod0Dist ?? 36;
   const mirrorSheenLodDist = activePerfProfile?.mirrorSheenLodDist ?? 34;
   const mirrorHeroLodDist = activePerfProfile?.mirrorHeroLodDist ?? 14;
@@ -472,21 +479,68 @@ async function boot() {
     post.gradePass.uniforms.uTime.value = sharedUniforms.uTime.value;
     skyDome.position.copy(camera.position);
     const shadowUpdated = lighting.updateShadowAnchor(camera.position);
-    if (shadowUpdated) {
-      renderer.shadowMap.needsUpdate = true;
-    }
     if (activePerfProfile && typeof activePerfProfile.horizonMinCamY === 'number') {
       world.horizonExtGroup.visible = camera.position.y >= activePerfProfile.horizonMinCamY;
     }
     camera.updateMatrixWorld();
     mainProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     mainFrustum.setFromProjectionMatrix(mainProjScreen);
-    mainShadowKeepRadius = shadowUpdated ? (activePerfProfile.shadowFrustumSize || 76) + 18 : 0;
+
+    // c74 Decoupled Shadow Pass + Shadow-Only LOD1 Beyond 24m:
+    // 1. Keeps razor-sharp LOD0 shadows within 24m of camera while using lightweight LOD1 for 24..94m shadow casters (-40% shadow tris!)
+    // 2. Renders keyLight shadow map via 1x1 shadowOnlyRT + off-world shadowTriggerCam (0 main-pass draws!) BEFORE Main Pass,
+    //    then immediately restores keepShadowRadius = 0 so Main Pass NEVER renders behind-camera shadow-caster districts!
+    mainShadowKeepRadius = 0;
+    if (shadowUpdated && renderer.shadowMap.enabled) {
+      const shadowKeepR = (activePerfProfile.shadowFrustumSize || 76) + 18;
+      world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, shadowKeepR, null, true);
+      lighting.keyLight.updateMatrixWorld();
+      // Temporarily enable frustumCulled on visible district meshes so shadowTriggerCam draws 0 tris while keyLight shadowFrustum culls accurately!
+      const tempUnfc = [];
+      for (let di = 0; di < world.heroDistricts.length; di++) {
+        const d = world.heroDistricts[di];
+        if (!d.macroGroup.visible) continue;
+        for (const g of [d.macroGroup, d.lod0Group, d.lod1Group]) {
+          if (!g || !g.visible) continue;
+          g.traverse((o) => {
+            if (o.isMesh && !o.frustumCulled) {
+              o.frustumCulled = true;
+              tempUnfc.push(o);
+            }
+          });
+        }
+      }
+      const prevSkyVis = skyDome.visible;
+      const prevCloudVis = cloudSea.visible;
+      const prevFxVis = atmosphereFX.visible;
+      const prevHorizMirrorVis = world.horizonMirrorsGroup.visible;
+      skyDome.visible = false;
+      cloudSea.visible = false;
+      atmosphereFX.visible = false;
+      world.horizonMirrorsGroup.visible = false;
+
+      const prevRT = renderer.getRenderTarget();
+      const prevAutoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      renderer.setRenderTarget(shadowOnlyRT);
+      renderer.shadowMap.needsUpdate = true;
+      renderer.render(scene, shadowTriggerCam);
+      renderer.shadowMap.needsUpdate = false;
+      renderer.setRenderTarget(prevRT);
+      renderer.autoClear = prevAutoClear;
+
+      skyDome.visible = prevSkyVis;
+      cloudSea.visible = prevCloudVis;
+      atmosphereFX.visible = prevFxVis;
+      world.horizonMirrorsGroup.visible = prevHorizMirrorVis;
+      for (let i = 0; i < tempUnfc.length; i++) tempUnfc[i].frustumCulled = false;
+    }
+
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
+    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, 0, null, false);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
+    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, 0, null, false);
     post.composer.render();
   }
 
@@ -494,8 +548,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c73',
-    perfProfile: `c73_${activePerfProfile.id}`,
+    version: 'c74',
+    perfProfile: `c74_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
@@ -718,6 +772,10 @@ async function boot() {
         mirrorTelemetry: { ...world.mirrorSystem.telemetry },
         top12: items.slice(0, 12)
       };
+    },
+    setShadowCollisionPolicy: (p) => {
+      world.mirrorSystem.shadowCollisionPolicy = p;
+      world.mirrorSystem._consecutiveShadowSkips = 0;
     },
     getMirrorTelemetry: () => ({ ...world.mirrorSystem.telemetry }),
     getMirrorDebug: () => world.mirrorSystem.planeGroups

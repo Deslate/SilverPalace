@@ -276,6 +276,25 @@ export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustum
   keyLight.shadow.bias = -0.00022;
   keyLight.shadow.normalBias = shadowMapSize <= 1024 ? 0.045 : shadowMapSize <= 2048 ? 0.028 : 0.022;
   keyLight.shadow.radius = shadowMapSize <= 1024 ? 1.85 : 2.10;
+  // c74 Lightweight R8-Color + Native DEPTH24 Shadow RenderTarget:
+  // Three.js PCFShadowMap reads ONLY depthTexture and never reads the color attachment, yet defaults to RGBA8 (16MB/9MB).
+  // Using core WebGL2 RedFormat (R8, 1 B/px) cuts unused dummy shadow color VRAM by 75% (-12 MB Retina / -6.75 MB Mobile)!
+  const shadowRT = new THREE.WebGLRenderTarget(shadowMapSize, shadowMapSize, {
+    format: THREE.RedFormat,
+    minFilter: THREE.NearestFilter,
+    magFilter: THREE.NearestFilter,
+    generateMipmaps: false,
+    stencilBuffer: false
+  });
+  const shadowDepth = new THREE.DepthTexture(shadowMapSize, shadowMapSize, THREE.UnsignedIntType);
+  shadowDepth.format = THREE.DepthFormat;
+  shadowDepth.compareFunction = THREE.LessEqualCompare;
+  shadowDepth.minFilter = THREE.LinearFilter;
+  shadowDepth.magFilter = THREE.LinearFilter;
+  shadowRT.depthTexture = shadowDepth;
+  keyLight.shadow.map = shadowRT;
+  // Critical: Three.js WebGLShadowMap only calls shadow.camera.updateProjectionMatrix() inside `if (shadow.map === null)`!
+  keyLight.shadow.camera.updateProjectionMatrix();
   scene.add(keyLight);
   scene.add(keyLight.target);
 

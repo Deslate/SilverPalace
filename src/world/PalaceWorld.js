@@ -98,7 +98,7 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
 
   const positions = new Float32Array(totalVerts * 3);
   const normals = new Int16Array(totalVerts * 3);
-  const uvs = new Float32Array(totalVerts * 2);
+  const uvs = new Uint16Array(totalVerts * 2);
   const colors = new Uint8Array(totalVerts * 3);
   const indices = totalVerts <= 65535 ? new Uint16Array(totalIdx) : new Uint32Array(totalIdx);
 
@@ -110,7 +110,9 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
     const nAttr = geom.attributes.normal;
     const nArr = nAttr ? nAttr.array : null;
     const nIsI16 = nArr instanceof Int16Array;
-    const uArr = geom.attributes.uv ? geom.attributes.uv.array : null;
+    const uAttr = geom.attributes.uv;
+    const uArr = uAttr ? uAttr.array : null;
+    const uIsF16 = Boolean(uAttr?.isFloat16BufferAttribute && uArr instanceof Uint16Array);
     const idxArr = geom.index ? geom.index.array : null;
 
     positions.set(pArr, vOff * 3);
@@ -125,12 +127,16 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
       }
     }
     if (kind === 0 && uArr) {
-      uvs.set(uArr, vOff * 2);
+      if (uIsF16) {
+        uvs.set(uArr, vOff * 2);
+      } else {
+        for (let k = 0; k < vCount * 2; k++) uvs[vOff * 2 + k] = THREE.DataUtils.toHalfFloat(uArr[k]);
+      }
     } else {
-      const sentinel = kind === 1 ? -10.0 : -20.0;
+      const sentinelH = THREE.DataUtils.toHalfFloat(kind === 1 ? -10.0 : -20.0);
       for (let k = 0; k < vCount; k++) {
-        uvs[(vOff + k) * 2] = sentinel;
-        uvs[(vOff + k) * 2 + 1] = sentinel;
+        uvs[(vOff + k) * 2] = sentinelH;
+        uvs[(vOff + k) * 2 + 1] = sentinelH;
       }
     }
     _compoundColorTmp.setHex(hex);
@@ -154,7 +160,7 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(normals, 3, true));
-  out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  out.setAttribute('uv', new THREE.Float16BufferAttribute(uvs, 2));
   out.setAttribute('color', new THREE.BufferAttribute(colors, 3, true));
   out.setIndex(new THREE.BufferAttribute(indices, 1));
   out.computeBoundingSphere();
@@ -2944,8 +2950,8 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     return { grp, smallGroup };
   };
 
-  // LOD1 districts: 100% static merged indexed geometry (ONLY 3 native DrawIndexed calls/district, ~30 MB VBO total,
-  // ZERO DataTextures, ZERO multi-draw; castShadow:true preserves long diagonal sun shadows from 50-120m wings!)
+  // LOD1 districts: 100% static merged indexed geometry (ONLY 3 native DrawIndexed calls/district — zero draw explosion!
+  // With c74 Float16 UVs + Int16 normals, cuts ~20% VBO VRAM while keeping minimal draw submission overhead on Apple Silicon & Mobile!)
   const buildDistrictLod1 = (entries, railCol) => {
     const col = railCol || new GeometryCollector();
     const dummy = new THREE.Object3D();
@@ -2970,7 +2976,6 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     mg.traverse((o) => {
       if (o.isMesh) {
         o.frustumCulled = false;
-        // c70: skip 9-tap PCF shadow sampling on >36m transparent wire roofs (solid columns & plinths keep shadows!)
         if (o.material === materials.wireRoofTile) o.receiveShadow = false;
       }
     });

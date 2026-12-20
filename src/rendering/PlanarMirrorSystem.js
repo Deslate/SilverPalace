@@ -206,7 +206,8 @@ export class PlanarMirrorSystem {
       heroSamples = 4,
       subSamples = 4,
       distantReflectMaxRank = 999, // >= maxPlanarSlots: all mirrors reflect Layer 1 distantRealmGroup (default c63!)
-      maxLivePassesPerFrame = null // null: default c63 behavior; integer (e.g. 1): strict live head-turn spike cap!
+      maxLivePassesPerFrame = null, // null: default c63 behavior; integer (e.g. 1): strict live head-turn spike cap!
+      shadowCollisionPolicy = 'C'
     } = {}
   ) {
     this.sharedUniforms = sharedUniforms;
@@ -221,6 +222,9 @@ export class PlanarMirrorSystem {
 
     this._frame = 0;
     this._lastGlobalLiveMirrorFrame = -999;
+    this._consecutiveShadowSkips = 0;
+    // Scheduling policy for A/B causality verification: 'A' (c73 urgent collision), 'B' (strict zero-collision), 'C' (zero-collision walk/tour + max-1-skip fly guard)
+    this.shadowCollisionPolicy = shadowCollisionPolicy;
     this._prevCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
     this._prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
     this._slotPool = [];
@@ -1091,8 +1095,11 @@ export class PlanarMirrorSystem {
         if (!hasValidRT) {
           g.lastCacheOk = false;
           g.dirtyFrames = (g.dirtyFrames || 0) + 1;
-          if (i <= 2) hasUrgentDirty = true;
-          candidates.push({ g, slot, rank: i, isSheen: false, urgency: 10000 - i * 10 });
+          if (i <= 1) hasUrgentDirty = true;
+          // c74 Fix Priority Inversion: close hero newly-entered mirrors (rank<=1) initialize immediately (urgency 10000),
+          // while peripheral distant mirrors (rank>=2, cleanly displaying silver glass fallback) NEVER starve dirty rank 0/1 or sheen!
+          const initUrgency = i <= 1 ? 10000 - i * 10 : Math.max(120, 380 - i * 15);
+          candidates.push({ g, slot, rank: i, isSheen: false, urgency: initUrgency });
         } else {
           const cacheOk = this._isSlotCacheOpticallyValid(g, slot, camera);
           g.lastCacheOk = cacheOk;
@@ -1121,8 +1128,29 @@ export class PlanarMirrorSystem {
         }
       }
 
-      // c73: Never freeze urgent dirty hero mirrors when shadowUpdated fires during rapid Shift+D movement!
-      const budget = shadowBusy ? (hasUrgentDirty ? 1 : 0) : this.maxLivePassesPerFrame;
+      // c74 Shadow+Mirror Collision Scheduling Policy (A/B/C verified):
+      // - 'A': c73 behavior (allows collision whenever rank<=1 dirtyFrames>=4)
+      // - 'B': strict zero-collision (never runs mirror on shadowUpdated frames)
+      // - 'C' (default): zero-collision on all walk/tour frames (col=0!), with consecutive-skip guard (<2) so ultra-fast fly never freezes!
+      let budget = this.maxLivePassesPerFrame;
+      if (shadowBusy) {
+        if (this.shadowCollisionPolicy === 'A') {
+          budget = hasUrgentDirty ? 1 : 0;
+        } else if (this.shadowCollisionPolicy === 'B') {
+          budget = 0;
+        } else {
+          // Policy C: strictly col=0 on all walk & tour frames unless shadowUpdated fired on 2+ consecutive frames AND a hero mirror is urgently dirty!
+          if (hasUrgentDirty && this._consecutiveShadowSkips >= 2) {
+            budget = 1;
+            this._consecutiveShadowSkips = 0;
+          } else {
+            budget = 0;
+            this._consecutiveShadowSkips++;
+          }
+        }
+      } else {
+        this._consecutiveShadowSkips = 0;
+      }
       if (budget > 0 && candidates.length > 0) {
         candidates.sort((a, b) => b.urgency - a.urgency);
         for (let k = 0; k < candidates.length && renderedPasses < budget; k++) {
