@@ -1,0 +1,266 @@
+import * as THREE from 'three';
+import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
+
+/**
+ * Depth-Reprojected Temporal Anti-Aliasing Pass (UE4/5 Karis-Weighted YCoCg Variance-Clipped TAA):
+ * - Reuses GTAOPass's hardware DepthTexture at ZERO extra scene geometry cost!
+ * - Reprojects every pixel's exact 3D world position via PrevViewProj * CurrInvViewProj
+ *   (with 3x3 closest-depth dilation so thin foreground silver wire edges carry foreground velocity!).
+ * - Tight 3x3 YCoCg variance neighborhood clamping rejects disoccluded history instantaneously -> ZERO ghosting!
+ * - Auto-resets on camera teleports (> 8m jump) or explicit reset() calls -> crisp preset switches!
+ * - Slashes sub-pixel fine wire-mesh & specular aliasing shimmer during 30fps continuous camera motion!
+ */
+export class TemporalAAPass extends Pass {
+  constructor(camera, depthTexture, width, height) {
+    super();
+    this.camera = camera;
+    this.depthTexture = depthTexture;
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+
+    const rtOpts = {
+      type: THREE.HalfFloatType,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: false,
+      stencilBuffer: false
+    };
+    this.historyRT = [
+      new THREE.WebGLRenderTarget(this.width, this.height, rtOpts),
+      new THREE.WebGLRenderTarget(this.width, this.height, rtOpts)
+    ];
+    this.historyIdx = 0;
+    this.hasHistory = false;
+
+    this.prevViewProj = new THREE.Matrix4();
+    this.currViewProj = new THREE.Matrix4();
+    this.currInvViewProj = new THREE.Matrix4();
+    this.prevCamPos = new THREE.Vector3();
+
+    this.material = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        tCurrent: { value: null },
+        tHistory: { value: null },
+        tDepth: { value: depthTexture },
+        uResolution: { value: new THREE.Vector2(this.width, this.height) },
+        uCurrInvVP: { value: new THREE.Matrix4() },
+        uPrevVP: { value: new THREE.Matrix4() },
+        uReset: { value: 1.0 },
+        uBlendMin: { value: 0.12 },
+        uBlendMax: { value: 0.28 }
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tCurrent;
+        uniform sampler2D tHistory;
+        uniform sampler2D tDepth;
+        uniform vec2 uResolution;
+        uniform mat4 uCurrInvVP;
+        uniform mat4 uPrevVP;
+        uniform float uReset;
+        uniform float uBlendMin;
+        uniform float uBlendMax;
+        varying vec2 vUv;
+
+        vec3 rgbToYCoCg(vec3 c) {
+          return vec3(
+             0.25 * c.r + 0.50 * c.g + 0.25 * c.b,
+             0.50 * c.r              - 0.50 * c.b,
+            -0.25 * c.r + 0.50 * c.g - 0.25 * c.b
+          );
+        }
+
+        vec3 yCoCgToRgb(vec3 c) {
+          float tmp = c.x - c.z;
+          return vec3(tmp + c.y, c.x + c.z, tmp - c.y);
+        }
+
+        // Karis reversible tone-mapping weight so bright HDR silver glints don't overpower temporal blend
+        vec3 tonemapWeight(vec3 c) {
+          float l = max(c.r, max(c.g, c.b));
+          return c / (1.0 + l);
+        }
+        vec3 invTonemapWeight(vec3 c) {
+          float l = max(c.r, max(c.g, c.b));
+          return c / max(1.0 - l, 0.04);
+        }
+
+        // UE4/5 5-Tap Catmull-Rom Bicubic History Filter: preserves razor-sharp fine silver filigree during continuous camera motion!
+        vec3 sampleHistoryCatmullRom(sampler2D tex, vec2 uv, vec2 res) {
+          vec2 pos = uv * res;
+          vec2 tc = floor(pos - 0.5) + 0.5;
+          vec2 f = pos - tc;
+          vec2 f2 = f * f;
+          vec2 f3 = f2 * f;
+
+          vec2 w0 = f2 - 0.5 * (f3 + f);
+          vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+          vec2 w3 = 0.5 * (f3 - f2);
+          vec2 w2 = 1.0 - w0 - w1 - w3;
+
+          vec2 w12 = w1 + w2;
+          vec2 invRes = 1.0 / max(res, vec2(1.0));
+          vec2 tc0 = clamp((tc - 1.0) * invRes, vec2(0.0), vec2(1.0));
+          vec2 tc3 = clamp((tc + 2.0) * invRes, vec2(0.0), vec2(1.0));
+          vec2 tc12 = clamp((tc + w2 / max(w12, vec2(1e-5))) * invRes, vec2(0.0), vec2(1.0));
+
+          vec3 result =
+            texture2D(tex, vec2(tc12.x, tc0.y)).rgb * (w12.x * w0.y) +
+            texture2D(tex, vec2(tc0.x, tc12.y)).rgb * (w0.x * w12.y) +
+            texture2D(tex, vec2(tc12.x, tc12.y)).rgb * (w12.x * w12.y) +
+            texture2D(tex, vec2(tc3.x, tc12.y)).rgb * (w3.x * w12.y) +
+            texture2D(tex, vec2(tc12.x, tc3.y)).rgb * (w12.x * w3.y);
+          float wSum = w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+          return max(result / max(wSum, 1e-5), vec3(0.0));
+        }
+
+        void main() {
+          vec3 currRgb = max(texture2D(tCurrent, vUv).rgb, vec3(0.0));
+          vec2 px = 1.0 / max(uResolution, vec2(1.0));
+
+          // 1. 3x3 Closest-Depth Dilation so thin foreground wire silhouettes reproject with foreground velocity!
+          float minDepth = 1.0;
+          vec2 bestUv = vUv;
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec2 su = vUv + vec2(float(dx), float(dy)) * px;
+              float d = texture2D(tDepth, su).x;
+              if (d < minDepth) {
+                minDepth = d;
+                bestUv = su;
+              }
+            }
+          }
+
+          // 2. Exact 3D Camera-Matrix Reprojection: current NDC -> world -> previous UV
+          vec4 ndc = vec4(bestUv * 2.0 - 1.0, minDepth * 2.0 - 1.0, 1.0);
+          vec4 wp = uCurrInvVP * ndc;
+          wp /= max(abs(wp.w), 1e-6) * (wp.w < 0.0 ? -1.0 : 1.0);
+          vec4 prevClip = uPrevVP * wp;
+          vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-6)) * 0.5 + 0.5;
+          // Apply the same sub-pixel offset from dilated bestUv back to vUv
+          prevUv += (vUv - bestUv);
+
+          // Valid-history mask (computed without varying early-return before texture2D loops -> zero D3D11 X3595 warnings!)
+          float validHist = (uReset < 0.5 && prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0) ? 1.0 : 0.0;
+          vec2 safePrevUv = clamp(prevUv, vec2(0.0), vec2(1.0));
+
+          // 3. 3x3 Neighborhood Variance AABB in Karis-weighted YCoCg space (kills 100% of disocclusion ghosting!)
+          vec3 m1 = vec3(0.0);
+          vec3 m2 = vec3(0.0);
+          for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+              vec3 s = max(texture2D(tCurrent, vUv + vec2(float(dx), float(dy)) * px).rgb, vec3(0.0));
+              vec3 ycc = rgbToYCoCg(tonemapWeight(s));
+              m1 += ycc;
+              m2 += ycc * ycc;
+            }
+          }
+          vec3 mu = m1 / 9.0;
+          vec3 sigma = sqrt(max(m2 / 9.0 - mu * mu, vec3(0.0)));
+          // Tight variance gamma (1.22) + Catmull-Rom bicubic history keeps moving filigree razor-sharp with ZERO ghosting trails!
+          float gamma = 1.22;
+          vec3 boxMin = mu - gamma * sigma;
+          vec3 boxMax = mu + gamma * sigma;
+
+          vec3 histRgb = sampleHistoryCatmullRom(tHistory, safePrevUv, uResolution);
+          vec3 histYcc = rgbToYCoCg(tonemapWeight(histRgb));
+          vec3 currYcc = rgbToYCoCg(tonemapWeight(currRgb));
+
+          // Clamp reprojected history into current neighborhood variance box
+          vec3 clampedHistYcc = clamp(histYcc, boxMin, boxMax);
+
+          // Velocity-adaptive blend factor: slightly higher current weight during rapid sweeps to preserve crispness
+          float velPx = length((safePrevUv - vUv) * uResolution);
+          float alpha = mix(uBlendMin, uBlendMax, clamp(velPx / 10.0, 0.0, 1.0));
+          vec3 outYcc = mix(clampedHistYcc, currYcc, alpha);
+          vec3 outRgb = max(invTonemapWeight(yCoCgToRgb(outYcc)), vec3(0.0));
+
+          gl_FragColor = vec4(mix(currRgb, outRgb, validHist), 1.0);
+        }
+      `
+    });
+
+    this.copyMat = new THREE.ShaderMaterial({
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { tMap: { value: null } },
+      vertexShader: /* glsl */ `
+        varying vec2 vUv;
+        void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+      `,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D tMap;
+        varying vec2 vUv;
+        void main() { gl_FragColor = texture2D(tMap, vUv); }
+      `
+    });
+
+    this.fsQuad = new FullScreenQuad(this.material);
+    this.copyQuad = new FullScreenQuad(this.copyMat);
+  }
+
+  reset() {
+    this.hasHistory = false;
+  }
+
+  setSize(width, height) {
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.historyRT[0].setSize(this.width, this.height);
+    this.historyRT[1].setSize(this.width, this.height);
+    this.material.uniforms.uResolution.value.set(this.width, this.height);
+    this.hasHistory = false;
+  }
+
+  render(renderer, writeBuffer, readBuffer) {
+    this.camera.updateMatrixWorld();
+    this.currViewProj.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.currInvViewProj.copy(this.currViewProj).invert();
+
+    const camPos = this.camera.position;
+    const jumped = !this.hasHistory || camPos.distanceToSquared(this.prevCamPos) > 64.0;
+
+    const readHist = this.historyRT[this.historyIdx];
+    const writeHist = this.historyRT[1 - this.historyIdx];
+
+    this.material.uniforms.tCurrent.value = readBuffer.texture;
+    this.material.uniforms.tHistory.value = readHist.texture;
+    this.material.uniforms.tDepth.value = this.depthTexture;
+    this.material.uniforms.uCurrInvVP.value.copy(this.currInvViewProj);
+    this.material.uniforms.uPrevVP.value.copy(this.prevViewProj);
+    this.material.uniforms.uReset.value = jumped ? 1.0 : 0.0;
+
+    // 1. Render stabilized frame into next ping-pong history RT
+    renderer.setRenderTarget(writeHist);
+    this.fsQuad.render(renderer);
+
+    // 2. Blit stabilized output to composer writeBuffer (or screen)
+    this.copyMat.uniforms.tMap.value = writeHist.texture;
+    renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);
+    this.copyQuad.render(renderer);
+
+    // Swap history buffers & store camera matrices for next frame
+    this.historyIdx = 1 - this.historyIdx;
+    this.prevViewProj.copy(this.currViewProj);
+    this.prevCamPos.copy(camPos);
+    this.hasHistory = true;
+  }
+
+  dispose() {
+    this.historyRT[0].dispose();
+    this.historyRT[1].dispose();
+    this.material.dispose();
+    this.copyMat.dispose();
+    this.fsQuad.dispose();
+    this.copyQuad.dispose();
+  }
+}

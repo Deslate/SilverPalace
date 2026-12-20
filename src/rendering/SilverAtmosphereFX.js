@@ -1,0 +1,989 @@
+import * as THREE from 'three';
+import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
+
+/**
+ * Celestial Volumetric Silver Light-Shafts (天光云隙丁达尔银束) aligned strictly to CELESTIAL_SUN_DIR,
+ * drifting meditative pearl-silver atmospheric motes, and animated silver-mist cliff waterfalls!
+ */
+export function createSilverAtmosphereFX(sharedUniforms) {
+  const group = new THREE.Group();
+
+  // 1. Soft Fresnel-faded Volumetric Celestial Sun-Shafts with internal animated ray-streaks!
+  const shaftMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalW;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      void main() {
+        vec3 toPos = vWorldPos - cameraPosition;
+        float dist = length(toPos);
+        vec3 viewDir = -toPos / max(dist, 0.001);
+        float edge = pow(abs(dot(vNormalW, viewDir)), 1.85);
+        float vFade = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
+        // Multi-frequency drifting sun-ray filaments simulating mist parting between elevated temple roofs!
+        float rays = 0.56
+          + 0.24 * sin(vUv.x * 18.85 + uTime * 0.18 + vWorldPos.x * 0.03)
+          + 0.20 * cos(vUv.x * 31.42 - uTime * 0.14 + vWorldPos.z * 0.02);
+        // Stronger ethereal Tyndall scatter when camera looks vaguely toward the celestial sun azimuth
+        float scatterBoost = 0.78 + 0.55 * pow(max(0.0, dot(toPos / max(dist, 0.001), uSunDir)), 2.0);
+        float distFade = smoothstep(14.0, 48.0, dist) * (1.0 - smoothstep(320.0, 680.0, dist));
+        float alpha = edge * vFade * clamp(rays, 0.25, 1.0) * scatterBoost * distFade * 0.27;
+        if (alpha < 0.002) discard;
+        // Luminous champagne-ivory backlit celestial Tyndall sun-ray shaft cutting through cool silver-blue mist!
+        gl_FragColor = vec4(1.0, 0.955, 0.875, alpha);
+      }
+    `
+  });
+
+  // Align shaft cylinder axis (+Y) EXACTLY with CELESTIAL_SUN_DIR so every beam matches real cast shadows!
+  const shaftQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), CELESTIAL_SUN_DIR);
+
+  // Curated architectural locations where slanting celestial shafts sculpt poetic depth & grandeur
+  const shaftConfigs = [
+    { x: -10, y: 38, z: 22, rTop: 7.0, rBot: 17.5, h: 105 },     // Hero Pavilion & Arrival Stairs
+    { x: 0, y: 46, z: -44, rTop: 8.0, rBot: 20.0, h: 115 },      // Dragon Courtyard center
+    { x: -34, y: 48, z: -135, rTop: 9.0, rBot: 22.0, h: 125 },   // Cloud-Sea Chasm West
+    { x: 34, y: 48, z: -135, rTop: 9.0, rBot: 22.0, h: 125 },    // Cloud-Sea Chasm East
+    { x: 0, y: 68, z: -222, rTop: 10.0, rBot: 26.0, h: 135 },    // Grand Imperial Hall Forecourt
+    { x: -106, y: 44, z: -44, rTop: 7.5, rBot: 18.0, h: 105 },   // West Mirror-Water Garden
+    { x: 106, y: 44, z: -56, rTop: 7.5, rBot: 18.0, h: 105 },    // East Nine-Turn Gallery
+    { x: 0, y: 80, z: -348, rTop: 10.5, rBot: 25.0, h: 135 },    // Summit Nine-Tier Staircase
+    { x: 0, y: 96, z: -535, rTop: 11.0, rBot: 28.0, h: 150 },    // North Beyond-Summit Cloud Bridge
+    { x: -224, y: 58, z: -214, rTop: 8.5, rBot: 20.0, h: 115 },  // NW Circular Silver Rotunda
+    { x: 276, y: 58, z: -124, rTop: 8.5, rBot: 20.0, h: 115 },   // Far-East Cliff Citadel
+    // Veiled architectural light shafts piercing misty air between midground courtyards & right Paifang sky corridor!
+    { x: 24, y: 26, z: 122, rTop: 5.5, rBot: 14.5, h: 86 },     // Upper-right Paifang celestial golden shaft!
+    { x: 14, y: 26, z: 96, rTop: 5.2, rBot: 13.5, h: 82 },      // Mid-Arcade sunlit diagonal shaft
+    { x: 8, y: 34, z: 68, rTop: 6.0, rBot: 15.0, h: 92 },       // South Arcade arrival mist gap
+    { x: 18, y: 42, z: -18, rTop: 7.5, rBot: 18.0, h: 105 },    // Hero Pavilion to Dragon Courtyard transition
+    { x: -26, y: 62, z: -206, rTop: 8.5, rBot: 21.0, h: 120 },  // Grand Imperial Hall west stair mist shaft
+    { x: 22, y: 92, z: -592, rTop: 9.5, rBot: 24.0, h: 140 }    // North Citadel bastion grand stair shaft
+  ];
+
+  for (const sc of shaftConfigs) {
+    const geom = new THREE.CylinderGeometry(sc.rTop, sc.rBot, sc.h, 24, 1, true);
+    const mesh = new THREE.Mesh(geom, shaftMat);
+    mesh.position.set(sc.x, sc.y, sc.z);
+    mesh.quaternion.copy(shaftQuat);
+    mesh.renderOrder = 3;
+    group.add(mesh);
+  }
+
+  // 1B. Gossamer Foreground Diagonal Golden Sunbeam Ribbons grazing ABOVE the sunlit East balustrade (keeps cast floor shadows razor-sharp!)
+  const grazeShaftMat = shaftMat.clone();
+  grazeShaftMat.fragmentShader = shaftMat.fragmentShader
+    .replace('smoothstep(14.0, 48.0, dist)', 'smoothstep(6.0, 14.0, dist)')
+    .replace('* 0.27;', '* 0.105;');
+  for (const [gx, gy, gz] of [
+    [9.2, 9.4, 178.0],
+    [8.8, 9.2, 168.0],
+    [8.6, 9.0, 158.0],
+    [8.4, 8.8, 148.5]
+  ]) {
+    const gGeom = new THREE.CylinderGeometry(0.95, 2.05, 22.0, 18, 1, true);
+    const gMesh = new THREE.Mesh(gGeom, grazeShaftMat);
+    gMesh.position.set(gx, gy, gz);
+    gMesh.quaternion.copy(shaftQuat);
+    gMesh.renderOrder = 3;
+    group.add(gMesh);
+  }
+
+  // 1C. Radiant Axial Vanishing-Point Celestial Light-Mist Halo behind Receding Paifang Gates 3-4 (concept_user_20261219.png!)
+  // Smoothly fades to ZERO when camera approaches within 50m so flying down the arcade & Danbi stairs stays 100% razor-crisp!
+  const vanishingGlowMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: sharedUniforms.uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p * vec2(1.0, 1.15));
+        float halo = exp(-r * r * 2.8) * smoothstep(1.0, 0.12, r);
+        float core = exp(-r * r * 9.5) * 0.45;
+        float dist = length(cameraPosition - vWorldPos);
+        // Visible only from the South Grand Avenue vista (dist 68..260m), completely invisible during fly-through!
+        float distFade = smoothstep(50.0, 108.0, dist) * (1.0 - smoothstep(190.0, 290.0, dist));
+        float pulse = 0.96 + 0.04 * sin(uTime * 0.35);
+        float a = (halo * 0.36 + core * 0.20) * distFade * pulse;
+        if (a < 0.002) discard;
+        gl_FragColor = vec4(1.0, 0.972, 0.925, a);
+      }
+    `
+  });
+  const vanishingHalo = new THREE.Mesh(new THREE.PlaneGeometry(26.0, 17.0), vanishingGlowMat);
+  vanishingHalo.position.set(0.0, 9.2, 60.0);
+  vanishingHalo.renderOrder = 3;
+  group.add(vanishingHalo);
+
+  // 1D. Gossamer Inter-Paifang Backlit Courtyard Mist Veils (separates receding Paifang gates 2, 3, 4 into dreamy Shanshui planes; fades to 0 when <36m!)
+  const interGateMistMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: sharedUniforms.uTime },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      void main() {
+        float xFade = smoothstep(0.0, 0.28, vUv.x) * smoothstep(1.0, 0.72, vUv.x);
+        float yFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+        float wisp = 0.72 + 0.28 * sin(vUv.x * 7.5 + uTime * 0.22 + vWorldPos.z * 0.04) * cos(vUv.y * 5.0 - uTime * 0.16);
+        float dist = length(cameraPosition - vWorldPos);
+        float distFade = smoothstep(36.0, 68.0, dist) * (1.0 - smoothstep(185.0, 275.0, dist));
+        float a = xFade * yFade * wisp * distFade * 0.16;
+        if (a < 0.003) discard;
+        gl_FragColor = vec4(0.95, 0.968, 0.995, a);
+      }
+    `
+  });
+  for (const [mz, mw, mh, my] of [
+    [104.0, 26.0, 9.5, 7.6],
+    [72.0, 28.0, 10.5, 8.0],
+    [42.0, 32.0, 11.5, 8.8]
+  ]) {
+    const mMesh = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), interGateMistMat);
+    mMesh.position.set(0.0, my, mz);
+    mMesh.renderOrder = 3;
+    group.add(mMesh);
+  }
+
+  // 1E. Poetic Drifting Ground-Hugging Inter-Building & Courtyard Mist Currents (庭院流岚 / 殿阁间云雾 — c50!)
+  // Soft domain-warped fBm backlit silver mist bands weaving between pavilions, bridges, pools & stairs:
+  // - Smooth Fresnel angle fade (ZERO hard quad edges from oblique angles!)
+  // - Clean near-camera dissolve (<22m -> 0.0) so walking through courtyards keeps foreground silver 100% razor-crisp!
+  // - Warm-ivory backlit Mie scatter toward CELESTIAL_SUN_DIR vs serene pearl-silver in shadow!
+  const courtyardMistMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      float cmHash(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float cmNoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(cmHash(i), cmHash(i + vec2(1.0, 0.0)), u.x),
+          mix(cmHash(i + vec2(0.0, 1.0)), cmHash(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float cmFbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        for (int i = 0; i < 4; i++) {
+          v += a * cmNoise(p);
+          p = p * 2.06 + vec2(7.3, 4.1);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 toPos = vWorldPos - cameraPosition;
+        float dist = length(toPos);
+        vec3 rayDir = toPos / max(dist, 0.001);
+
+        // Strictly zero near camera (<22m) so close silver craftsmanship stays jewel-sharp; peaks across 45..220m midground!
+        float distFade = smoothstep(22.0, 52.0, dist) * (1.0 - smoothstep(210.0, 380.0, dist));
+        if (distFade < 0.004) discard;
+
+        // Soft Fresnel fade hides plane orientation completely from oblique walking angles
+        float angleFade = pow(abs(dot(normalize(vNormalW), -rayDir)), 1.30);
+
+        // Bottom-weighted misty silk ribbon profile + feathered side edges
+        float xFade = smoothstep(0.0, 0.28, vUv.x) * smoothstep(1.0, 0.72, vUv.x);
+        float yFade = smoothstep(0.0, 0.22, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
+        float drift = uTime * 0.065;
+        vec2 p = vec2(vUv.x * 3.2 + vWorldPos.z * 0.018 + drift, vUv.y * 1.9 + vWorldPos.x * 0.015);
+        float warp = cmFbm(p * 0.8 - vec2(drift * 0.5, 0.0)) - 0.5;
+        float wisp = smoothstep(0.28, 0.82, cmFbm(p + vec2(warp * 0.9, warp * 0.4)));
+
+        // Suppress mist slightly from ultra-high aerial flyovers so palaces stay clearly readable
+        float aerialCalm = 1.0 - smoothstep(115.0, 175.0, cameraPosition.y) * 0.65;
+        float alpha = xFade * yFade * angleFade * wisp * distFade * aerialCalm * 0.24;
+        if (alpha < 0.003) discard;
+
+        // Backlit celestial sun scatter: warm luminous pearl-ivory facing sun vs serene neutral silver-mist in shade!
+        float sunAlign = max(0.0, dot(rayDir, uSunDir));
+        vec3 coolMist = vec3(0.89, 0.91, 0.94);
+        vec3 sunlitMist = vec3(1.04, 1.01, 0.955);
+        vec3 col = mix(coolMist, sunlitMist, pow(sunAlign, 1.8) * 0.68 + vUv.y * 0.16);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+
+  // Curated inter-building mist planes separating foreground / midground / background courtyards & bridges!
+  const courtyardMistPlacements = [
+    // Arrival flanking bridges & Hero Pavilion shoulders
+    [-34.0, 8.2, 74.0, 44.0, 11.0, 0.22],
+    [34.0, 8.2, 74.0, 44.0, 11.0, -0.22],
+    [-22.0, 12.2, 26.0, 32.0, 9.5, 0.15],
+    [22.0, 12.2, 26.0, 32.0, 9.5, -0.15],
+    // Hero Terrace -> Central Dragon Courtyard transition & flanks
+    [0.0, 15.6, -8.0, 42.0, 10.0, 0.0],
+    [-24.0, 15.8, -32.0, 34.0, 9.5, 0.35],
+    [24.0, 15.8, -32.0, 34.0, 9.5, -0.35],
+    [0.0, 15.8, -66.0, 46.0, 10.5, 0.0],
+    // West Mirror Garden & East Nine-Turn Gallery misty horizon frames
+    [-86.0, 16.0, -44.0, 46.0, 10.5, Math.PI * 0.5],
+    [-124.0, 16.5, -44.0, 48.0, 11.5, Math.PI * 0.5],
+    [-106.0, 16.2, -74.0, 44.0, 10.5, 0.0],
+    [86.0, 16.0, -44.0, 46.0, 10.5, Math.PI * 0.5],
+    [124.0, 16.5, -44.0, 48.0, 11.5, Math.PI * 0.5],
+    [106.0, 16.2, -74.0, 44.0, 10.5, 0.0],
+    // Cloud-Sea Chasm bridge gaps (weaving between sky-bridges & Mid-Chasm Island!)
+    [0.0, 18.2, -112.0, 62.0, 13.5, 0.0],
+    [0.0, 20.5, -158.0, 66.0, 14.5, 0.0],
+    // Imperial Forecourt & Triple Staircase layered backdrop mist
+    [0.0, 25.0, -206.0, 56.0, 12.0, 0.0],
+    [-34.0, 26.0, -236.0, 42.0, 12.0, Math.PI * 0.42],
+    [34.0, 26.0, -236.0, 42.0, 12.0, -Math.PI * 0.42],
+    [0.0, 32.0, -276.0, 64.0, 14.5, 0.0],
+    // Nine-Tier Summit Forecourt, Cliff Stair & Pagoda corridors
+    [0.0, 39.5, -326.0, 64.0, 14.0, 0.0],
+    [-46.0, 39.0, -354.0, 42.0, 12.5, Math.PI * 0.5],
+    [46.0, 39.0, -354.0, 42.0, 12.5, Math.PI * 0.5],
+    [0.0, 49.5, -412.0, 62.0, 14.5, 0.0],
+    [0.0, 60.0, -476.0, 68.0, 15.5, 0.0],
+    // North Sky-Bridge & North Citadel Plaza ethereal curtains
+    [0.0, 62.0, -546.0, 74.0, 16.5, 0.0],
+    [0.0, 72.0, -634.0, 58.0, 13.5, 0.0],
+    [0.0, 75.0, -686.0, 76.0, 17.5, 0.0]
+  ];
+  for (const [mx, my, mz, mw, mh, mry] of courtyardMistPlacements) {
+    const cmMesh = new THREE.Mesh(new THREE.PlaneGeometry(mw, mh), courtyardMistMat);
+    cmMesh.position.set(mx, my, mz);
+    cmMesh.rotation.y = mry;
+    cmMesh.renderOrder = 3;
+    group.add(cmMesh);
+  }
+
+  // 2. Slow Drifting Ethereal Silver-Pearl Dust Motes & Floating Mist-Light across walkable realms
+  const moteCount = 1600;
+  const motePos = new Float32Array(moteCount * 3);
+  const motePhase = new Float32Array(moteCount);
+  let seed = 7717;
+  const rand = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < moteCount; i++) {
+    motePos[i * 3] = (rand() - 0.5) * 620;
+    motePos[i * 3 + 1] = 4 + rand() * 82;
+    motePos[i * 3 + 2] = 168 - rand() * 860;
+    motePhase[i] = rand() * Math.PI * 2;
+  }
+  const moteGeom = new THREE.BufferGeometry();
+  moteGeom.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
+  moteGeom.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+
+  const moteMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      attribute float aPhase;
+      uniform float uTime;
+      varying float vAlpha;
+      void main() {
+        vec3 p = position;
+        p.x += sin(uTime * 0.20 + aPhase) * 1.65;
+        p.y += cos(uTime * 0.15 + aPhase * 1.3) * 1.15 + mod(uTime * 0.18 + aPhase * 3.0, 8.0) * 0.15;
+        p.z += sin(uTime * 0.14 + aPhase * 0.7) * 1.65;
+        vec4 mv = modelViewMatrix * vec4(p, 1.0);
+        float d = -mv.z;
+        vAlpha = smoothstep(3.0, 14.0, d) * (1.0 - smoothstep(75.0, 190.0, d)) * (0.42 + 0.34 * sin(uTime * 1.1 + aPhase));
+        gl_PointSize = clamp(42.0 / max(d, 1.0), 1.4, 4.4);
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: `
+      varying float vAlpha;
+      void main() {
+        float r = length(gl_PointCoord - 0.5);
+        float soft = smoothstep(0.5, 0.06, r);
+        float core = smoothstep(0.22, 0.0, r) * 0.45;
+        float a = (soft * 0.65 + core) * vAlpha * 0.56;
+        if (a < 0.01) discard;
+        gl_FragColor = vec4(0.96, 0.98, 1.0, a);
+      }
+    `
+  });
+
+  const motes = new THREE.Points(moteGeom, moteMat);
+  motes.frustumCulled = false;
+  motes.renderOrder = 4;
+  group.add(motes);
+
+  // 3. Animated Ethereal Silver-Mist Cliff Waterfalls (银瀑云涧 — inspired by fantasy_xianxia.jpg!)
+  // Pure monochrome cool-silver silk mist cascades spilling from elevated palace pools into the cloud chasm!
+  const waterfallMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        // Subtle natural outward parabolic arc near cliff spillway crest
+        vec3 p = position;
+        float drop = 1.0 - uv.y;
+        p.z += sin(drop * 1.35) * 0.85;
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      float hash2(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
+          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        // Vertical silky cascading filaments scrolling downward
+        float flow1 = vnoise(vec2(vUv.x * 14.0, vUv.y * 4.5 + uTime * 1.15));
+        float flow2 = vnoise(vec2(vUv.x * 28.0 + 3.7, vUv.y * 9.0 + uTime * 1.95));
+        float veil = flow1 * 0.62 + flow2 * 0.38;
+
+        // Soft side feathering & mist-dissolve bottom + bright crest lip
+        float edgeX = smoothstep(0.0, 0.24, vUv.x) * smoothstep(1.0, 0.76, vUv.x);
+        float topLip = smoothstep(1.0, 0.92, vUv.y);
+        float botMist = smoothstep(0.0, 0.32, vUv.y);
+        float crestFoam = smoothstep(0.84, 0.98, vUv.y) * 0.25;
+
+        float dist = length(cameraPosition - vWorldPos);
+        float distFade = 1.0 - smoothstep(460.0, 820.0, dist);
+
+        float alpha = (veil * 0.56 + crestFoam) * edgeX * topLip * botMist * distFade * 0.62;
+        if (alpha < 0.012) discard;
+
+        // Luminous silver-pearl monochrome waterfall palette matching cloud sea
+        vec3 col = mix(vec3(0.78, 0.82, 0.87), vec3(0.96, 0.98, 1.0), clamp(veil + crestFoam, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+
+  const plumeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      void main() {
+        float d = length((vUv - 0.5) * 2.0);
+        float soft = smoothstep(1.0, 0.15, d);
+        float pulse = 0.85 + 0.15 * sin(uTime * 0.7 + vWorldPos.x * 0.05);
+        float distFade = 1.0 - smoothstep(420.0, 780.0, length(cameraPosition - vWorldPos));
+        float a = soft * soft * pulse * distFade * 0.28;
+        if (a < 0.008) discard;
+        gl_FragColor = vec4(0.91, 0.94, 0.98, a);
+      }
+    `
+  });
+
+  const waterfallDefs = [
+    // Central Courtyard chasm cliffs flanking Rainbow Sky-Bridge (visible in sky_bridge & summit_panorama!)
+    { x: -15.5, yTop: 11.8, z: -92.6, w: 5.4, h: 20.0, ry: Math.PI },
+    { x: 15.5, yTop: 11.8, z: -92.6, w: 5.4, h: 20.0, ry: Math.PI },
+    // Mid-Chasm Flanking Island cliff cascades plunging directly into the mist chasm (vivid in sky_bridge.png!)
+    { x: -12.4, yTop: 11.8, z: -134.0, w: 4.8, h: 20.0, ry: -Math.PI * 0.5 },
+    { x: 12.4, yTop: 11.8, z: -134.0, w: 4.8, h: 20.0, ry: Math.PI * 0.5 },
+    // Imperial Citadel lower cliff flanks spilling down toward Cloud-Sea Chasm
+    { x: -34.0, yTop: 19.8, z: -195.8, w: 6.0, h: 26.0, ry: 0 },
+    { x: 34.0, yTop: 19.8, z: -195.8, w: 6.0, h: 26.0, ry: 0 },
+    // Summit y=34m twin reflecting-pool cliff spillways (dramatic cascades in summit_panorama!)
+    { x: -18.5, yTop: 33.8, z: -291.8, w: 5.8, h: 30.0, ry: 0 },
+    { x: 18.5, yTop: 33.8, z: -291.8, w: 5.8, h: 30.0, ry: 0 },
+    // Summit y=54m high-altitude cliff flanks pouring into the east/west mountain gorges
+    { x: -39.5, yTop: 53.8, z: -448.0, w: 5.8, h: 38.0, ry: -Math.PI * 0.5 },
+    { x: 39.5, yTop: 53.8, z: -448.0, w: 5.8, h: 38.0, ry: Math.PI * 0.5 },
+    // Far-North Celestial Citadel (北溟天阙) twin cliff cascades plunging off sheer East/West gorges (NOT crossing front waist eaves!)
+    { x: -39.6, yTop: 65.8, z: -648.0, w: 5.8, h: 42.0, ry: -Math.PI * 0.5 },
+    { x: 39.6, yTop: 65.8, z: -648.0, w: 5.8, h: 42.0, ry: Math.PI * 0.5 }
+  ];
+
+  for (const wf of waterfallDefs) {
+    const geom = new THREE.PlaneGeometry(wf.w, wf.h, 2, 16);
+    const mesh = new THREE.Mesh(geom, waterfallMat);
+    mesh.position.set(wf.x, wf.yTop - wf.h * 0.5, wf.z);
+    mesh.rotation.y = wf.ry;
+    mesh.renderOrder = 3;
+    group.add(mesh);
+
+    // Billowing horizontal base mist-plume disk where cascade meets cloud sea
+    const plume = new THREE.Mesh(new THREE.PlaneGeometry(wf.w * 2.5, wf.w * 2.5), plumeMat);
+    plume.rotation.x = -Math.PI * 0.5;
+    plume.position.set(wf.x + Math.sin(wf.ry) * 1.1, wf.yTop - wf.h + 2.2, wf.z + Math.cos(wf.ry) * 1.1);
+    plume.renderOrder = 3;
+    group.add(plume);
+  }
+
+  // 4. Ground-Hugging Courtyard & Inter-Building Drifting Mist Veils (地面游雾与殿间轻岚 — inspired by Black Myth: Wukong temples!)
+  // Skims softly 0.6m..2.8m over stone plazas, reflecting pools & chasm air to separate foreground/midground architecture with living depth!
+  const groundMistMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      float hashG(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noiseG(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hashG(i), hashG(i + vec2(1.0, 0.0)), u.x),
+          mix(hashG(i + vec2(0.0, 1.0)), hashG(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float fbmG(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 4; i++) {
+          v += a * noiseG(p);
+          p = m * p * 2.02 + vec2(4.1, 2.7);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 p = vWorldPos.xz * 0.030;
+        float drift = uTime * 0.048;
+        // Domain-warped curling courtyard & chasm mist currents with directional sunlight crest relief!
+        vec2 warp = vec2(fbmG(p * 0.7 + vec2(drift * 0.5, 2.1)), fbmG(p * 0.7 - vec2(1.9, drift * 0.4)));
+        vec2 pw = p + (warp - 0.5) * 0.72;
+        float n1 = fbmG(pw + vec2(drift, -drift * 0.55));
+        float n2 = fbmG(pw * 1.95 - vec2(drift * 0.7, drift * 0.85));
+        float nSun = fbmG(pw + vec2(drift, -drift * 0.55) + normalize(uSunDir.xz) * 0.14);
+        float wisp = smoothstep(0.32, 0.82, n1 * 0.64 + n2 * 0.36);
+
+        // Soft elliptical feather so zero rectangular plane borders ever show!
+        vec2 centered = (vUv - 0.5) * 2.0;
+        float radial = smoothstep(1.0, 0.08, length(centered));
+        float dist = length(cameraPosition - vWorldPos);
+        // Keep immediate underfoot paving crisp while 8..220m courtyard floors & chasm piers breathe with living mist;
+        // taper smoothly during high aerial flyovers (y>75m) so central palace roofs pierce crisply above valley mist rivers!
+        float distMask = smoothstep(5.5, 19.0, dist) * (1.0 - smoothstep(200.0, 460.0, dist));
+        float aerialTaper = 1.0 - smoothstep(75.0, 130.0, cameraPosition.y) * 0.62;
+        float alpha = wisp * radial * radial * distMask * aerialTaper * 0.16;
+        if (alpha < 0.004) discard;
+        float sunRelief = clamp(0.5 + (n1 - nSun) * 2.6, 0.0, 1.0);
+        vec3 col = mix(vec3(0.76, 0.81, 0.88), vec3(0.98, 0.975, 0.965), clamp(n1 * 0.50 + sunRelief * 0.50, 0.0, 1.0));
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+
+  // Curated horizontal ground-level mist blankets:
+  // - Columned courtyards use single ankle-hugging veil (floorY + 0.35m, strata: 1) -> ZERO horizontal slice lines on column shafts!
+  // - Open chasms, bridge piers & cliff bastion feet use rich double-strata curling mist (strata: 2)!
+  const groundMistDefs = [
+    { x: 0, y: 4.38, z: 108, w: 34, d: 90, strata: 1 },       // South Grand Silver Arcade ankle-hugging floor breath
+    { x: 0, y: 9.38, z: 22, w: 38, d: 30, strata: 1 },        // Hero Pavilion stair & plaza mist
+    { x: 0, y: 12.38, z: -44, w: 72, d: 76, strata: 1 },      // Central Mirror Courtyard & twin reflecting pools
+    { x: -106, y: 12.38, z: -44, w: 66, d: 66, strata: 1 },   // West Mirror-Water Garden pool surface mist
+    { x: 106, y: 12.38, z: -44, w: 66, d: 66, strata: 1 },    // East Nine-Turn Gallery twin pool mist
+    { x: 0, y: 12.38, z: -134, w: 84, d: 72, strata: 1 },     // Mid-Chasm bridges & island platforms
+    { x: 0, y: 20.38, z: -214, w: 98, d: 56, strata: 1 },     // Grand Imperial Hall lower forecourt
+    { x: 0, y: 26.38, z: -242, w: 52, d: 40, strata: 1 },     // Imperial Hall main terrace
+    { x: 0, y: 34.38, z: -332, w: 88, d: 68, strata: 1 },     // Summit y=34m twin pools & triple stair foot
+    { x: 0, y: 44.38, z: -392, w: 62, d: 36, strata: 1 },     // Summit y=44m Dragon terrace
+    { x: 0, y: 54.38, z: -452, w: 70, d: 50, strata: 1 },     // Summit y=54m Grand Hall plaza
+    { x: 0, y: 51.8, z: -519, w: 46, d: 90, strata: 2 },      // North Cloud Sky-Bridge open gorge mist (below deck!)
+    { x: 0, y: 66.38, z: -644, w: 72, d: 60, strata: 1 },     // Far-North Celestial Citadel pools & plaza
+    { x: -276, y: 24.38, z: -124, w: 60, d: 60, strata: 1 },  // Far-West Mirror-Labyrinth pools
+    { x: 276, y: 24.38, z: -124, w: 60, d: 60, strata: 1 },   // Far-East Cliff Citadel pool
+    { x: -224, y: 24.38, z: -220, w: 56, d: 48, strata: 1 },  // NW Circular Silver Rotunda terrace
+    { x: 224, y: 24.38, z: -220, w: 56, d: 48, strata: 1 },   // NE Open-Pagoda terrace
+    { x: 68, y: 8.38, z: 68, w: 38, d: 48, strata: 1 },       // SE Connector Wing terrace
+    { x: -68, y: 8.38, z: 68, w: 38, d: 48, strata: 1 },      // SW Connector Wing terrace
+    // 12 Feathered Mid-Altitude Mountain-Gorge Mist Banks curling organically between palace cliffs & outer peaks!
+    { x: -165, y: 11.5, z: -72, w: 150, d: 130, strata: 1 },
+    { x: 165, y: 11.5, z: -72, w: 150, d: 130, strata: 1 },
+    { x: -145, y: 16.5, z: -230, w: 170, d: 140, strata: 1 },
+    { x: 145, y: 16.5, z: -230, w: 170, d: 140, strata: 1 },
+    { x: -135, y: 24.0, z: -365, w: 190, d: 160, strata: 1 },
+    { x: 135, y: 24.0, z: -365, w: 190, d: 160, strata: 1 },
+    { x: -120, y: 36.0, z: -535, w: 180, d: 160, strata: 1 },
+    { x: 120, y: 36.0, z: -535, w: 180, d: 160, strata: 1 },
+    { x: -340, y: 18.0, z: -180, w: 220, d: 210, strata: 1 },
+    { x: 340, y: 18.0, z: -180, w: 220, d: 210, strata: 1 },
+    { x: 0, y: 28.0, z: -760, w: 280, d: 180, strata: 1 },
+    { x: 0, y: 10.5, z: -148, w: 190, d: 110, strata: 1 },
+    // Localized architectural base-hugging mist curtains (North Citadel bastion foot + East Cloister, Imperial Hall & Sky-Bridge chasm piers!)
+    { x: 0, y: 55.2, z: -592, w: 96, d: 46, strata: 2 },
+    { x: 106, y: 12.6, z: -76, w: 68, d: 44, strata: 1 },
+    { x: -64, y: 20.6, z: -222, w: 68, d: 52, strata: 1 },
+    { x: 64, y: 20.6, z: -222, w: 68, d: 52, strata: 1 },
+    { x: 0, y: 6.8, z: -112, w: 120, d: 64, strata: 2 },
+    { x: 0, y: 10.2, z: -162, w: 130, d: 64, strata: 2 },
+    { x: -56, y: 18.2, z: -354, w: 72, d: 58, strata: 2 },
+    { x: 56, y: 18.2, z: -354, w: 72, d: 58, strata: 2 }
+  ];
+  for (const gm of groundMistDefs) {
+    const gg = new THREE.PlaneGeometry(gm.w, gm.d, 1, 1);
+    gg.rotateX(-Math.PI * 0.5);
+    const m1 = new THREE.Mesh(gg, groundMistMat);
+    m1.position.set(gm.x, gm.y, gm.z);
+    m1.renderOrder = 2;
+    group.add(m1);
+    if (gm.strata === 2) {
+      // Second soft vertical mist veil 1.85m above floor gives genuine volumetric air depth when walking!
+      const gg2 = new THREE.PlaneGeometry(gm.w * 0.88, gm.d * 0.88, 1, 1);
+      gg2.rotateX(-Math.PI * 0.5);
+      const m2 = new THREE.Mesh(gg2, groundMistMat);
+      m2.position.set(gm.x, gm.y + 1.85, gm.z);
+      m2.renderOrder = 2;
+      group.add(m2);
+    }
+  }
+
+  // 5. Rising Temple Brazier Incense Smoke Plumes (宝鼎袅袅青烟 — Black Myth: Wukong sacred courtyard touch!)
+  const incenseMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      void main() {
+        vUv = uv;
+        vec3 p = position;
+        // Gentle swaying curl as incense smoke rises upward
+        p.x += sin(uv.y * 4.2 + position.z * 0.1) * uv.y * 0.45;
+        vec4 wp = modelMatrix * vec4(p, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      float hashI(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noiseI(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hashI(i), hashI(i + vec2(1.0, 0.0)), u.x),
+          mix(hashI(i + vec2(0.0, 1.0)), hashI(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+
+      void main() {
+        float n1 = noiseI(vec2(vUv.x * 4.5, vUv.y * 3.8 - uTime * 0.42));
+        float n2 = noiseI(vec2(vUv.x * 9.0 + 2.3, vUv.y * 7.2 - uTime * 0.68));
+        float smoke = smoothstep(0.28, 0.85, n1 * 0.65 + n2 * 0.35);
+        float centerW = smoothstep(0.5, 0.05, abs(vUv.x - 0.5) / (0.45 + vUv.y * 0.55));
+        float vFade = smoothstep(0.0, 0.18, vUv.y) * smoothstep(1.0, 0.25, vUv.y);
+        float distFade = 1.0 - smoothstep(65.0, 150.0, length(cameraPosition - vWorldPos));
+        float alpha = smoke * centerW * vFade * distFade * 0.28;
+        if (alpha < 0.005) discard;
+        gl_FragColor = vec4(0.88, 0.90, 0.93, alpha);
+      }
+    `
+  });
+
+  const brazierSmokeCoords = [
+    [-8.5, 14.9, -16], [8.5, 14.9, -16], [-8.5, 14.9, -76], [8.5, 14.9, -76],
+    [-10.5, 23.2, -201], [10.5, 23.2, -201], [-12.0, 29.0, -224], [12.0, 29.0, -224],
+    [-10.5, 37.2, -304], [10.5, 37.2, -304], [-10.5, 47.0, -384], [10.5, 47.0, -384],
+    [-10.0, 69.3, -632], [10.0, 69.3, -632], [-60.5, 10.8, 61.5], [60.5, 10.8, 61.5],
+    // Outer Curated Sanctuary Braziers (exact West Labyrinth & East Citadel brazier coordinates!)
+    [-266.2, 26.9, -110.2], [-266.2, 26.9, -137.8], [278.0, 27.0, -110.0], [278.0, 27.0, -138.0]
+  ];
+  const smokeGeom = new THREE.PlaneGeometry(2.6, 7.2, 2, 10);
+  for (const [bx, by, bz] of brazierSmokeCoords) {
+    // Crossed billboard pair so rising incense reads volumetrically from every horizontal angle!
+    for (const ry of [0.35, 1.92]) {
+      const sm = new THREE.Mesh(smokeGeom, incenseMat);
+      sm.position.set(bx, by + 3.4, bz);
+      sm.rotation.y = ry;
+      sm.renderOrder = 3;
+      group.add(sm);
+    }
+  }
+
+  // 6. Rising Mountain-Gorge & Bridge-Pier Vertical Mist Plumes (穿峡涌岚 — Black Myth: Wukong / Huangshan cliff mist!)
+  // Grazing-angle Fresnel-faded curved mist curtains rising organically around chasm piers & granite crags (ZERO hard plane edges!)
+  const chasmPlumeMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uSunDir: sharedUniforms.uSunDir
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      void main() {
+        vUv = uv;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalW = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalW;
+      uniform float uTime;
+      uniform vec3 uSunDir;
+
+      float hashP(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noiseP(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hashP(i), hashP(i + vec2(1.0, 0.0)), u.x),
+          mix(hashP(i + vec2(0.0, 1.0)), hashP(i + vec2(1.0, 1.0)), u.x),
+          u.y
+        );
+      }
+      float fbmP(vec2 p) {
+        float v = 0.0;
+        float a = 0.52;
+        mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+        for (int i = 0; i < 3; i++) {
+          v += a * noiseP(p);
+          p = m * p * 2.04 + vec2(3.7, 1.9);
+          a *= 0.48;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 toCam = cameraPosition - vWorldPos;
+        float dist = length(toCam);
+        vec3 viewDir = toCam / max(dist, 0.001);
+        // Grazing-angle fade prevents any plane edge-on card line during continuous camera panning!
+        float angleFade = smoothstep(0.16, 0.58, abs(dot(vNormalW, viewDir)));
+        vec2 uvDrift = vec2(vUv.x * 2.3 + uTime * 0.022 + vWorldPos.x * 0.008, vUv.y * 1.8 - uTime * 0.042);
+        float n1 = fbmP(uvDrift);
+        float n2 = noiseP(uvDrift * 2.4 - vec2(uTime * 0.03, uTime * 0.02));
+        float billow = smoothstep(0.30, 0.84, n1 * 0.72 + n2 * 0.28);
+
+        float edgeX = smoothstep(0.0, 0.32, vUv.x) * smoothstep(1.0, 0.68, vUv.x);
+        float edgeY = smoothstep(0.0, 0.28, vUv.y) * smoothstep(1.0, 0.24, vUv.y);
+        float distFade = smoothstep(14.0, 42.0, dist) * (1.0 - smoothstep(260.0, 540.0, dist));
+        float aerialFade = 1.0 - smoothstep(82.0, 132.0, cameraPosition.y) * 0.68;
+
+        float alpha = billow * edgeX * edgeY * angleFade * distFade * aerialFade * 0.14;
+        if (alpha < 0.005) discard;
+        // Soft sunlit pearl mist crest vs cool silver-slate gorge shadow
+        float crest = clamp(vUv.y * 0.55 + n1 * 0.45, 0.0, 1.0);
+        vec3 col = mix(vec3(0.76, 0.80, 0.85), vec3(0.955, 0.968, 0.985), crest);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `
+  });
+
+  const chasmPlumeDefs = [
+    // Focused high-impact gorge mist curtains hugging Rainbow Sky-Bridges, East/West Gorge Bridges & North Citadel Cliffs!
+    { x: 0, y: 6.5, z: -108, w: 38, h: 15, ry: 0.16 },
+    { x: 0, y: 8.5, z: -158, w: 40, h: 16, ry: -0.16 },
+    { x: -152, y: 12.0, z: -124, w: 36, h: 17, ry: 0.75 },
+    { x: 152, y: 12.0, z: -124, w: 36, h: 17, ry: -0.75 },
+    { x: -58, y: 20.0, z: -354, w: 38, h: 20, ry: 0.35 },
+    { x: 58, y: 20.0, z: -354, w: 38, h: 20, ry: -0.35 },
+    { x: -18, y: 46.0, z: -504, w: 40, h: 20, ry: 0.35 },
+    { x: 18, y: 46.0, z: -504, w: 40, h: 20, ry: -0.35 },
+    { x: -46, y: 52.0, z: -612, w: 42, h: 24, ry: 0.78 },
+    { x: 46, y: 52.0, z: -612, w: 42, h: 24, ry: -0.78 }
+  ];
+  for (const cp of chasmPlumeDefs) {
+    // Gently curved arc segment so rising mist hugs chasm cliffs volumetrically
+    const pg = new THREE.PlaneGeometry(cp.w, cp.h, 6, 2);
+    const posAttr = pg.attributes.position;
+    for (let i = 0; i < posAttr.count; i++) {
+      const u = posAttr.getX(i) / (cp.w * 0.5);
+      posAttr.setZ(i, (1.0 - u * u) * 3.8);
+    }
+    pg.computeVertexNormals();
+    const pm = new THREE.Mesh(pg, chasmPlumeMat);
+    pm.position.set(cp.x, cp.y, cp.z);
+    pm.rotation.y = cp.ry;
+    pm.renderOrder = 3;
+    group.add(pm);
+  }
+
+  // 7. Distant Gliding Monochrome Silver-Ink Celestial Cranes (仙鹤掠云 — single-draw-call GPU animated flocks!)
+  // Adds subtle serene living Shanshui scale high above the cloud-sea chasms & mountain gorges at near-zero GPU cost.
+  const craneFlocks = [
+    { cx: 0, cy: 48, cz: -145, rx: 68, rz: 46, speed: 0.085, count: 6 },      // Cloud-Sea Chasm & Rainbow Bridges
+    { cx: -125, cy: 46, cz: -85, rx: 58, rz: 48, speed: -0.072, count: 5 },   // West Mirror-Water Garden sky
+    { cx: 135, cy: 52, cz: -115, rx: 64, rz: 52, speed: 0.076, count: 5 },    // East Nine-Turn & Cliff Citadel sky
+    { cx: 0, cy: 86, cz: -520, rx: 82, rz: 64, speed: -0.068, count: 8 }      // Summit & North Beyond-Summit Cloud Gorge
+  ];
+  const cranePositions = [];
+  const craneMeta = []; // [cx, cy, cz, rx, rz, speed, phase, scale]
+  for (const fl of craneFlocks) {
+    for (let i = 0; i < fl.count; i++) {
+      const ph = (i / fl.count) * Math.PI * 2 + (i % 2) * 0.25;
+      const sc = 0.85 + (i % 3) * 0.16;
+      craneMeta.push([
+        fl.cx + Math.cos(ph * 1.7) * 8.0,
+        fl.cy + (i % 3 - 1) * 4.5,
+        fl.cz + Math.sin(ph * 1.3) * 8.0,
+        fl.rx * (0.86 + (i % 3) * 0.11),
+        fl.rz * (0.86 + ((i + 1) % 3) * 0.11),
+        fl.speed,
+        ph,
+        sc
+      ]);
+    }
+  }
+  // Minimal graceful crane silhouette (6 triangles per bird: slender neck/body + 2 arched tapered wings!)
+  const baseBirdVerts = [
+    // Body + slender forward neck (+Z forward, X wing span)
+    [0, 0, 1.35], [-0.14, 0, -0.35], [0.14, 0, -0.35],
+    [0, 0, -0.95], [0.14, 0, -0.35], [-0.14, 0, -0.35],
+    // Left inner & outer wing (X < 0)
+    [-0.10, 0, 0.32], [-1.05, 0.06, 0.05], [-0.10, 0, -0.24],
+    [-1.05, 0.06, 0.05], [-2.15, -0.02, -0.32], [-0.10, 0, -0.24],
+    // Right inner & outer wing (X > 0)
+    [0.10, 0, 0.32], [0.10, 0, -0.24], [1.05, 0.06, 0.05],
+    [1.05, 0.06, 0.05], [0.10, 0, -0.24], [2.15, -0.02, -0.32]
+  ];
+  const totalCranes = craneMeta.length;
+  const vPerBird = baseBirdVerts.length;
+  const cPos = new Float32Array(totalCranes * vPerBird * 3);
+  const cCenter = new Float32Array(totalCranes * vPerBird * 3);
+  const cOrbit = new Float32Array(totalCranes * vPerBird * 4); // rx, rz, speed, phase
+  for (let b = 0; b < totalCranes; b++) {
+    const [cx, cy, cz, rx, rz, speed, phase, sc] = craneMeta[b];
+    for (let v = 0; v < vPerBird; v++) {
+      const idx = b * vPerBird + v;
+      cPos[idx * 3] = baseBirdVerts[v][0] * sc;
+      cPos[idx * 3 + 1] = baseBirdVerts[v][1] * sc;
+      cPos[idx * 3 + 2] = baseBirdVerts[v][2] * sc;
+      cCenter[idx * 3] = cx;
+      cCenter[idx * 3 + 1] = cy;
+      cCenter[idx * 3 + 2] = cz;
+      cOrbit[idx * 4] = rx;
+      cOrbit[idx * 4 + 1] = rz;
+      cOrbit[idx * 4 + 2] = speed;
+      cOrbit[idx * 4 + 3] = phase;
+    }
+  }
+  const craneGeom = new THREE.BufferGeometry();
+  craneGeom.setAttribute('position', new THREE.BufferAttribute(cPos, 3));
+  craneGeom.setAttribute('aCenter', new THREE.BufferAttribute(cCenter, 3));
+  craneGeom.setAttribute('aOrbit', new THREE.BufferAttribute(cOrbit, 4));
+
+  const craneMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uTime: sharedUniforms.uTime,
+      uFogHorizon: sharedUniforms.uFogHorizon
+    },
+    vertexShader: `
+      attribute vec3 aCenter;
+      attribute vec4 aOrbit;
+      uniform float uTime;
+      varying float vDist;
+      varying float vWing;
+      void main() {
+        float ang = aOrbit.w + uTime * aOrbit.z;
+        float ca = cos(ang);
+        float sa = sin(ang);
+        vec3 birdWorld = aCenter + vec3(ca * aOrbit.x, sin(ang * 2.0 + aOrbit.w) * 2.8, sa * aOrbit.y);
+        // Tangent heading vector along elliptical glide path
+        vec2 tang = normalize(vec2(-sa * aOrbit.x, ca * aOrbit.y) * sign(aOrbit.z));
+        vec3 fwd = vec3(tang.x, 0.0, tang.y);
+        vec3 right = vec3(-fwd.z, 0.0, fwd.x);
+
+        // Slow majestic crane wingbeats alternating with graceful thermal soaring glides!
+        float flapPhase = uTime * 2.6 + aOrbit.w * 5.0;
+        float glideDuty = smoothstep(-0.35, 0.45, sin(uTime * 0.42 + aOrbit.w * 2.3));
+        float wingDist = abs(position.x);
+        float flapY = sin(flapPhase - wingDist * 0.55) * wingDist * (0.28 * glideDuty + 0.05);
+        vec3 lp = vec3(position.x, position.y + flapY, position.z);
+        // Gentle banking roll into the circular turn
+        float bank = -0.18 * sign(aOrbit.z);
+        float cb = cos(bank);
+        float sb = sin(bank);
+        vec3 rolled = vec3(lp.x * cb - lp.y * sb, lp.x * sb + lp.y * cb, lp.z);
+
+        vec3 wp = birdWorld + right * rolled.x + vec3(0.0, rolled.y, 0.0) + fwd * rolled.z;
+        vDist = length(cameraPosition - wp);
+        vWing = clamp(wingDist / 1.8, 0.0, 1.0);
+        gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uFogHorizon;
+      varying float vDist;
+      varying float vWing;
+      void main() {
+        // Serene ink-wash silver-slate crane silhouette softening organically into overcast mountain mist
+        vec3 baseCol = mix(vec3(0.46, 0.50, 0.56), vec3(0.72, 0.76, 0.81), vWing);
+        float fogT = 1.0 - exp(-max(0.0, vDist - 40.0) * 0.0024);
+        vec3 col = mix(baseCol, uFogHorizon, clamp(fogT, 0.0, 0.88));
+        float farFade = 1.0 - smoothstep(420.0, 760.0, vDist);
+        float nearFade = smoothstep(14.0, 32.0, vDist);
+        float a = farFade * nearFade * 0.92;
+        if (a < 0.02) discard;
+        gl_FragColor = vec4(col, a);
+      }
+    `
+  });
+  const cranesMesh = new THREE.Mesh(craneGeom, craneMat);
+  cranesMesh.frustumCulled = false;
+  cranesMesh.renderOrder = 3;
+  group.add(cranesMesh);
+
+  return group;
+}

@@ -1,0 +1,624 @@
+import * as THREE from 'three';
+import { createSharedAtmosphereUniforms, createSilverMaterialKit } from './materials/SilverMaterials.js';
+import { buildPalaceWorld } from './world/PalaceWorld.js';
+import { createSilverSkyDome, setupSilverEnvironment, setupSilverLighting } from './rendering/EnvironmentAndSky.js';
+import { createVolumetricCloudSea } from './rendering/CloudSea.js';
+import { createTiangongVolumetricClouds } from './rendering/VolumetricClouds.js';
+import { createSilverAtmosphereFX } from './rendering/SilverAtmosphereFX.js';
+import { createPostPipeline } from './rendering/PostPipeline.js';
+import { CAMERA_PRESETS, ExplorerController } from './controls/ExplorerController.js';
+
+const canvas = document.getElementById('scene-canvas');
+const overlay = document.getElementById('loading-overlay');
+const barFill = document.getElementById('loading-bar-fill');
+const statusEl = document.getElementById('loading-status');
+const hud = document.getElementById('hud');
+const coordsEl = document.getElementById('hud-coords');
+const viewStrip = document.getElementById('view-strip');
+const btnTour = document.getElementById('btn-tour');
+const btnMode = document.getElementById('btn-mode');
+const btnLock = document.getElementById('btn-lock');
+const btnRecover = document.getElementById('btn-recover');
+const btnViewsToggle = document.getElementById('btn-views-toggle');
+const btnFog = document.getElementById('btn-fog');
+const btnQuality = document.getElementById('btn-quality');
+const btnHelp = document.getElementById('btn-help');
+const helpPanel = document.getElementById('help-panel');
+const btnHelpClose = document.getElementById('btn-help-close');
+const btnHudToggle = document.getElementById('btn-hud-toggle');
+const btnHudRestore = document.getElementById('btn-hud-restore');
+const joystickEl = document.getElementById('mobile-joystick');
+const joyKnobEl = document.getElementById('joy-knob');
+const touchHintEl = document.getElementById('mobile-touch-hint');
+
+function setProgress(ratio, msg) {
+  if (barFill) barFill.style.width = `${Math.round(ratio * 100)}%`;
+  if (statusEl && msg) statusEl.textContent = msg;
+}
+
+const params = new URLSearchParams(window.location.search);
+const forceMobileParam = params.get('mobile') === '1';
+const detectMobileMode = () => {
+  if (forceMobileParam) return true;
+  const coarse = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  const narrowPortrait = window.innerWidth <= 860 && window.innerHeight > window.innerWidth;
+  const touchPhone = navigator.maxTouchPoints > 0 && window.innerWidth <= 900;
+  return Boolean(coarse || narrowPortrait || touchPhone);
+};
+
+const syncMobileLayoutClass = () => {
+  const isMob = detectMobileMode();
+  document.body.classList.toggle('mobile-mode', isMob);
+  return isMob;
+};
+const initialMobileMode = syncMobileLayoutClass();
+
+let ultraQuality = params.get('quality') !== 'standard';
+if (params.get('ui') === '0') {
+  document.body.classList.add('ui-collapsed', 'ui-capture-clean');
+}
+
+// Opt-in isolated experimental performance prototypes (?perf=p1 | ?perf=p2) for side-by-side decision evaluation.
+// Default (no ?perf param) ALWAYS stays 100% c63 zero-visual-loss — NEVER enables any quality tradeoff by default!
+const perfParam = (params.get('perf') || '').toLowerCase();
+const PERF_PROFILES = {
+  p1: {
+    id: 'p1',
+    label: 'P1 渐进高保真原型 (8+1 2×MSAA镜 / 2048阴影 / 轻量化GTAO&云步进)',
+    shadowMapSize: 2048,
+    mirrorOptions: {
+      maxPlanarSlots: 8,
+      heroSlotCount: 3,
+      sheenSize: 1024,
+      heroSize: 768,
+      subSize: 512,
+      sheenSamples: 2,
+      heroSamples: 2,
+      subSamples: 2,
+      distantReflectMaxRank: 1,
+      maxLivePassesPerFrame: 1
+    },
+    cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
+    postOptions: { sceneSamples: 4, gtaoEnabled: true, gtaoSamples: 6, gtaoPdSamples: 4, cloudScale: 0.65, bloomEnabled: true },
+    horizonMinCamY: 32
+  },
+  p1_dpr15: {
+    id: 'p1_dpr15',
+    label: 'P1+显式DPR封顶对照 (桌面Retina<=1.5 / 手机<=1.25，全特效保留，仅供画质/帧率决策对照)',
+    maxDprDesktop: 1.5,
+    maxDprMobile: 1.25,
+    shadowMapSize: 2048,
+    mirrorOptions: {
+      maxPlanarSlots: 8,
+      heroSlotCount: 3,
+      sheenSize: 1024,
+      heroSize: 768,
+      subSize: 512,
+      sheenSamples: 2,
+      heroSamples: 2,
+      subSamples: 2,
+      distantReflectMaxRank: 1,
+      maxLivePassesPerFrame: 1
+    },
+    cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
+    postOptions: { sceneSamples: 4, gtaoEnabled: true, gtaoSamples: 6, gtaoPdSamples: 4, cloudScale: 0.65, bloomEnabled: true },
+    horizonMinCamY: 32
+  },
+  p2: {
+    id: 'p2',
+    label: 'P2 移动均衡减负原型 (4+1镜 / 1024阴影 / 2×MSAA主景 / 去GTAO&Bloom)',
+    shadowMapSize: 1024,
+    mirrorOptions: {
+      maxPlanarSlots: 4,
+      heroSlotCount: 2,
+      sheenSize: 768,
+      heroSize: 512,
+      subSize: 384,
+      sheenSamples: 2,
+      heroSamples: 2,
+      subSamples: 0,
+      distantReflectMaxRank: -1,
+      maxLivePassesPerFrame: 1
+    },
+    cloudOptions: { coarseSteps: 14, fineNear: 12, fineMid: 8, fineFar: 5 },
+    postOptions: { sceneSamples: 2, gtaoEnabled: false, cloudScale: 0.55, bloomEnabled: false },
+    horizonMinCamY: 38
+  }
+};
+const activePerfProfile = PERF_PROFILES[perfParam] || null;
+
+function computeAdaptiveFov(aspect) {
+  // Keep PC landscape at exact 48 deg; widen vertical FOV smoothly on tall mobile portrait screens so horizontal view stays natural (~58 deg)!
+  if (aspect >= 1.0) return 48;
+  return THREE.MathUtils.clamp(48 / Math.pow(Math.max(aspect, 0.38), 0.48), 48, 74);
+}
+
+async function boot() {
+  const bootTimings = {};
+  const tBoot0 = performance.now();
+  let tStage = tBoot0;
+  const markStage = (name) => {
+    const now = performance.now();
+    bootTimings[name] = +(now - tStage).toFixed(1);
+    tStage = now;
+  };
+
+  setProgress(0.05, '正在初始化 WebGL2 渲染引擎…');
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false, // PostPipeline renders 3D into dedicated 4xMSAA HalfFloat sceneRT; disabling default backbuffer MSAA & preserveDrawingBuffer saves full-screen mobile TBDR tile copy!
+    powerPreference: 'high-performance',
+    preserveDrawingBuffer: false
+  });
+  const resolveMaxDpr = (isMob) => {
+    if (activePerfProfile) {
+      if (isMob && typeof activePerfProfile.maxDprMobile === 'number') return activePerfProfile.maxDprMobile;
+      if (!isMob && typeof activePerfProfile.maxDprDesktop === 'number') return activePerfProfile.maxDprDesktop;
+    }
+    return isMob ? 1.5 : (ultraQuality ? 2 : 1.5);
+  };
+  const maxDpr = resolveMaxDpr(initialMobileMode);
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 0.86;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  // Render the 4096px directional shadow map ONLY on quantized camera motion (never re-rendered inside Reflectors or GTAO!)
+  renderer.shadowMap.autoUpdate = false;
+  renderer.shadowMap.needsUpdate = true;
+  markStage('rendererInitMs');
+
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xeeedea);
+
+  // Near=0.62 & Far=2950 triples 24-bit depth buffer precision across midground & far horizon (eliminates distant z-fighting!)
+  const initialAspect = window.innerWidth / Math.max(1, window.innerHeight);
+  const camera = new THREE.PerspectiveCamera(computeAdaptiveFov(initialAspect), initialAspect, 0.62, 2950);
+  // Enable Layer 1 (outer mountain palaces) & Layer 3 (>1.18km horizon mirror extension) on main camera!
+  camera.layers.enable(1);
+  camera.layers.enable(3);
+
+  const sharedUniforms = createSharedAtmosphereUniforms();
+
+  setProgress(0.12, '正在加载银白天光环境与程序化金属贴图…');
+  await setupSilverEnvironment(renderer, scene);
+  const lighting = setupSilverLighting(scene, activePerfProfile ? { shadowMapSize: activePerfProfile.shadowMapSize } : {});
+  markStage('envAndSkyMs');
+
+  const skyDome = createSilverSkyDome(sharedUniforms, renderer);
+  scene.add(skyDome);
+
+  const materials = createSilverMaterialKit(sharedUniforms);
+  markStage('proceduralTexturesMs');
+
+  const world = buildPalaceWorld(scene, materials, setProgress, sharedUniforms, activePerfProfile?.mirrorOptions || null);
+  world.mirrorSystem.skyDome = skyDome;
+  markStage('buildPalaceWorldMs');
+
+  const cloudSea = createVolumetricCloudSea(sharedUniforms);
+  scene.add(cloudSea);
+
+  const volumetricClouds = createTiangongVolumetricClouds(sharedUniforms, world.walk, activePerfProfile?.cloudOptions || {});
+  world.stats.volumetricCloudVolumes = volumetricClouds.count;
+  // Layer-2 3D volumetric cloud twin: skipped by main camera (Layer 0+1), rendered by every Reflector virtual camera (Layer 0+1+2)!
+  if (volumetricClouds.reflectionGroup) scene.add(volumetricClouds.reflectionGroup);
+
+  const atmosphereFX = createSilverAtmosphereFX(sharedUniforms);
+  scene.add(atmosphereFX);
+  markStage('cloudsAndFxMs');
+
+  // ONLY exclude horizonMirrorsGroup (pool ripple overlays sitting 5cm above water) from Reflector passes!
+  // Mid-ring palaces, 2,170 distant mountain palaces, viaducts, cloudSea, waterfalls, sunbeams & 693 3D cumulus clouds ALL reflect genuinely!
+  world.reflectExcludeObjects.push(world.horizonMirrorsGroup);
+
+  setProgress(0.92, '正在组装银光电影级后处理管线（纯净 GTAO + 真深度裁剪体积云 + 全景反射 + TAA）…');
+  const post = createPostPipeline(renderer, scene, camera, {
+    highQuality: ultraQuality,
+    ...(activePerfProfile?.postOptions || {}),
+    gtaoExcludeObjects: [
+      skyDome,
+      cloudSea,
+      atmosphereFX,
+      world.horizonMirrorsGroup,
+      world.midRingGroup,
+      world.distantRealmGroup,
+      world.horizonExtGroup,
+      ...(volumetricClouds.reflectionGroup ? [volumetricClouds.reflectionGroup] : [])
+    ],
+    volumetricClouds
+  });
+
+  let controller = null;
+  const updateHudButtons = () => {
+    if (!controller) return;
+    if (btnTour) {
+      btnTour.classList.toggle('active', controller.tourActive);
+      btnTour.textContent = controller.tourActive ? '停止漫游' : '自动漫游';
+    }
+    if (btnMode) {
+      btnMode.classList.toggle('active', controller.flyMode);
+      btnMode.textContent = controller.flyMode ? '切换步行' : '自由飞行';
+    }
+    if (btnLock) {
+      btnLock.classList.toggle('active', controller.pointerLocked);
+      btnLock.textContent = controller.pointerLocked ? '解锁视角' : '锁定视角';
+    }
+    if (btnQuality) {
+      btnQuality.classList.toggle('active', ultraQuality);
+      btnQuality.textContent = ultraQuality ? '极清光影' : '标准画质';
+    }
+  };
+
+  controller = new ExplorerController(camera, canvas, world.walk, {
+    onStateChange: updateHudButtons,
+    joystickEl,
+    joyKnobEl,
+    onFirstTouchAction: () => {
+      if (touchHintEl) touchHintEl.classList.add('faded');
+    }
+  });
+
+  // Populate camera preset buttons
+  for (const preset of CAMERA_PRESETS) {
+    const b = document.createElement('button');
+    b.className = 'view-btn';
+    b.textContent = preset.label;
+    b.dataset.preset = preset.id;
+    b.addEventListener('click', () => {
+      controller.jumpToPreset(preset.id);
+      document.querySelectorAll('.view-btn').forEach((el) => el.classList.toggle('active', el === b));
+      document.body.classList.remove('views-open');
+      if (btnViewsToggle) btnViewsToggle.classList.remove('active');
+    });
+    viewStrip.appendChild(b);
+  }
+
+  const fogPresets = [
+    { label: '仙雾·标准', distD: 0.00070, groundD: 0.0084, mistStr: 0.88 },
+    { label: '云深·浓岚', distD: 0.00090, groundD: 0.0115, mistStr: 0.94 },
+    { label: '清寂·轻岚', distD: 0.00046, groundD: 0.0044, mistStr: 0.68 }
+  ];
+  let fogPresetIdx = 0;
+  const applyFogPreset = (idx) => {
+    fogPresetIdx = idx % fogPresets.length;
+    const fp = fogPresets[fogPresetIdx];
+    sharedUniforms.uFogDistDensity.value = fp.distD;
+    sharedUniforms.uGroundFogDensity.value = fp.groundD;
+    sharedUniforms.uMistStrength.value = fp.mistStr;
+    if (btnFog) {
+      btnFog.textContent = fp.label;
+      btnFog.classList.toggle('active', fogPresetIdx === 1);
+    }
+  };
+  if (btnFog) btnFog.addEventListener('click', () => applyFogPreset(fogPresetIdx + 1));
+
+  if (btnTour) btnTour.addEventListener('click', () => controller.setTourActive(!controller.tourActive));
+  if (btnMode) btnMode.addEventListener('click', () => controller.setFlyMode(!controller.flyMode));
+  if (btnLock) btnLock.addEventListener('click', () => controller.togglePointerLock());
+  if (btnRecover) btnRecover.addEventListener('click', () => controller.recoverToSafeGround());
+  if (btnViewsToggle) {
+    btnViewsToggle.addEventListener('click', () => {
+      const open = document.body.classList.toggle('views-open');
+      btnViewsToggle.classList.toggle('active', open);
+    });
+  }
+  const setHelpOpen = (open) => {
+    if (!helpPanel) return;
+    helpPanel.hidden = !open;
+    if (btnHelp) btnHelp.classList.toggle('active', open);
+  };
+  if (btnHelp) btnHelp.addEventListener('click', () => setHelpOpen(helpPanel ? helpPanel.hidden : false));
+  if (btnHelpClose) btnHelpClose.addEventListener('click', () => setHelpOpen(false));
+  if (helpPanel) {
+    helpPanel.addEventListener('click', (e) => {
+      if (e.target === helpPanel) setHelpOpen(false);
+    });
+  }
+  window.addEventListener('keydown', (e) => {
+    if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+      setHelpOpen(helpPanel ? helpPanel.hidden : false);
+    } else if (e.code === 'Escape' && helpPanel && !helpPanel.hidden) {
+      setHelpOpen(false);
+    }
+  });
+
+  if (btnQuality) {
+    btnQuality.addEventListener('click', () => {
+      ultraQuality = !ultraQuality;
+      post.setQuality(ultraQuality);
+      updateHudButtons();
+    });
+  }
+  if (btnHudToggle) btnHudToggle.addEventListener('click', () => document.body.classList.add('ui-collapsed'));
+  if (btnHudRestore) btnHudRestore.addEventListener('click', () => document.body.classList.remove('ui-collapsed'));
+
+  updateHudButtons();
+
+  window.addEventListener('resize', () => {
+    const isMob = syncMobileLayoutClass();
+    const asp = window.innerWidth / Math.max(1, window.innerHeight);
+    camera.aspect = asp;
+    camera.fov = computeAdaptiveFov(asp);
+    camera.updateProjectionMatrix();
+    const dprCap = resolveMaxDpr(isMob);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    post.resize(window.innerWidth, window.innerHeight);
+  });
+
+  // Expose deterministic inspection & walkthrough capture API
+  let manualTime = null;
+  function renderFrame(dt, forceAllMirrors = false) {
+    if (manualTime !== null) {
+      sharedUniforms.uTime.value = manualTime;
+    } else {
+      sharedUniforms.uTime.value += dt;
+    }
+    post.gradePass.uniforms.uTime.value = sharedUniforms.uTime.value;
+    skyDome.position.copy(camera.position);
+    const shadowUpdated = lighting.updateShadowAnchor(camera.position);
+    if (shadowUpdated) {
+      renderer.shadowMap.needsUpdate = true;
+    }
+    if (activePerfProfile && typeof activePerfProfile.horizonMinCamY === 'number') {
+      world.horizonExtGroup.visible = camera.position.y >= activePerfProfile.horizonMinCamY;
+    }
+    world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
+    post.composer.render();
+  }
+
+  let rafPaused = false;
+
+  window.__silverPalace = {
+    ready: true,
+    perfProfile: activePerfProfile ? `c66_${activePerfProfile.id}` : 'c66_default',
+    bootTimings,
+    stats: world.stats,
+    presets: CAMERA_PRESETS,
+    getPostSizes: () => ({
+      dpr: renderer.getPixelRatio(),
+      canvas: [canvas.width, canvas.height],
+      sceneRT: [post.sceneRT.width, post.sceneRT.height],
+      gtaoRT: post.gtaoPass?.gtaoRenderTarget ? [post.gtaoPass.gtaoRenderTarget.width, post.gtaoPass.gtaoRenderTarget.height] : null,
+      gtaoPdRT: post.gtaoPass?.pdRenderTarget ? [post.gtaoPass.pdRenderTarget.width, post.gtaoPass.pdRenderTarget.height] : null,
+      bloomBrightRT: post.bloomPass?.renderTargetBright ? [post.bloomPass.renderTargetBright.width, post.bloomPass.renderTargetBright.height] : null,
+      cloudRT: post.cloudPass?.cloudRT ? [post.cloudPass.cloudRT.width, post.cloudPass.cloudRT.height] : null
+    }),
+    setLoopPaused: (paused) => {
+      rafPaused = Boolean(paused);
+    },
+    stepBenchmarkFrame: (dt = 0.016, { forceAllMirrors = false, yawDelta = 0, forwardDist = 0 } = {}) => {
+      if (yawDelta !== 0) {
+        controller.yaw += yawDelta;
+        camera.rotation.order = 'YXZ';
+        camera.rotation.y = controller.yaw;
+        camera.rotation.x = controller.pitch;
+      }
+      if (forwardDist !== 0) {
+        const fwd = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation);
+        fwd.y = 0;
+        if (fwd.lengthSq() > 1e-6) {
+          fwd.normalize();
+          camera.position.addScaledVector(fwd, forwardDist);
+        }
+      }
+      renderFrame(dt, forceAllMirrors);
+    },
+    getShaderStats: () => ({
+      programs: renderer.info.programs ? renderer.info.programs.length : 0,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures
+    }),
+    setView: (id) => {
+      controller.jumpToPreset(id, true);
+      post.taaPass.reset();
+      renderFrame(0.016, true);
+    },
+    setPose: (pos, lookAt, fly = true) => {
+      controller.setPose(pos, lookAt, fly);
+      post.taaPass.reset();
+      renderFrame(0.016, true);
+    },
+    setTourAt: (t, simTime = null) => {
+      rafPaused = true;
+      controller.tourActive = false;
+      if (simTime !== null) manualTime = simTime;
+      controller.setTourProgress(t);
+      renderFrame(0.016, true);
+    },
+    setUiVisible: (visible) => {
+      document.body.classList.toggle('ui-collapsed', !visible);
+    },
+    setTaaEnabled: (enabled) => {
+      post.taaPass.enabled = Boolean(enabled);
+      post.taaPass.reset();
+    },
+    getPosition: () => [camera.position.x, camera.position.y, camera.position.z],
+    getControlState: () => controller.getControlState(),
+    recoverToSafeGround: () => controller.recoverToSafeGround(),
+    getWalkableMetrics: () => ({ ...world.stats.walkableMetrics }),
+    auditWalkPath: (waypoints, startFootY = null) => {
+      // Strictly verifies physical ground/stair/bridge continuity at 0.35m step resolution (ZERO air-walking!)
+      let footY = startFootY;
+      if (footY === null) {
+        footY = world.walk.sampleFloorY(waypoints[0][0], waypoints[0][1], 999);
+        if (footY === null) return { ok: false, reason: 'NO_START_FLOOR', at: waypoints[0] };
+      }
+      let totalMeters = 0;
+      let minY = footY;
+      let maxY = footY;
+      const tmpPos = new THREE.Vector3(waypoints[0][0], footY + 2.05, waypoints[0][1]);
+      for (let i = 0; i < waypoints.length - 1; i++) {
+        const [x0, z0] = waypoints[i];
+        const [x1, z1] = waypoints[i + 1];
+        const segDist = Math.hypot(x1 - x0, z1 - z0);
+        const steps = Math.max(1, Math.ceil(segDist / 0.35));
+        for (let s = 1; s <= steps; s++) {
+          const t = s / steps;
+          const tx = x0 + (x1 - x0) * t;
+          const tz = z0 + (z1 - z0) * t;
+          tmpPos.set(tx, footY + 2.05, tz);
+          const beforeX = tmpPos.x;
+          const beforeZ = tmpPos.z;
+          world.walk.resolveObstacles(tmpPos, footY, 0.48);
+          const pushed = Math.hypot(tmpPos.x - beforeX, tmpPos.z - beforeZ);
+          if (pushed > 0.35) {
+            return { ok: false, reason: 'OBSTACLE_BLOCK', seg: i, at: [+tx.toFixed(2), +footY.toFixed(2), +tz.toFixed(2)], pushed: +pushed.toFixed(2) };
+          }
+          const ny = world.walk.sampleFloorY(tmpPos.x, tmpPos.z, footY);
+          if (ny === null) {
+            return { ok: false, reason: 'AIR_GAP', seg: i, at: [+tx.toFixed(2), +footY.toFixed(2), +tz.toFixed(2)] };
+          }
+          if (Math.abs(ny - footY) > 1.8) {
+            return { ok: false, reason: 'CLIFF_DROP_OR_STEP', seg: i, fromY: +footY.toFixed(2), toY: +ny.toFixed(2), at: [+tx.toFixed(2), +tz.toFixed(2)] };
+          }
+          footY = ny;
+          if (footY < minY) minY = footY;
+          if (footY > maxY) maxY = footY;
+        }
+        totalMeters += segDist;
+      }
+      return { ok: true, totalMeters: +totalMeters.toFixed(1), minY: +minY.toFixed(2), maxY: +maxY.toFixed(2), endY: +footY.toFixed(2) };
+    },
+    getRenderInfo: () => ({
+      calls: post.sceneStats.calls || renderer.info.render.calls,
+      triangles: post.sceneStats.triangles || renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures
+    }),
+    getSceneProfile: () => {
+      const items = [];
+      let totalWorldTris = 0;
+      let totalMidTris = 0;
+      let totalDistantTris = 0;
+      let totalHorizonTris = 0;
+      const tally = (root, bucket) => {
+        root.traverse((obj) => {
+          if (!obj.isMesh || !obj.geometry) return;
+          const idx = obj.geometry.index;
+          const baseTris = idx ? idx.count / 3 : (obj.geometry.attributes.position?.count || 0) / 3;
+          const count = obj.isInstancedMesh ? obj.count : 1;
+          const tris = Math.round(baseTris * count);
+          if (bucket === 'world') totalWorldTris += tris;
+          else if (bucket === 'mid') totalMidTris += tris;
+          else if (bucket === 'distant') totalDistantTris += tris;
+          else totalHorizonTris += tris;
+          items.push({ bucket, count, baseTris: Math.round(baseTris), tris, castShadow: obj.castShadow });
+        });
+      };
+      tally(world.worldGroup, 'world');
+      tally(world.midRingGroup, 'mid');
+      tally(world.distantRealmGroup, 'distant');
+      tally(world.horizonExtGroup, 'horizon');
+      items.sort((a, b) => b.tris - a.tris);
+      return {
+        totalWorldTris,
+        totalMidTris,
+        totalDistantTris,
+        totalHorizonTris,
+        activeMirrors: world.mirrorSystem.telemetry.activePlanarGroups,
+        mirrorTelemetry: { ...world.mirrorSystem.telemetry },
+        top12: items.slice(0, 12)
+      };
+    },
+    getMirrorTelemetry: () => ({ ...world.mirrorSystem.telemetry }),
+    getMirrorDebug: () => world.mirrorSystem.planeGroups
+      .filter((g) => g.visibleThisFrame)
+      .sort((a, b) => a.lastScore - b.lastScore)
+      .slice(0, 22)
+      .map((g, idx) => ({
+        rank: idx,
+        id: g.id,
+        pos: g.anchorPos.toArray().map((v) => +v.toFixed(1)),
+        n: g.normal.toArray().map((v) => +v.toFixed(2)),
+        panels: g.panels.length,
+        minDist: +g.minDist.toFixed(1),
+        score: +g.lastScore.toFixed(4),
+        slot: g.assignedSlot ? `${g.assignedSlot.id}(${g.assignedSlot.size},f${g.assignedSlot.lastRenderedFrame})` : 'FALLBACK',
+        mVis: g.mirrorMesh?.visible ?? false,
+        fVis: g.panels[0]?.fallbackVisible ?? false
+      })),
+    setDebugFlags: ({ gtao, bloom, mirrors, distant, mid, shadows, horizon, clouds } = {}) => {
+      if (typeof gtao === 'boolean') post.gtaoPass.enabled = gtao;
+      if (typeof bloom === 'boolean') post.bloomPass.enabled = bloom;
+      if (typeof distant === 'boolean') world.distantRealmGroup.visible = distant;
+      if (typeof mid === 'boolean') world.midRingGroup.visible = mid;
+      if (typeof horizon === 'boolean') world.horizonExtGroup.visible = horizon;
+      if (typeof clouds === 'boolean' && post.cloudPass) post.cloudPass.enabled = clouds;
+      if (typeof shadows === 'boolean') renderer.shadowMap.enabled = shadows;
+      if (typeof mirrors === 'boolean') {
+        world.mirrorSystem.forceHideAll = !mirrors;
+      }
+    },
+    auditTourSpline: (samples = 290) => {
+      const issues = [];
+      const p = new THREE.Vector3();
+      for (let i = 0; i <= samples; i++) {
+        const t = i / samples;
+        controller.tourPosCurve.getPointAt(t, p);
+        const floorY = world.walk.sampleFloorY(p.x, p.z, p.y + 4.0);
+        if (floorY !== null && p.y < floorY + 1.25) {
+          issues.push({ type: 'LOW_FLOOR', sec: +(t * controller.tourDuration).toFixed(2), pos: [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1)], floorY: +floorY.toFixed(1) });
+        }
+        const bx = p.x;
+        const bz = p.z;
+        world.walk.resolveObstacles(p, p.y - 1.6, 0.9);
+        const push = Math.hypot(p.x - bx, p.z - bz);
+        if (push > 0.05) {
+          issues.push({ type: 'OBSTACLE_CLIP', sec: +(t * controller.tourDuration).toFixed(2), pos: [+bx.toFixed(1), +p.y.toFixed(1), +bz.toFixed(1)], push: +push.toFixed(2) });
+        }
+      }
+      return { samples, issueCount: issues.length, issues: issues.slice(0, 20) };
+    }
+  };
+
+  // Optional preset query param
+  const initialView = params.get('view');
+  if (initialView) {
+    controller.jumpToPreset(initialView, true);
+  }
+
+  // First warm render before fading loading overlay
+  renderFrame(0.016);
+  markStage('firstRenderAndCompileMs');
+  bootTimings.totalBootMs = +(performance.now() - tBoot0).toFixed(1);
+  setProgress(1.0, '银阙天宫境 · 就绪');
+  overlay.classList.add('fade-out');
+  hud.classList.remove('hud-hidden');
+  setTimeout(() => overlay.remove(), 800);
+
+  let prev = performance.now();
+  let hudTick = 0;
+  let smoothFps = 55;
+  function animate(now) {
+    requestAnimationFrame(animate);
+    if (rafPaused) {
+      prev = now;
+      return;
+    }
+    const rawMs = Math.max(1, now - prev);
+    const dt = Math.min(rawMs * 0.001, 0.08);
+    prev = now;
+    smoothFps = smoothFps * 0.90 + (1000 / rawMs) * 0.10;
+
+    controller.update(dt);
+    renderFrame(dt);
+
+    hudTick++;
+    if (hudTick % 6 === 0 && coordsEl) {
+      const p = camera.position;
+      coordsEl.textContent = `X ${p.x.toFixed(0)} · Y ${p.y.toFixed(1)} · Z ${p.z.toFixed(0)} | ${
+        controller.tourActive ? '连续漫游' : controller.flyMode ? '自由飞行' : '步行'
+      } · ${Math.round(smoothFps)} FPS`;
+    }
+  }
+  requestAnimationFrame(animate);
+}
+
+boot().catch((err) => {
+  console.error('Silver Palace boot error:', err);
+  if (statusEl) statusEl.textContent = `初始化失败: ${err.message}`;
+});

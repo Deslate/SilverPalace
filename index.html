@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2328323e'/%3E%3Cpath d='M10 34 L32 14 L54 34 M18 34 V50 M46 34 V50 M14 50 H50' stroke='%23e6ecf2' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"
+    />
+    <title>银阙万重境 · Silver Filigree Imperial Realm</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <canvas id="scene-canvas"></canvas>
+
+    <div id="loading-overlay">
+      <div class="loading-card">
+        <div class="loading-title">银 阙 万 重 境</div>
+        <div class="loading-sub">SILVER FILIGREE CELESTIAL PALACE</div>
+        <div class="loading-bar-track"><div id="loading-bar-fill"></div></div>
+        <div id="loading-status">正在锻造银丝构件与环境光照…</div>
+      </div>
+    </div>
+
+    <div id="pointer-lock-reticle" aria-hidden="true"></div>
+    <div id="pointer-lock-hint" aria-hidden="true">视角已锁定 · 移动鼠标环顾 · 按 ESC 解锁</div>
+
+    <div id="hud" class="hud-hidden">
+      <div class="hud-top-left">
+        <div class="brand">银阙万重境</div>
+        <div class="coords" id="hud-coords">X 0 · Y 6.1 · Z 194 | 步行</div>
+      </div>
+
+      <div class="hud-top-right">
+        <button id="btn-lock" class="hud-btn pc-only" title="锁定鼠标自由环顾 (L / 双击画面)">锁定视角</button>
+        <button id="btn-views-toggle" class="hud-btn mobile-only" title="展开/收起景点传送列表">景点</button>
+        <button id="btn-mode" class="hud-btn" title="切换步行 / 自由飞行 (F)">自由飞行</button>
+        <button id="btn-recover" class="hud-btn" title="回到最近安全步行台基 (R)">回安全点</button>
+        <button id="btn-tour" class="hud-btn" title="连续自动漫游">自动漫游</button>
+        <button id="btn-fog" class="hud-btn desktop-extra" title="切换殿间距离雾气浓度">仙雾·标准</button>
+        <button id="btn-quality" class="hud-btn desktop-extra" title="切换渲染画质">极清光影</button>
+        <button id="btn-help" class="hud-btn" title="操作说明 (?)">操作</button>
+        <button id="btn-hud-toggle" class="hud-btn desktop-extra" title="隐藏界面 (H)">隐藏 UI</button>
+      </div>
+
+      <div id="help-panel" class="help-panel" hidden>
+        <div class="help-card">
+          <div class="help-head">
+            <span>自由探索操作指南</span>
+            <button id="btn-help-close" class="help-close" aria-label="关闭">✕</button>
+          </div>
+          <div class="help-section">
+            <div class="help-title">电脑端（PC 键鼠）</div>
+            <ul>
+              <li><b>WASD / 方向键</b>：前后左右步行移动（按住 <b>Shift</b> 疾行）</li>
+              <li><b>鼠标拖拽</b>：按住左键上下左右环顾四周</li>
+              <li><b>锁定视角（L / 双击画面）</b>：FPS 鼠标自由环顾，按 <b>ESC</b> 退出</li>
+              <li><b>F</b>：切换步行 / 自由飞行（飞行时 <b>E / Space</b> 上升、<b>Q / C</b> 下降）</li>
+              <li><b>R</b>：回到最近安全步行台基 · <b>H</b>：隐藏/显示界面</li>
+            </ul>
+          </div>
+          <div class="help-section">
+            <div class="help-title">手机竖屏（双指触控）</div>
+            <ul>
+              <li><b>底部中心摇杆</b>：360° 前后左右移动（推幅决定步速）</li>
+              <li><b>摇杆圈外任意画面拖动</b>：左右转向 / 上下俯仰视角</li>
+              <li><b>双指同时操作</b>：一指控制底部摇杆行走，另一指在圈外拖动转向</li>
+              <li><b>景点按钮</b>：点击顶部「景点」可快速传送至各可步行宫苑与廊桥</li>
+            </ul>
+          </div>
+          <div class="help-note">
+            说明：核心 18 个宫苑分区、廊桥与阶梯支持第一人称步行探索；外围远山宫阙与四向镜界为视觉远景（飞行模式可高空远眺，步行模式受边缘防跌保护）。
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-bottom" id="hud-bottom">
+        <div class="view-strip" id="view-strip"></div>
+        <div class="help-line pc-only">
+          WASD/方向键步行 · Shift 加速 · 拖拽或「锁定视角(L)」自由环顾 · R 回安全点 · F 飞行 · H 隐藏
+        </div>
+      </div>
+
+      <!-- Mobile Portrait Bottom-Center Virtual Movement Joystick -->
+      <div id="mobile-touch-hint" class="mobile-touch-hint" aria-hidden="true">
+        底部摇杆移动 · 圈外拖动环顾四周
+      </div>
+      <div id="mobile-joystick" class="mobile-joystick" role="application" aria-label="移动摇杆">
+        <div class="joy-ring">
+          <span class="joy-arrow joy-n" aria-hidden="true"></span>
+          <span class="joy-arrow joy-s" aria-hidden="true"></span>
+          <span class="joy-arrow joy-w" aria-hidden="true"></span>
+          <span class="joy-arrow joy-e" aria-hidden="true"></span>
+          <div id="joy-knob" class="joy-knob"></div>
+        </div>
+      </div>
+    </div>
+
+    <button id="btn-hud-restore" class="hud-restore" title="显示界面 (H)">显示 UI</button>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

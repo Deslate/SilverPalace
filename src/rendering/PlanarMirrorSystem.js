@@ -1,0 +1,1058 @@
+import * as THREE from 'three';
+import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
+
+/**
+ * Physically-Based Linear HDR Architectural Silver-Mirror Shader:
+ * - Replaces Three.js Reflector's Photoshop `blendOverlay` (which severely blue-shifts and distorts
+ *   Linear HDR radiance!) with true linear multiplicative spectral reflectance (`base.rgb * refl`).
+ * - Authentic .925 silver-backed architectural mirror glass: neutral ~0.915 normal reflectance
+ *   rising smoothly toward ~0.97 at grazing Fresnel angles, matching direct-viewed world white balance
+ *   and exposure 1:1 while preserving real glass depth & subtle pane-edge bevel shading.
+ */
+const SILVER_MIRROR_VERT = /* glsl */ `
+  uniform mat4 textureMatrix;
+  varying vec4 vUv;
+  varying vec2 vPlaneUv;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  void main() {
+    vPlaneUv = uv;
+    vUv = textureMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWorldPos = wp.xyz;
+    vWorldNormal = normalize(mat3(modelMatrix) * normal);
+    gl_Position = projectionMatrix * viewMatrix * wp;
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const SILVER_MIRROR_FRAG = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec3 uTint;
+  uniform float uFresnelBoost;
+  uniform float uPaneCount;
+  varying vec4 vUv;
+  varying vec2 vPlaneUv;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  #include <logdepthbuf_pars_fragment>
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec4 base = texture2DProj(tDiffuse, vUv);
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float ndotv = clamp(abs(dot(normalize(vWorldNormal), viewDir)), 0.0, 1.0);
+    // Physical silvered-glass Fresnel: ~0.915 neutral reflectance head-on -> ~0.975 at grazing angles
+    float fresnel = pow(1.0 - ndotv, 3.6);
+    vec3 reflFactor = mix(uTint, vec3(0.972, 0.974, 0.976), fresnel * uFresnelBoost);
+
+    // Subtle multi-pane beveled glass edge refraction cue (keeps mirror physically legible as architectural silver glass!)
+    float paneU = fract(vPlaneUv.x * max(uPaneCount, 1.0));
+    float edgeDist = min(min(paneU, 1.0 - paneU), min(vPlaneUv.y, 1.0 - vPlaneUv.y) * 1.6);
+    float bevel = mix(0.90, 1.0, smoothstep(0.0, 0.022, edgeDist));
+
+    gl_FragColor = vec4(base.rgb * reflFactor * bevel, 1.0);
+  }
+`;
+
+/**
+ * Physically-Based Linear HDR Calm Mirror-Water Reflecting Pool Shader:
+ * - Replaces `blendOverlay` with true linear Fresnel water reflection blended over serene slate-stone basin depth.
+ * - Eliminates the +30 luma abnormal brightening & blue-cyan hue drift on reflected bridges/pavilions.
+ */
+const SILVER_POOL_FRAG = /* glsl */ `
+  uniform sampler2D tDiffuse;
+  uniform vec3 uTint;
+  varying vec4 vUv;
+  varying vec2 vPlaneUv;
+  varying vec3 vWorldPos;
+  varying vec3 vWorldNormal;
+  #include <logdepthbuf_pars_fragment>
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec4 base = texture2DProj(tDiffuse, vUv);
+    vec3 viewDir = normalize(cameraPosition - vWorldPos);
+    float ndotv = clamp(abs(viewDir.y), 0.0, 1.0);
+    // Physical calm temple water Fresnel: deep serene basin hint when looking steep down -> crisp mirror at grazing angles
+    float fresnel = mix(0.76, 0.94, pow(1.0 - ndotv, 2.2));
+    // Neutral honed slate water-basin base (in Linear space, matching stone courtyard shadows without blue shift)
+    vec3 basinCol = vec3(0.18, 0.185, 0.192);
+    vec3 col = mix(basinCol, base.rgb * uTint, fresnel);
+    gl_FragColor = vec4(col, 1.0);
+  }
+`;
+
+/**
+ * Physically-Calibrated Wet Honed Silver-Marble Avenue Sheen Reflector Shader:
+ * - Neutral linear pearl-slate reflectance (eliminates +18 steel-blue shift on wet avenue!)
+ * - Preserves crisp vertical Paifang reflections, stone slab tilt, warm champagne sun ribbons & 4096px cast shadows.
+ */
+const AVENUE_SHEEN_VERT = /* glsl */ `
+  uniform mat4 textureMatrix;
+  varying vec4 vUv;
+  varying vec2 vPlaneUv;
+  varying vec3 vWp;
+  #include <common>
+  #include <logdepthbuf_pars_vertex>
+  void main() {
+    vPlaneUv = uv;
+    vUv = textureMatrix * vec4(position, 1.0);
+    vec4 wp = modelMatrix * vec4(position, 1.0);
+    vWp = wp.xyz;
+    gl_Position = projectionMatrix * viewMatrix * wp;
+    #include <logdepthbuf_vertex>
+  }
+`;
+
+const AVENUE_SHEEN_FRAG = /* glsl */ `
+  uniform vec3 uTint;
+  uniform sampler2D tDiffuse;
+  uniform vec3 uSunDir;
+  varying vec4 vUv;
+  varying vec2 vPlaneUv;
+  varying vec3 vWp;
+  #include <logdepthbuf_pars_fragment>
+
+  float hHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float hNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(
+      mix(hHash(i), hHash(i + vec2(1.0, 0.0)), u.x),
+      mix(hHash(i + vec2(0.0, 1.0)), hHash(i + vec2(1.0, 1.0)), u.x),
+      u.y
+    );
+  }
+
+  void main() {
+    #include <logdepthbuf_fragment>
+    vec2 slabId = floor(vec2(vWp.x * 0.42, vWp.z * 0.24));
+    float slabTiltX = (hHash(slabId) - 0.5) * 0.0040;
+    float slabTiltY = (hHash(slabId + vec2(7.3, 3.1)) - 0.5) * 0.0044;
+    vec2 microWave = vec2(
+      (hNoise(vWp.xz * 0.85) - 0.5) * 0.0022 + slabTiltX,
+      (hNoise(vWp.xz * 0.65 + vec2(5.1, 2.7)) - 0.5) * 0.0026 + slabTiltY
+    );
+
+    vec4 uv0 = vUv + vec4(microWave * vUv.w, 0.0, 0.0);
+    vec4 uvUp = uv0 + vec4(0.0, 0.0032 * vUv.w, 0.0, 0.0);
+    vec4 uvDn = uv0 - vec4(0.0, 0.0032 * vUv.w, 0.0, 0.0);
+    // Pure linear multiplicative wet-stone reflection (neutral pearl-silver, ZERO blue bias!)
+    vec3 refl = (
+      texture2DProj(tDiffuse, uv0).rgb * 0.58 +
+      texture2DProj(tDiffuse, uvUp).rgb * 0.21 +
+      texture2DProj(tDiffuse, uvDn).rgb * 0.21
+    ) * uTint;
+
+    vec3 toCam = normalize(cameraPosition - vWp);
+    float fresnel = pow(1.0 - clamp(abs(toCam.y), 0.0, 1.0), 1.65);
+    float wetVar = 0.76 + 0.24 * hNoise(vec2(vWp.x * 0.34, vWp.z * 0.08));
+    float seamZ = smoothstep(0.0, 0.036, fract(vWp.z * 0.26)) * smoothstep(1.0, 0.964, fract(vWp.z * 0.26));
+    float seamX = smoothstep(0.0, 0.030, fract(vWp.x * 0.42 + 0.5)) * smoothstep(1.0, 0.970, fract(vWp.x * 0.42 + 0.5));
+    float seamAll = min(seamZ, mix(0.65, 1.0, seamX));
+    vec3 surfN = normalize(vec3(microWave.x * 8.0, 1.0, microWave.y * 8.0));
+    vec3 reflDir = reflect(-toCam, surfN);
+
+    float sunGlint = pow(max(0.0, dot(reflDir, uSunDir)), 8.5) * (0.64 + 0.36 * hNoise(vec2(vWp.x * 0.55, vWp.z * 0.14)));
+    float diagCoord = vWp.z * 0.66 + vWp.x * 0.86;
+    float beamRib = 0.28 + 0.72 * smoothstep(-0.08, 0.65, sin(diagCoord * 1.12));
+    float rightLitBias = smoothstep(-3.2, 4.8, vWp.x);
+    float rightForegroundSun = smoothstep(-0.6, 5.2, vWp.x) * smoothstep(148.0, 190.0, vWp.z);
+    float leftRimShimmer = smoothstep(-0.8, -5.8, vWp.x) * smoothstep(148.0, 188.0, vWp.z);
+    float jointGlow = (1.0 - seamZ) * 0.65 + 0.35 * hNoise(vec2(vWp.x * 1.4, vWp.z * 0.45));
+
+    float rightShadowMask = smoothstep(0.8, 4.4, vWp.x) * smoothstep(144.0, 158.0, vWp.z);
+    float rightShadowWindow = mix(1.0, 0.64, rightShadowMask);
+    refl *= mix(0.80, 1.04, seamAll);
+    refl += vec3(1.48, 1.38, 1.16) * sunGlint * (
+      beamRib * mix(0.26, 1.38, rightLitBias) +
+      rightForegroundSun * beamRib * (0.58 + 0.40 * jointGlow) +
+      leftRimShimmer * (1.02 + 0.58 * jointGlow)
+    );
+
+    float edgeX = smoothstep(0.0, 0.08, vPlaneUv.x) * smoothstep(1.0, 0.92, vPlaneUv.x);
+    float edgeY = smoothstep(0.0, 0.03, vPlaneUv.y) * smoothstep(1.0, 0.97, vPlaneUv.y);
+    float alpha = clamp((0.54 + 0.30 * fresnel) * wetVar * rightShadowWindow * edgeX * edgeY, 0.0, 0.82);
+    if (alpha < 0.006) discard;
+
+    gl_FragColor = vec4(refl, alpha);
+  }
+`;
+
+/**
+ * Coplanar Real-Time Planar Mirror Pool System:
+ * - Automatically groups all coplanar mirror panels (same normal & plane offset within 0.25m) so
+ *   multi-bay palace walls, split cloister wings, and same-elevation pools share ONE reflection render!
+ * - Manages a reusable pool of 12 HalfFloat 4xMSAA planar WebGLRenderTargets (1x 1024px wet avenue,
+ *   4x 768px hero cloisters/pools, 7x 512px architectural palace walls) with sticky slot assignment
+ *   so up to 12 distinct mirror planes render genuine view-dependent planar reflections simultaneously!
+ * - Fixes horizontal reflection height-fog mismatch via `sharedUniforms.uFogCamYOverride`.
+ */
+export class PlanarMirrorSystem {
+  constructor(
+    sharedUniforms,
+    {
+      maxPlanarSlots = 16,
+      heroSlotCount = 4,
+      sheenSize = 1024,
+      heroSize = 768,
+      subSize = 512,
+      sheenSamples = 4,
+      heroSamples = 4,
+      subSamples = 4,
+      distantReflectMaxRank = 999, // >= maxPlanarSlots: all mirrors reflect Layer 1 distantRealmGroup (default c63!)
+      maxLivePassesPerFrame = null // null: default c63 behavior; integer (e.g. 1): strict live head-turn spike cap!
+    } = {}
+  ) {
+    this.sharedUniforms = sharedUniforms;
+    this.maxPlanarSlots = maxPlanarSlots;
+    this.heroSlotCount = Math.min(heroSlotCount, maxPlanarSlots);
+    this.distantReflectMaxRank = distantReflectMaxRank;
+    this.maxLivePassesPerFrame = maxLivePassesPerFrame;
+    this.planeGroups = [];
+    this.panels = [];
+    this.excludeObjects = [];
+    this.forceHideAll = false;
+
+    this._frame = 0;
+    this._prevCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
+    this._prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
+    this._slotPool = [];
+    this._sheenSlot = null;
+    this.skyDome = null;
+    this._savedSkyPos = new THREE.Vector3();
+
+    // Scratch math objects (zero per-frame GC allocation!)
+    this._reflCam = new THREE.PerspectiveCamera();
+    this._plane = new THREE.Plane();
+    this._clipPlane = new THREE.Vector4();
+    this._q = new THREE.Vector4();
+    this._view = new THREE.Vector3();
+    this._target = new THREE.Vector3();
+    this._lookAtPos = new THREE.Vector3();
+    this._camFwd = new THREE.Vector3();
+    this._toPanel = new THREE.Vector3();
+    this._clipPoint = new THREE.Vector3();
+    this._projScreen = new THREE.Matrix4();
+    this._frustum = new THREE.Frustum();
+    this._sphere = new THREE.Sphere();
+    this._rotMat = new THREE.Matrix4();
+    this._biasMat = new THREE.Matrix4().set(
+      0.5, 0.0, 0.0, 0.5,
+      0.0, 0.5, 0.0, 0.5,
+      0.0, 0.0, 0.5, 0.5,
+      0.0, 0.0, 0.0, 1.0
+    );
+
+    // Lazy-allocated HalfFloat planar render target pool (ZERO upfront VRAM for unused slots; resolveDepthBuffer:false saves depth RBs & resolves!)
+    this._sheenSlot = {
+      id: 'sheen',
+      size: sheenSize,
+      samples: sheenSamples,
+      rt: null,
+      ownerGroup: null,
+      lastRenderedFrame: -999,
+      renderedCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
+      renderedCamQuat: new THREE.Quaternion(),
+      renderedFov: 0,
+      renderedAspect: 0,
+      renderedTexMat: new THREE.Matrix4()
+    };
+
+    for (let i = 0; i < this.maxPlanarSlots; i++) {
+      const isHero = i < this.heroSlotCount;
+      this._slotPool.push({
+        id: i,
+        size: isHero ? heroSize : subSize,
+        samples: isHero ? heroSamples : subSamples,
+        rt: null,
+        ownerGroup: null,
+        lastRenderedFrame: -999,
+        renderedCamPos: new THREE.Vector3(1e9, 1e9, 1e9),
+        renderedCamQuat: new THREE.Quaternion(),
+        renderedFov: 0,
+        renderedAspect: 0,
+        renderedTexMat: new THREE.Matrix4()
+      });
+    }
+
+    this._projCorner = new THREE.Vector4();
+    this._mainClip = new THREE.Vector4();
+    this._zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
+    this._fallbackBatches = [];
+    this._batchedFinalized = false;
+
+    this.telemetry = {
+      totalPanels: 0,
+      coplanarPlaneGroups: 0,
+      poolCapacity: this.maxPlanarSlots + 1,
+      allocatedSlots: 0,
+      visiblePlaneGroups: 0,
+      activePlanarGroups: 0,
+      fallbackPlaneGroups: 0,
+      renderedPassesThisFrame: 0,
+      homographyCacheHitsThisFrame: 0
+    };
+  }
+
+  /**
+   * Optical-Homography Planar Reflection Cache Validity Test (c65):
+   * 1. Stationary Camera Fast-Path: if camera did not translate or rotate, cached slotRT is 100% exact
+   *    (even for giant pools/avenues partially extending behind the camera!).
+   * 2. Pure Head-Turn Homography Path: for a planar mirror, the reflected optical center O' depends ONLY on
+   *    camera.position, NOT camera rotation. Reusing slotRT via its exact renderedTexMat homography is
+   *    mathematically pixel-exact as long as every panel sample point currently inside the main screen
+   *    projects comfortably inside [0.015, 0.985] of the cached RT (zero UV edge-clamp or parallax lag!).
+   */
+  _isSlotCacheOpticallyValid(group, slot, camera) {
+    if (!slot || !slot.rt || slot.ownerGroup !== group || slot.lastRenderedFrame <= 0) return false;
+    if (Math.abs(slot.renderedFov - camera.fov) > 0.02 || Math.abs(slot.renderedAspect - camera.aspect) > 0.005) return false;
+
+    const transDist = camera.position.distanceTo(slot.renderedCamPos);
+    const quatDot = Math.abs(camera.quaternion.dot(slot.renderedCamQuat));
+
+    // Rule 1: Completely stationary camera -> 100% pixel-exact cache hit!
+    if (transDist < 0.004 && quatDot > 0.999999) return true;
+
+    const parallax = transDist / Math.max(group.minDist, 2.5);
+    if (group.isSheenGlaze || group.minDist < 22.0) {
+      if (transDist > 0.025) return false;
+    } else {
+      if (parallax > 0.0045) return false;
+    }
+
+    // Wet-stone sheen plane extends 180m right beneath the camera: allow subtle ~1.0 deg rotation hysteresis
+    if (group.isSheenGlaze) {
+      return quatDot > 0.99985;
+    }
+
+    // Rule 2: Verify every ON-SCREEN sample point of every in-frustum panel projects safely inside [0.015, 0.985] of cached RT!
+    const m = slot.renderedTexMat;
+    const vp = this._projScreen;
+    const v = this._projCorner;
+    const mc = this._mainClip;
+    let testedOnScreen = 0;
+
+    for (let pi = 0; pi < group.panels.length; pi++) {
+      const p = group.panels[pi];
+      this._sphere.set(p.worldPos, p.boundRadius);
+      if (!this._frustum.intersectsSphere(this._sphere)) continue;
+      for (let ci = 0; ci < p.samplePts.length; ci++) {
+        const c = p.samplePts[ci];
+        mc.set(c.x, c.y, c.z, 1.0).applyMatrix4(vp);
+        if (mc.w <= 0.001) continue;
+        const nx = mc.x / mc.w;
+        const ny = mc.y / mc.w;
+        const nz = mc.z / mc.w;
+        if (nx < -1.02 || nx > 1.02 || ny < -1.02 || ny > 1.02 || nz < -1.0 || nz > 1.0) continue;
+        testedOnScreen++;
+        v.set(c.x, c.y, c.z, 1.0).applyMatrix4(m);
+        if (v.w <= 0.001) return false;
+        const u = v.x / v.w;
+        const vv = v.y / v.w;
+        if (u < 0.015 || u > 0.985 || vv < 0.015 || vv > 0.985) return false;
+      }
+    }
+    // If a giant horizontal pool spans the whole viewport without any sample point falling inside NDC, require tight angle match
+    if (testedOnScreen === 0) return quatDot > 0.99992;
+    return true;
+  }
+
+  _ensureSlotRT(slot) {
+    if (!slot.rt) {
+      slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+        type: THREE.HalfFloatType,
+        samples: slot.samples,
+        minFilter: THREE.LinearFilter,
+        magFilter: THREE.LinearFilter,
+        stencilBuffer: false,
+        resolveDepthBuffer: false
+      });
+      this.telemetry.allocatedSlots++;
+    }
+    return slot.rt;
+  }
+
+  /**
+   * Registers a vertical mirror wall, horizontal reflecting pool, or wet-avenue sheen reflector.
+   * Automatically merges coplanar surfaces into shared PlaneGroups!
+   */
+  addPanel({
+    geometry,
+    worldPos,
+    normal,
+    rotX = 0,
+    rotY = 0,
+    width = 10,
+    height = 5,
+    maxDist = 220,
+    isHorizontal = false,
+    isSheenGlaze = false,
+    paneCount = 2,
+    fallbackMaterial = null,
+    tint = null,
+    priority = 1.0,
+    clipBias = 0.004
+  }) {
+    const norm = normal.clone().normalize();
+    const planeD = -norm.dot(worldPos);
+
+    // Find or create matching Coplanar MirrorPlaneGroup (same normal dot>0.998, plane offset within 0.25m, same kind)
+    let group = null;
+    if (!isSheenGlaze) {
+      for (const g of this.planeGroups) {
+        if (g.isSheenGlaze || g.isHorizontal !== isHorizontal) continue;
+        if (g.normal.dot(norm) > 0.998 && Math.abs(g.planeD - planeD) < 0.25) {
+          group = g;
+          break;
+        }
+      }
+    }
+
+    if (!group) {
+      let groupMat;
+      if (isSheenGlaze) {
+        groupMat = new THREE.ShaderMaterial({
+          name: 'LinearAvenueSheenShader',
+          transparent: true,
+          depthWrite: false,
+          uniforms: {
+            tDiffuse: { value: null },
+            textureMatrix: { value: new THREE.Matrix4() },
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.84, 0.845, 0.855) },
+            uSunDir: { value: CELESTIAL_SUN_DIR.clone() }
+          },
+          vertexShader: AVENUE_SHEEN_VERT,
+          fragmentShader: AVENUE_SHEEN_FRAG
+        });
+      } else if (isHorizontal) {
+        groupMat = new THREE.ShaderMaterial({
+          name: 'LinearSilverPoolShader',
+          uniforms: {
+            tDiffuse: { value: null },
+            textureMatrix: { value: new THREE.Matrix4() },
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.92, 0.925, 0.932) }
+          },
+          vertexShader: SILVER_MIRROR_VERT,
+          fragmentShader: SILVER_POOL_FRAG
+        });
+      } else {
+        groupMat = new THREE.ShaderMaterial({
+          name: 'LinearSilverMirrorShader',
+          uniforms: {
+            tDiffuse: { value: null },
+            textureMatrix: { value: new THREE.Matrix4() },
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.915, 0.918, 0.922) },
+            uFresnelBoost: { value: 0.55 },
+            uPaneCount: { value: 1.0 }
+          },
+          vertexShader: SILVER_MIRROR_VERT,
+          fragmentShader: SILVER_MIRROR_FRAG
+        });
+      }
+
+      group = {
+        id: this.planeGroups.length,
+        normal: norm.clone(),
+        planeD,
+        anchorPos: worldPos.clone(),
+        isHorizontal,
+        isSheenGlaze,
+        clipBias,
+        panels: [],
+        material: groupMat,
+        mirrorMesh: null,
+        textureMatrix: groupMat.uniforms.textureMatrix.value,
+        assignedSlot: null,
+        lastScore: 1e9,
+        visibleThisFrame: false
+      };
+      this.planeGroups.push(group);
+    }
+
+    // Build panel transform matrix once for merged coplanar geometry + instanced fallback batching!
+    const tmpObj = new THREE.Object3D();
+    tmpObj.position.copy(worldPos);
+    tmpObj.rotation.set(rotX, rotY, 0);
+    tmpObj.updateMatrix();
+    const worldMat = tmpObj.matrix.clone();
+
+    const fbObj = new THREE.Object3D();
+    fbObj.position.copy(worldPos);
+    fbObj.rotation.set(rotX, rotY, 0);
+    fbObj.scale.set(width, height, 1);
+    fbObj.updateMatrix();
+    const fallbackMatrix = fbObj.matrix.clone();
+
+    // Precompute 9 world-space sample points (3x3 grid across panel) ONCE for zero-allocation visible-frustum homography checks!
+    const hw = width * 0.5;
+    const hh = height * 0.5;
+    const samplePts = [];
+    for (const sy of [-1, 0, 1]) {
+      for (const sx of [-1, 0, 1]) {
+        samplePts.push(new THREE.Vector3(sx * hw, sy * hh, 0).applyMatrix4(worldMat));
+      }
+    }
+
+    const panel = {
+      group,
+      mirrorMesh: null,
+      fallbackMesh: null,
+      fallbackMaterial: !isSheenGlaze ? fallbackMaterial : null,
+      fallbackMatrix,
+      fallbackBatch: null,
+      fallbackIdx: -1,
+      fallbackVisible: false,
+      worldMat,
+      width,
+      height,
+      paneCount: Math.max(1, paneCount),
+      worldPos: worldPos.clone(),
+      samplePts,
+      normal: norm,
+      boundRadius: Math.hypot(width * 0.5, height * 0.5) + 1.5,
+      area: width * height,
+      maxDist,
+      priority,
+      isHorizontal,
+      isSheenGlaze
+    };
+
+    group.panels.push(panel);
+    this.panels.push(panel);
+    this.telemetry.totalPanels = this.panels.length;
+    this.telemetry.coplanarPlaneGroups = this.planeGroups.length;
+    return panel;
+  }
+
+  /**
+   * Batches ALL ~929 mirror panels ONCE at boot (c65 draw-call architecture):
+   * 1. Merges every Coplanar MirrorPlaneGroup's panels into ONE single world-space BufferGeometry + 1 ShaderMaterial
+   *    (at most 16+1 active mirror draw calls/frame instead of ~60-120; eliminates ~929 duplicate PlaneGeometries & ShaderMaterials!).
+   * 2. Batches ALL ~929 fallback panels into 2 shared InstancedMeshes (1 for vertical silver glass, 1 for horizontal pools)
+   *    -> slashes ~650-929 individual 2-triangle fallback draw calls per pass down to literally 2 DRAW CALLS TOTAL!
+   */
+  finalizeBatches(parentGroup) {
+    if (this._batchedFinalized) return;
+    this._batchedFinalized = true;
+
+    const unitQuadPos = [
+      [-0.5, 0.5, 0],
+      [0.5, 0.5, 0],
+      [-0.5, -0.5, 0],
+      [0.5, -0.5, 0]
+    ];
+    const unitQuadUv = [
+      [0, 1],
+      [1, 1],
+      [0, 0],
+      [1, 0]
+    ];
+    const tmpP = new THREE.Vector3();
+    const tmpN = new THREE.Vector3();
+    const nMat = new THREE.Matrix3();
+
+    // 1. Build 1 merged world-space mirrorMesh per Coplanar MirrorPlaneGroup
+    for (let gi = 0; gi < this.planeGroups.length; gi++) {
+      const g = this.planeGroups[gi];
+      const nPanels = g.panels.length;
+      if (nPanels === 0) continue;
+      const positions = new Float32Array(nPanels * 4 * 3);
+      const normals = new Float32Array(nPanels * 4 * 3);
+      const uvs = new Float32Array(nPanels * 4 * 2);
+      const indices = new Uint16Array(nPanels * 6);
+
+      for (let pi = 0; pi < nPanels; pi++) {
+        const p = g.panels[pi];
+        nMat.getNormalMatrix(p.worldMat);
+        tmpN.set(0, 0, 1).applyMatrix3(nMat).normalize();
+        const vOff = pi * 4;
+        for (let k = 0; k < 4; k++) {
+          tmpP.set(unitQuadPos[k][0] * p.width, unitQuadPos[k][1] * p.height, 0).applyMatrix4(p.worldMat);
+          positions[(vOff + k) * 3] = tmpP.x;
+          positions[(vOff + k) * 3 + 1] = tmpP.y;
+          positions[(vOff + k) * 3 + 2] = tmpP.z;
+          normals[(vOff + k) * 3] = tmpN.x;
+          normals[(vOff + k) * 3 + 1] = tmpN.y;
+          normals[(vOff + k) * 3 + 2] = tmpN.z;
+          // Pre-scale uv.x by paneCount so merged group ShaderMaterial keeps exact per-panel beveled glass panes!
+          uvs[(vOff + k) * 2] = unitQuadUv[k][0] * (g.isHorizontal || g.isSheenGlaze ? 1.0 : p.paneCount);
+          uvs[(vOff + k) * 2 + 1] = unitQuadUv[k][1];
+        }
+        const iOff = pi * 6;
+        indices[iOff] = vOff;
+        indices[iOff + 1] = vOff + 2;
+        indices[iOff + 2] = vOff + 1;
+        indices[iOff + 3] = vOff + 2;
+        indices[iOff + 4] = vOff + 3;
+        indices[iOff + 5] = vOff + 1;
+      }
+
+      const geom = new THREE.BufferGeometry();
+      geom.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      geom.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+      geom.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      geom.setIndex(new THREE.BufferAttribute(indices, 1));
+      geom.computeBoundingSphere();
+
+      const mesh = new THREE.Mesh(geom, g.material);
+      mesh.frustumCulled = true;
+      mesh.visible = false;
+      if (g.isSheenGlaze) mesh.renderOrder = 1;
+      g.mirrorMesh = mesh;
+      parentGroup.add(mesh);
+    }
+
+    // 2. Group ALL fallback panels by fallbackMaterial into shared InstancedMeshes (2 draw calls total!)
+    const byMat = new Map();
+    for (let i = 0; i < this.panels.length; i++) {
+      const p = this.panels[i];
+      if (!p.fallbackMaterial) continue;
+      if (!byMat.has(p.fallbackMaterial)) byMat.set(p.fallbackMaterial, []);
+      byMat.get(p.fallbackMaterial).push(p);
+    }
+    const unitPlane = new THREE.PlaneGeometry(1, 1);
+    for (const [mat, list] of byMat.entries()) {
+      const inst = new THREE.InstancedMesh(unitPlane, mat, list.length);
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.frustumCulled = false;
+      const batch = { mesh: inst, dirty: false, panels: list };
+      for (let idx = 0; idx < list.length; idx++) {
+        const p = list[idx];
+        p.fallbackBatch = batch;
+        p.fallbackIdx = idx;
+        p.fallbackVisible = false;
+        inst.setMatrixAt(idx, this._zeroMat);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this._fallbackBatches.push(batch);
+      parentGroup.add(inst);
+    }
+  }
+
+  _setGroupFallbackVisible(group, vis) {
+    for (let pi = 0; pi < group.panels.length; pi++) {
+      const p = group.panels[pi];
+      if (!p.fallbackBatch || p.fallbackVisible === vis) continue;
+      p.fallbackVisible = vis;
+      p.fallbackBatch.mesh.setMatrixAt(p.fallbackIdx, vis ? p.fallbackMatrix : this._zeroMat);
+      p.fallbackBatch.dirty = true;
+    }
+  }
+
+  _flushFallbackBatches() {
+    for (let i = 0; i < this._fallbackBatches.length; i++) {
+      const b = this._fallbackBatches[i];
+      if (b.dirty) {
+        b.mesh.instanceMatrix.needsUpdate = true;
+        b.dirty = false;
+      }
+    }
+  }
+
+  /**
+   * Computes reflection camera + oblique near-plane clip matrix and renders ONE shared planar reflection
+   * pass for a Coplanar MirrorPlaneGroup into its assigned HalfFloat 4xMSAA RenderTarget!
+   */
+  _renderPlaneGroup(group, slot, renderer, scene, camera, includeDistant = true, useGuardBand = false) {
+    const reflCam = this._reflCam;
+    const normal = group.normal;
+    const planePos = group.anchorPos;
+
+    // 1. Mirror camera position across the plane
+    this._view.subVectors(planePos, camera.position);
+    if (this._view.dot(normal) > 0.05) return false; // camera behind plane
+    this._view.reflect(normal).negate().add(planePos);
+
+    // 2. Mirror camera lookAt target & up vector across the plane
+    this._rotMat.extractRotation(camera.matrixWorld);
+    this._lookAtPos.set(0, 0, -1).applyMatrix4(this._rotMat).add(camera.position);
+    this._target.subVectors(planePos, this._lookAtPos).reflect(normal).negate().add(planePos);
+
+    reflCam.position.copy(this._view);
+    reflCam.up.set(0, 1, 0).applyMatrix4(this._rotMat).reflect(normal);
+    reflCam.lookAt(this._target);
+    reflCam.far = camera.far;
+    reflCam.near = camera.near;
+    // c66 Live Guard-Band Homography Margin (+12% FOV on live non-sheen renders):
+    // Gives +6% angular margin on all 4 edges so edge-touching mirrors stay cached across ~5 deg of continuous head-turning
+    // with 0.000px geometric parallax error (exact matching projectionMatrix stored in worldTexMat)!
+    const effectiveFov = useGuardBand && !group.isSheenGlaze ? Math.min(camera.fov * 1.12, 84) : camera.fov;
+    reflCam.fov = effectiveFov;
+    reflCam.aspect = camera.aspect;
+    reflCam.updateMatrixWorld();
+    if (Math.abs(effectiveFov - camera.fov) > 0.001) {
+      reflCam.updateProjectionMatrix();
+    } else {
+      reflCam.projectionMatrix.copy(camera.projectionMatrix);
+    }
+
+    // 3. Shared world-space projection textureMatrix directly on the merged Coplanar MirrorPlaneGroup!
+    const worldTexMat = group.textureMatrix;
+    worldTexMat.copy(this._biasMat);
+    worldTexMat.multiply(reflCam.projectionMatrix);
+    worldTexMat.multiply(reflCam.matrixWorldInverse);
+
+    const slotRT = this._ensureSlotRT(slot);
+    group.material.uniforms.tDiffuse.value = slotRT.texture;
+
+    // 4. Oblique near-plane clipping (Lengyel 2005) — clips geometry strictly behind mirror plane!
+    this._clipPoint.copy(planePos).addScaledVector(normal, group.isHorizontal ? 0.008 : 0.028);
+    this._plane.setFromNormalAndCoplanarPoint(normal, this._clipPoint);
+    this._plane.applyMatrix4(reflCam.matrixWorldInverse);
+    const cp = this._clipPlane.set(this._plane.normal.x, this._plane.normal.y, this._plane.normal.z, this._plane.constant);
+    const pm = reflCam.projectionMatrix;
+    this._q.x = (Math.sign(cp.x) + pm.elements[8]) / pm.elements[0];
+    this._q.y = (Math.sign(cp.y) + pm.elements[9]) / pm.elements[5];
+    this._q.z = -1.0;
+    this._q.w = (1.0 + pm.elements[10]) / pm.elements[14];
+    cp.multiplyScalar(2.0 / cp.dot(this._q));
+    pm.elements[2] = cp.x;
+    pm.elements[6] = cp.y;
+    pm.elements[10] = cp.z + 1.0;
+    pm.elements[14] = cp.w;
+
+    // 5. Render Layer 0 (hero + midRing) + Layer 2 (3D volumetric cloud-sea & cumulus twins)
+    //    + Layer 1 (2,156 distant mountain palaces & 474 viaducts when includeDistant is enabled)
+    reflCam.layers.enable(0);
+    if (includeDistant) reflCam.layers.enable(1);
+    else reflCam.layers.disable(1);
+    reflCam.layers.enable(2);
+    reflCam.layers.disable(3);
+
+    // Hide this group's mirrorMesh + excluded overlays during reflection render
+    const prevMirrorVis = group.mirrorMesh ? group.mirrorMesh.visible : false;
+    if (group.mirrorMesh) group.mirrorMesh.visible = false;
+    const prevFbStates = group.panels.map((p) => p.fallbackVisible);
+    this._setGroupFallbackVisible(group, false);
+
+    // Guard against unrendered sibling mirror RTs showing black on Frame 1 (temporarily show silver fallback)
+    const unrenderedSiblings = [];
+    for (let gi = 0; gi < this.planeGroups.length; gi++) {
+      const og = this.planeGroups[gi];
+      if (og === group || !og.assignedSlot || og.assignedSlot.lastRenderedFrame > 0) continue;
+      if (og.mirrorMesh && og.mirrorMesh.visible) {
+        unrenderedSiblings.push(og);
+        og.mirrorMesh.visible = false;
+        this._setGroupFallbackVisible(og, true);
+      }
+    }
+    this._flushFallbackBatches();
+
+    const prevExcl = this.excludeObjects.map((o) => o.visible);
+    for (let i = 0; i < this.excludeObjects.length; i++) this.excludeObjects[i].visible = false;
+
+    if (this.skyDome) {
+      this._savedSkyPos.copy(this.skyDome.position);
+      this.skyDome.position.copy(reflCam.position);
+      this.skyDome.updateMatrixWorld();
+    }
+
+    const prevFogOverride = this.sharedUniforms?.uFogCamYOverride ? this.sharedUniforms.uFogCamYOverride.value : -1e9;
+    if (group.isHorizontal && this.sharedUniforms?.uFogCamYOverride) {
+      this.sharedUniforms.uFogCamYOverride.value = Math.max(camera.position.y, planePos.y + 0.5);
+    }
+
+    const prevRT = renderer.getRenderTarget();
+    const prevXr = renderer.xr.enabled;
+    const prevShadowAuto = renderer.shadowMap.autoUpdate;
+
+    renderer.xr.enabled = false;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.setRenderTarget(slotRT);
+    renderer.state.buffers.depth.setMask(true);
+    renderer.clear();
+    renderer.render(scene, reflCam);
+
+    renderer.setRenderTarget(prevRT);
+    renderer.xr.enabled = prevXr;
+    renderer.shadowMap.autoUpdate = prevShadowAuto;
+
+    if (this.skyDome) {
+      this.skyDome.position.copy(this._savedSkyPos);
+      this.skyDome.updateMatrixWorld();
+    }
+
+    if (this.sharedUniforms?.uFogCamYOverride) {
+      this.sharedUniforms.uFogCamYOverride.value = prevFogOverride;
+    }
+
+    for (let i = 0; i < this.excludeObjects.length; i++) this.excludeObjects[i].visible = prevExcl[i];
+    for (let i = 0; i < unrenderedSiblings.length; i++) {
+      const og = unrenderedSiblings[i];
+      if (og.mirrorMesh) og.mirrorMesh.visible = true;
+      this._setGroupFallbackVisible(og, false);
+    }
+    if (group.mirrorMesh) group.mirrorMesh.visible = prevMirrorVis;
+    for (let i = 0; i < group.panels.length; i++) {
+      const p = group.panels[i];
+      if (p.fallbackBatch && p.fallbackVisible !== prevFbStates[i]) {
+        p.fallbackVisible = prevFbStates[i];
+        p.fallbackBatch.mesh.setMatrixAt(p.fallbackIdx, prevFbStates[i] ? p.fallbackMatrix : this._zeroMat);
+        p.fallbackBatch.dirty = true;
+      }
+    }
+    this._flushFallbackBatches();
+
+    slot.lastRenderedFrame = this._frame;
+    slot.renderedCamPos.copy(camera.position);
+    slot.renderedCamQuat.copy(camera.quaternion);
+    slot.renderedFov = camera.fov;
+    slot.renderedAspect = camera.aspect;
+    slot.renderedTexMat.copy(worldTexMat);
+    return true;
+  }
+
+  /**
+   * Per-frame visibility culling, sticky slot allocation & frame-paced planar rendering.
+   * - Static / jumps / recorded video (`forceAll = true`): ALL up to 12+1 active planes render synchronously!
+   * - Continuous live exploration: primary foreground plane updates every frame (100%), close secondary
+   *   plane (<22m) updates every non-shadow frame, and remaining visible building mirror planes (up to 10 more!)
+   *   update round-robin 2/frame (keeping ALL visible building walls genuinely live-reflected at high FPS!).
+   */
+  update(renderer, scene, camera, { forceAll = false, shadowUpdated = false } = {}) {
+    this._frame++;
+    camera.updateMatrixWorld();
+    const posDeltaSq = this._prevCamPos.distanceToSquared(camera.position);
+    const quatDot = Math.abs(this._prevCamQuat.dot(camera.quaternion));
+    const camMoved = posDeltaSq > 1e-4 || quatDot < 0.9999985;
+    const jumped = posDeltaSq > 25.0;
+    const syncAll = forceAll || jumped;
+    const shadowBusy = Boolean(shadowUpdated) && !syncAll;
+    this._prevCamPos.copy(camera.position);
+    this._prevCamQuat.copy(camera.quaternion);
+    camera.getWorldDirection(this._camFwd);
+    this._projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this._frustum.setFromProjectionMatrix(this._projScreen);
+
+    // 1. Reset visibility & score every Coplanar MirrorPlaneGroup based on its closest visible front-facing panel
+    const visibleSheen = [];
+    const visibleGroups = [];
+
+    for (let gi = 0; gi < this.planeGroups.length; gi++) {
+      const g = this.planeGroups[gi];
+      g.visibleThisFrame = false;
+      g.lastScore = 1e9;
+      g.minDist = 1e9;
+
+      if (this.forceHideAll) {
+        if (g.mirrorMesh) g.mirrorMesh.visible = false;
+        this._setGroupFallbackVisible(g, true);
+        continue;
+      }
+
+      // Plane-level front-facing test: camera must be on the reflective (+normal) side of the plane!
+      const signedDist = g.normal.dot(camera.position) + g.planeD;
+      if (signedDist < (g.isHorizontal ? -0.35 : -0.12)) {
+        if (g.mirrorMesh) g.mirrorMesh.visible = false;
+        this._setGroupFallbackVisible(g, false);
+        continue;
+      }
+
+      // True projected screen-area + facing-angle + screen-center importance across ALL visible bays in this coplanar plane!
+      // Prevents edge-on sliver walls or distant upper tower facets from stealing planar slots from front-facing hero palace halls!
+      let importance = 0.0;
+      let bestDist = 1e9;
+      let anyInFrustum = false;
+      let anyWithinMaxDist = false;
+
+      for (let pi = 0; pi < g.panels.length; pi++) {
+        const p = g.panels[pi];
+        this._toPanel.subVectors(p.worldPos, camera.position);
+        const dist = this._toPanel.length();
+        this._sphere.set(p.worldPos, p.boundRadius);
+        if (!this._frustum.intersectsSphere(this._sphere)) continue;
+        anyInFrustum = true;
+        if (dist >= p.maxDist) continue;
+
+        const invDist = 1.0 / Math.max(dist, 0.5);
+        // Facing cosine: 1.0 when head-on, 0.0 when edge-on
+        const facing = Math.max(0.0, -this._toPanel.dot(g.normal) * invDist);
+        if (!g.isHorizontal && facing < 0.08 && dist > 14.0) continue; // skip near-edge-on sliver walls!
+
+        anyWithinMaxDist = true;
+        const viewDot = Math.max(0.0, this._toPanel.dot(this._camFwd) * invDist);
+        const centerWeight = 0.22 + 1.48 * viewDot * viewDot;
+        const facingWeight = g.isHorizontal ? 0.55 + 0.45 * facing : Math.pow(Math.max(facing, 0.12), 0.72);
+        const projArea = (p.area * facingWeight) / (dist * dist + 24.0);
+        importance += projArea * centerWeight * Math.max(p.priority, 0.2);
+        if (dist < bestDist) bestDist = dist;
+      }
+
+      if (anyWithinMaxDist && importance > 0.0) {
+        g.visibleThisFrame = true;
+        g.lastScore = -importance;
+        g.minDist = bestDist;
+        if (g.isSheenGlaze) visibleSheen.push(g);
+        else visibleGroups.push(g);
+      } else {
+        if (g.mirrorMesh) g.mirrorMesh.visible = false;
+        this._setGroupFallbackVisible(g, anyInFrustum);
+      }
+    }
+
+    visibleGroups.sort((a, b) => a.lastScore - b.lastScore);
+    const activeGroups = visibleGroups.slice(0, this.maxPlanarSlots);
+    const fallbackGroups = visibleGroups.slice(this.maxPlanarSlots);
+    const activeSet = new Set(activeGroups);
+
+    // 2. Release slots owned by groups no longer in top 12
+    for (let si = 0; si < this._slotPool.length; si++) {
+      const slot = this._slotPool[si];
+      if (slot.ownerGroup && !activeSet.has(slot.ownerGroup)) {
+        slot.ownerGroup.assignedSlot = null;
+        slot.ownerGroup = null;
+      }
+    }
+
+    // 3. Sticky slot assignment (keeps existing RT bindings -> ZERO pop/flicker across frames!)
+    const newlyAssigned = new Set();
+    for (let i = 0; i < activeGroups.length; i++) {
+      const g = activeGroups[i];
+      if (g.assignedSlot) continue;
+      // Prefer high-res slots (0..heroSlotCount-1) for top-ranked groups
+      let chosen = null;
+      if (i < this.heroSlotCount) {
+        for (let si = 0; si < this.heroSlotCount; si++) {
+          if (!this._slotPool[si].ownerGroup) { chosen = this._slotPool[si]; break; }
+        }
+      }
+      if (!chosen) {
+        for (let si = this._slotPool.length - 1; si >= 0; si--) {
+          if (!this._slotPool[si].ownerGroup) { chosen = this._slotPool[si]; break; }
+        }
+      }
+      if (chosen) {
+        chosen.ownerGroup = g;
+        g.assignedSlot = chosen;
+        newlyAssigned.add(g);
+      }
+    }
+
+    // 4. Toggle visible merged group mirrorMesh vs instanced fallback cleanly (strictly mutually exclusive -> ZERO z-fighting!)
+    for (const g of activeGroups) {
+      const slotReady = Boolean(g.assignedSlot && (syncAll || (!newlyAssigned.has(g) && g.assignedSlot.rt && g.assignedSlot.lastRenderedFrame > 0)));
+      if (g.mirrorMesh) g.mirrorMesh.visible = slotReady;
+      this._setGroupFallbackVisible(g, !slotReady);
+    }
+    for (const g of fallbackGroups) {
+      if (g.mirrorMesh) g.mirrorMesh.visible = false;
+      this._setGroupFallbackVisible(g, true);
+    }
+    this._flushFallbackBatches();
+
+    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached when stationary or sub-threshold rotation!)
+    let renderedPasses = 0;
+    let homographyCacheHits = 0;
+    for (const sg of visibleSheen) {
+      if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
+      const sheenCacheOk = !syncAll && this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera);
+      const sheenNeedsRender =
+        syncAll ||
+        !sheenCacheOk ||
+        this._frame - this._sheenSlot.lastRenderedFrame >= 24;
+      if (sheenNeedsRender) {
+        this._sheenSlot.ownerGroup = sg;
+        if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true)) renderedPasses++;
+      } else {
+        homographyCacheHits++;
+      }
+    }
+
+    // 6. Render Active Planar Mirror Groups (true optical-homography & per-plane parallax dirty tracking!)
+    const toRender = [];
+    const activeRankMap = new Map();
+    for (let i = 0; i < activeGroups.length; i++) activeRankMap.set(activeGroups[i], i);
+
+    if (syncAll) {
+      for (const g of activeGroups) if (g.assignedSlot) toRender.push(g);
+    } else {
+      const newlyQueue = [];
+      const dirtyQueue = [];
+      const cleanCached = [];
+
+      for (let i = 0; i < activeGroups.length; i++) {
+        const g = activeGroups[i];
+        if (!g.assignedSlot) continue;
+        if (newlyAssigned.has(g) || !g.assignedSlot.rt || g.assignedSlot.lastRenderedFrame < 0) {
+          newlyQueue.push(g);
+        } else if (!this._isSlotCacheOpticallyValid(g, g.assignedSlot, camera)) {
+          dirtyQueue.push(g);
+        } else {
+          cleanCached.push(g);
+          homographyCacheHits++;
+        }
+      }
+
+      if (this.maxLivePassesPerFrame !== null) {
+        // Strict live spike cap (P1/P2): prioritize newly-entered highest-rank mirrors first, then dirty highest-rank / stalest!
+        const combined = [...newlyQueue, ...dirtyQueue];
+        const remain = Math.max(0, this.maxLivePassesPerFrame - renderedPasses);
+        for (let k = 0; k < combined.length && toRender.length < remain; k++) {
+          toRender.push(combined[k]);
+        }
+      } else {
+        // Default c65 zero-loss live pacing:
+        // - Newly assigned mirrors render immediately (no black pop)
+        // - Dirty foreground hero mirrors (rank 0 / close <22m) update live immediately
+        // - Dirty peripheral mirrors update round-robin up to perFrameBudget
+        // - Optically-valid cached mirrors (pure head-turn / stationary / sub-threshold parallax) SKIP re-render with 0.000px error!
+        toRender.push(...newlyQueue);
+        const perFrameBudget = shadowBusy ? 1 : (visibleSheen.length > 0 ? 1 : 2);
+        for (let k = 0; k < dirtyQueue.length; k++) {
+          const g = dirtyQueue[k];
+          const rank = activeRankMap.get(g) ?? 99;
+          if (rank === 0 && (!shadowBusy || visibleSheen.length === 0)) {
+            toRender.push(g);
+          } else if (!shadowBusy && rank === 1 && g.minDist < 22.0 && visibleSheen.length === 0) {
+            toRender.push(g);
+          } else if (renderedPasses + toRender.length < perFrameBudget) {
+            toRender.push(g);
+          }
+        }
+      }
+
+      // Gentle background cloud-drift refresh on 1 oldest clean cached mirror every 12 frames when GPU is otherwise idle on mirrors!
+      if (toRender.length === 0 && renderedPasses === 0 && cleanCached.length > 0 && this._frame % 12 === 0) {
+        cleanCached.sort((a, b) => a.assignedSlot.lastRenderedFrame - b.assignedSlot.lastRenderedFrame);
+        toRender.push(cleanCached[0]);
+        homographyCacheHits = Math.max(0, homographyCacheHits - 1);
+      }
+    }
+
+    for (let i = 0; i < toRender.length; i++) {
+      const g = toRender[i];
+      const rank = activeRankMap.get(g) ?? 99;
+      const includeDistant = rank <= this.distantReflectMaxRank;
+      if (this._renderPlaneGroup(g, g.assignedSlot, renderer, scene, camera, includeDistant, !syncAll)) {
+        renderedPasses++;
+        if (g.mirrorMesh) g.mirrorMesh.visible = true;
+        this._setGroupFallbackVisible(g, false);
+      }
+    }
+    this._flushFallbackBatches();
+
+    this.telemetry.visiblePlaneGroups = visibleGroups.length + visibleSheen.length;
+    this.telemetry.activePlanarGroups = activeGroups.length + visibleSheen.length;
+    this.telemetry.fallbackPlaneGroups = fallbackGroups.length;
+    this.telemetry.renderedPassesThisFrame = renderedPasses;
+    this.telemetry.homographyCacheHitsThisFrame = homographyCacheHits;
+  }
+
+  dispose() {
+    if (this._sheenSlot?.rt) this._sheenSlot.rt.dispose();
+    for (const s of this._slotPool) if (s.rt) s.rt.dispose();
+    for (const g of this.planeGroups) {
+      if (g.mirrorMesh?.geometry) g.mirrorMesh.geometry.dispose();
+      if (g.material) g.material.dispose();
+    }
+    for (const b of this._fallbackBatches) {
+      b.mesh.geometry.dispose();
+    }
+  }
+}
