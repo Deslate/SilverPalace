@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hdrTargetOpts } from './HdrFormat.js';
 
 /**
  * Shared celestial oblique backlit-raking light direction (~16.5° golden-hour Northeast-by-East, matching concept_user_20261219.png!).
@@ -105,9 +106,9 @@ export function createSilverSkyDome(sharedUniforms, renderer = null) {
   `;
 
   if (renderer) {
-    // Bake ONCE at boot into a 1024x512 HalfFloat equirectangular HDR RenderTarget (4.0 MB VRAM, 0 depth buffer)
+    // Bake ONCE at boot into a 1024x512 Packed HDR (R11F_G11F_B10F: 2.0 MB VRAM, -50% bandwidth!) equirectangular RT
     const bakeRT = new THREE.WebGLRenderTarget(1024, 512, {
-      type: THREE.HalfFloatType,
+      ...hdrTargetOpts(renderer, 0),
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       wrapS: THREE.RepeatWrapping,

@@ -25,6 +25,8 @@ function addMergedFxGroup(parent, geomsWithMatrices, material, renderOrder = 3) 
  */
 export function createSilverAtmosphereFX(sharedUniforms) {
   const group = new THREE.Group();
+  const mirrorSkipObjects = [];
+  group.userData.mirrorSkipObjects = mirrorSkipObjects;
 
   // 1. Soft Fresnel-faded Volumetric Celestial Sun-Shafts (DoubleSide preserves exact occluded-back-wall depth fade!)
   const shaftMat = new THREE.ShaderMaterial({
@@ -223,7 +225,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     _fxDummy.updateMatrix();
     interGateItems.push({ geom: new THREE.PlaneGeometry(mw, mh), matrix: _fxDummy.matrix.clone() });
   }
-  addMergedFxGroup(group, interGateItems, interGateMistMat, 3);
+  const interGateMesh = addMergedFxGroup(group, interGateItems, interGateMistMat, 3);
+  if (interGateMesh) mirrorSkipObjects.push(interGateMesh);
 
   // 1E. Poetic Drifting Ground-Hugging Inter-Building & Courtyard Mist Currents (庭院流岚 / 殿阁间云雾 — c67 LUT + 1 draw call!)
   const courtyardMistMat = new THREE.ShaderMaterial({
@@ -336,7 +339,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     _fxDummy.updateMatrix();
     cmItems.push({ geom: new THREE.PlaneGeometry(mw, mh), matrix: _fxDummy.matrix.clone() });
   }
-  addMergedFxGroup(group, cmItems, courtyardMistMat, 3);
+  const courtyardMistMesh = addMergedFxGroup(group, cmItems, courtyardMistMat, 3);
+  if (courtyardMistMesh) mirrorSkipObjects.push(courtyardMistMesh);
 
   // 2. Slow Drifting Ethereal Silver-Pearl Dust Motes & Floating Mist-Light across walkable realms
   const moteCount = 1600;
@@ -399,6 +403,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   motes.frustumCulled = false;
   motes.renderOrder = 4;
   group.add(motes);
+  mirrorSkipObjects.push(motes);
 
   // 3. Animated Ethereal Silver-Mist Cliff Waterfalls (c75: hardware uWeatherLUT replaces procedural sin() vnoise!)
   const waterfallMat = new THREE.ShaderMaterial({
@@ -657,7 +662,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       gmItems.push({ geom: gg2, matrix: _fxDummy.matrix.clone() });
     }
   }
-  addMergedFxGroup(group, gmItems, groundMistMat, 2);
+  const groundMistMesh = addMergedFxGroup(group, gmItems, groundMistMat, 2);
+  if (groundMistMesh) mirrorSkipObjects.push(groundMistMesh);
 
   // 5. Rising Temple Brazier Incense Smoke Plumes (宝鼎袅袅青烟 — Black Myth: Wukong sacred courtyard touch!)
   const incenseMat = new THREE.ShaderMaterial({
@@ -733,7 +739,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       smokeItems.push({ geom: smokeGeom, matrix: _fxDummy.matrix.clone(), disposeGeom: false });
     }
   }
-  addMergedFxGroup(group, smokeItems, incenseMat, 3);
+  const incenseMesh = addMergedFxGroup(group, smokeItems, incenseMat, 3);
+  if (incenseMesh) mirrorSkipObjects.push(incenseMesh);
   smokeGeom.dispose();
 
   // 6. Rising Mountain-Gorge & Bridge-Pier Vertical Mist Plumes (c67: pre-baked LUT + 1 merged draw call!)
@@ -818,7 +825,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     _fxDummy.updateMatrix();
     cpItems.push({ geom: pg, matrix: _fxDummy.matrix.clone() });
   }
-  addMergedFxGroup(group, cpItems, chasmPlumeMat, 3);
+  const chasmPlumeMesh = addMergedFxGroup(group, cpItems, chasmPlumeMat, 3);
+  if (chasmPlumeMesh) mirrorSkipObjects.push(chasmPlumeMesh);
 
   // 7. Distant Gliding Monochrome Silver-Ink Celestial Cranes (仙鹤掠云 — single-draw-call GPU animated flocks!)
   // Adds subtle serene living Shanshui scale high above the cloud-sea chasms & mountain gorges at near-zero GPU cost.

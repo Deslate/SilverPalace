@@ -30,6 +30,10 @@ function downsampleCanvasIfNeeded(canvas) {
 
 function finalizeTexture(canvas, { repeatX = 1, repeatY = 1, srgb = false, clamp = false, mipmaps = true, preScaled = false } = {}) {
   const srcCanvas = preScaled ? canvas : downsampleCanvasIfNeeded(canvas);
+  if (srcCanvas !== canvas) {
+    canvas.width = 0;
+    canvas.height = 0;
+  }
   const tex = new THREE.CanvasTexture(srcCanvas);
   tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
   tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
@@ -52,7 +56,48 @@ function finalizeTexture(canvas, { repeatX = 1, repeatY = 1, srgb = false, clamp
 }
 
 /**
+ * c78 Compact RG8 Roughness Texture: Three.js MeshStandardMaterial reads roughnessMap.g,
+ * so RGFormat (2 bytes/px vs RGBA8 4 bytes/px) halves roughness VRAM & texture-cache bandwidth
+ * with 100% bit-exact roughness values and immediately frees the source <canvas>!
+ */
+function finalizeRoughnessRG(canvas, { repeatX = 1, repeatY = 1, clamp = false } = {}) {
+  const scaled = downsampleCanvasIfNeeded(canvas);
+  const w = scaled.width;
+  const h = scaled.height;
+  const src = scaled.getContext('2d').getImageData(0, 0, w, h).data;
+  if (scaled !== canvas) {
+    scaled.width = 0;
+    scaled.height = 0;
+  }
+  canvas.width = 0;
+  canvas.height = 0;
+  const rg = new Uint8Array(w * h * 2);
+  for (let i = 0, p = 0; i < w * h; i++, p += 2) {
+    const v = src[i * 4 + 1];
+    rg[p] = v;
+    rg[p + 1] = v;
+  }
+  const tex = new THREE.DataTexture(rg, w, h, THREE.RGFormat, THREE.UnsignedByteType);
+  tex.wrapS = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.wrapT = clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = _defaultAnisotropy;
+  tex.flipY = true;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
+  return tex;
+}
+
+/**
  * Compute a tangent-space normal map from a grayscale height canvas.
+ * c78: Writes straight to Uint8Array DataTexture & immediately frees transient heightCanvas (zero extra <canvas>!).
  */
 function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, repeatY = 1) {
   const scaledH = downsampleCanvasIfNeeded(heightCanvas);
@@ -64,10 +109,9 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
     scaledH.width = 0;
     scaledH.height = 0;
   }
-  const out = makeCanvas(w, h);
-  const octx = out.getContext('2d');
-  const dst = octx.createImageData(w, h);
-  const d = dst.data;
+  heightCanvas.width = 0;
+  heightCanvas.height = 0;
+  const d = new Uint8Array(w * h * 4);
 
   const sample = (x, y) => {
     const xi = ((x % w) + w) % w;
@@ -92,8 +136,22 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
       d[idx + 3] = 255;
     }
   }
-  octx.putImageData(dst, 0, 0);
-  return finalizeTexture(out, { repeatX, repeatY, srgb: false, preScaled: true });
+  const tex = new THREE.DataTexture(d, w, h, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = _defaultAnisotropy;
+  tex.flipY = true;
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
+  return tex;
 }
 
 /**
@@ -287,7 +345,7 @@ export function createBrushedSilverTextures() {
   }
 
   return {
-    roughnessMap: finalizeTexture(roughCanvas, { repeatX: 2, repeatY: 2 }),
+    roughnessMap: finalizeRoughnessRG(roughCanvas, { repeatX: 2, repeatY: 2 }),
     normalMap: heightCanvasToNormalTexture(heightCanvas, 0.58, 2, 2)
   };
 }
@@ -436,7 +494,7 @@ export function createTerraceStoneTextures() {
 
   return {
     map: finalizeTexture(colorCanvas, { repeatX: 1, repeatY: 1, srgb: true }),
-    roughnessMap: finalizeTexture(roughCanvas, { repeatX: 1, repeatY: 1 }),
+    roughnessMap: finalizeRoughnessRG(roughCanvas, { repeatX: 1, repeatY: 1 }),
     normalMap: heightCanvasToNormalTexture(heightCanvas, 1.15, 1, 1)
   };
 }
@@ -1453,13 +1511,13 @@ export function createMountainRockTextures() {
 
   return {
     map: finalizeTexture(albedoC, { repeatX: 1, repeatY: 1, srgb: true }),
-    roughnessMap: finalizeTexture(roughC, { repeatX: 1, repeatY: 1, srgb: false }),
+    roughnessMap: finalizeRoughnessRG(roughC, { repeatX: 1, repeatY: 1 }),
     normalMap: heightCanvasToNormalTexture(heightC, 2.2, 1, 1)
   };
 }
 
 export function createAllProceduralTextures() {
-  return {
+  const out = {
     brushed: createBrushedSilverTextures(),
     stone: createTerraceStoneTextures(),
     rock: createMountainRockTextures(),
@@ -1477,4 +1535,18 @@ export function createAllProceduralTextures() {
     rafterFrieze: createRafterFriezeTexture(),
     paifangMedallion: createPaifangMedallionTexture()
   };
+  // c78 Selective Anisotropy: keep full 8x on oblique horizontal courtyard paving (stone & imperialRamp),
+  // cap vertical satin brushed-silver, rock & cutout filigree at 4x (halves grazing texture-unit stalls on Apple Silicon!)
+  const vertCap = Math.min(_defaultAnisotropy, 4);
+  const capGroup = (g) => {
+    if (!g) return;
+    if (g.isTexture) { g.anisotropy = vertCap; return; }
+    for (const v of Object.values(g)) {
+      if (v && v.isTexture) v.anisotropy = vertCap;
+    }
+  };
+  for (const [k, v] of Object.entries(out)) {
+    if (k !== 'stone' && k !== 'imperialRamp') capGroup(v);
+  }
+  return out;
 }

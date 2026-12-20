@@ -4,6 +4,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { TemporalAAPass } from './TemporalAAPass.js';
 import { VolumetricCloudPass } from './VolumetricCloudPass.js';
+import { hdrTargetOpts } from './HdrFormat.js';
 
 /**
  * c67 Zero-Copy Fused Bloom + ACESFilmic ToneMapping + Linear->sRGB + Monochrome Silver-Ash Filmic Grade:
@@ -17,6 +18,7 @@ const SilverToneAndGradeShader = {
     tDiffuse: { value: null },
     tBloom: { value: null },
     uBloomEnabled: { value: 0.0 },
+    uTaaActive: { value: 1.0 },
     uResolution: { value: new THREE.Vector2(1920, 1080) },
     uExposure: { value: 0.86 },
     uContrast: { value: 1.07 },
@@ -35,6 +37,7 @@ const SilverToneAndGradeShader = {
     uniform sampler2D tDiffuse;
     uniform sampler2D tBloom;
     uniform float uBloomEnabled;
+    uniform float uTaaActive;
     uniform vec2 uResolution;
     uniform float uExposure;
     uniform float uContrast;
@@ -80,37 +83,38 @@ const SilverToneAndGradeShader = {
       vec3 cLin = tex.rgb + bloomAdd;
       vec3 c = hdrToDisplaySRGB(cLin);
 
-      // 0. Zero-Blur Sub-Pixel Specular Firefly & Fine-Wire Aliasing Stabilizer (4-tap cardinal neighborhood)
-      // c70: Fast linear-space pre-check skips 4x redundant ACES+pow calls on ~80% of smooth 2880x1720 pixels (0.000 MAE!)
-      vec2 px = 1.0 / max(uResolution, vec2(1.0));
-      vec3 linN = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + bloomAdd;
-      vec3 linS = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb + bloomAdd;
-      vec3 linE = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + bloomAdd;
-      vec3 linW = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb + bloomAdd;
-      vec3 linMin = min(min(linN, linS), min(linE, linW));
-      vec3 linMax = max(max(linN, linS), max(linE, linW));
-      float linSpread = max(max(linMax.r - linMin.r, linMax.g - linMin.g), linMax.b - linMin.b);
-      float linOut = max(
-        max(max(cLin.r - linMax.r, cLin.g - linMax.g), cLin.b - linMax.b),
-        max(max(linMin.r - cLin.r, linMin.g - cLin.g), linMin.b - cLin.b)
-      );
-      if (linSpread > 0.03 || linOut > 0.012) {
-        vec3 cN = hdrToDisplaySRGB(linN);
-        vec3 cS = hdrToDisplaySRGB(linS);
-        vec3 cE = hdrToDisplaySRGB(linE);
-        vec3 cW = hdrToDisplaySRGB(linW);
-        vec3 nMin = min(min(cN, cS), min(cE, cW));
-        vec3 nMax = max(max(cN, cS), max(cE, cW));
-        vec3 nAvg = (cN + cS + cE + cW) * 0.25;
-        float lC = dot(c, vec3(0.299, 0.587, 0.114));
-        float lMax = dot(nMax, vec3(0.299, 0.587, 0.114));
-        float lMin = dot(nMin, vec3(0.299, 0.587, 0.114));
-        float spikeHi = smoothstep(0.07, 0.22, lC - lMax);
-        float spikeLo = smoothstep(0.07, 0.22, lMin - lC);
-        c = mix(c, clamp(c, nMin, nMax), max(spikeHi, spikeLo) * 0.82);
-        float localRange = lMax - lMin;
-        float edgeDamp = smoothstep(0.32, 0.68, localRange) * smoothstep(0.04, 0.16, abs(lC - (lMax + lMin) * 0.5));
-        c = mix(c, mix(c, nAvg, 0.28), edgeDamp);
+      // 0. Zero-Blur Sub-Pixel Specular Firefly & Fine-Wire Aliasing Stabilizer:
+      // c78: When TAA is active (default), TemporalAAPass already applies the 1px specular spike clamp using its
+      // 5-tap cross neighborhood in registers -> skips 20M full-Retina HDR texture fetches + all extra ACES+pow calls!
+      if (uTaaActive < 0.5) {
+        vec2 px = 1.0 / max(uResolution, vec2(1.0));
+        vec3 linN = texture2D(tDiffuse, vUv + vec2(0.0, px.y)).rgb + bloomAdd;
+        vec3 linS = texture2D(tDiffuse, vUv - vec2(0.0, px.y)).rgb + bloomAdd;
+        vec3 linE = texture2D(tDiffuse, vUv + vec2(px.x, 0.0)).rgb + bloomAdd;
+        vec3 linW = texture2D(tDiffuse, vUv - vec2(px.x, 0.0)).rgb + bloomAdd;
+        vec3 linMin = min(min(linN, linS), min(linE, linW));
+        vec3 linMax = max(max(linN, linS), max(linE, linW));
+        float linSpread = max(max(linMax.r - linMin.r, linMax.g - linMin.g), linMax.b - linMin.b);
+        float linOut = max(
+          max(max(cLin.r - linMax.r, cLin.g - linMax.g), cLin.b - linMax.b),
+          max(max(linMin.r - cLin.r, linMin.g - cLin.g), linMin.b - cLin.b)
+        );
+        if (linSpread > 0.03 || linOut > 0.012) {
+          vec3 nMin = hdrToDisplaySRGB(linMin);
+          vec3 nMax = hdrToDisplaySRGB(linMax);
+          float lC = dot(c, vec3(0.299, 0.587, 0.114));
+          float lMax = dot(nMax, vec3(0.299, 0.587, 0.114));
+          float lMin = dot(nMin, vec3(0.299, 0.587, 0.114));
+          float spikeHi = smoothstep(0.07, 0.22, lC - lMax);
+          float spikeLo = smoothstep(0.07, 0.22, lMin - lC);
+          c = mix(c, clamp(c, nMin, nMax), max(spikeHi, spikeLo) * 0.82);
+          float localRange = lMax - lMin;
+          float edgeDamp = smoothstep(0.32, 0.68, localRange) * smoothstep(0.04, 0.16, abs(lC - (lMax + lMin) * 0.5));
+          if (edgeDamp > 0.001) {
+            vec3 nAvg = hdrToDisplaySRGB((linN + linS + linE + linW) * 0.25);
+            c = mix(c, mix(c, nAvg, 0.28), edgeDamp);
+          }
+        }
       }
 
       // 1. Noble filmic sterling-silver tonal curve
@@ -136,7 +140,7 @@ const SilverToneAndGradeShader = {
       float g = (rand(vUv * 800.0 + fract(uTime)) - 0.5) * uGrain;
       c += g;
 
-      gl_FragColor = vec4(clamp(c, 0.0, 1.0), tex.a);
+      gl_FragColor = vec4(clamp(c, 0.0, 1.0), 1.0);
     }
   `
 };
@@ -146,18 +150,14 @@ const SilverToneAndGradeShader = {
  * bloomPass.renderTargetsHorizontal[0]) WITHOUT running the full-Retina additive blend pass!
  */
 function renderBloomToLowRes(bloomPass, renderer, inputTexture) {
-  renderer.getClearColor(bloomPass._oldClearColor);
-  bloomPass._oldClearAlpha = renderer.getClearAlpha();
   const oldAutoClear = renderer.autoClear;
   renderer.autoClear = false;
-  renderer.setClearColor(bloomPass.clearColor, 0);
 
-  // 1. Extract bright highlights at 0.5x CSS
+  // 1. Extract bright highlights at 0.5x CSS (c78: NoBlending fullscreen overwrite -> skips 12 redundant gl.clear() passes!)
   bloomPass.highPassUniforms.tDiffuse.value = inputTexture;
   bloomPass.highPassUniforms.luminosityThreshold.value = bloomPass.threshold;
   bloomPass._fsQuad.material = bloomPass.materialHighPassFilter;
   renderer.setRenderTarget(bloomPass.renderTargetBright);
-  renderer.clear();
   bloomPass._fsQuad.render(renderer);
 
   // 2. Separable Gaussian blur across mip pyramid
@@ -169,13 +169,11 @@ function renderBloomToLowRes(bloomPass, renderer, inputTexture) {
     blurMat.uniforms.colorTexture.value = inputRT.texture;
     blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
     renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[i]);
-    renderer.clear();
     bloomPass._fsQuad.render(renderer);
 
     blurMat.uniforms.colorTexture.value = bloomPass.renderTargetsHorizontal[i].texture;
     blurMat.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
     renderer.setRenderTarget(bloomPass.renderTargetsVertical[i]);
-    renderer.clear();
     bloomPass._fsQuad.render(renderer);
 
     inputRT = bloomPass.renderTargetsVertical[i];
@@ -187,10 +185,8 @@ function renderBloomToLowRes(bloomPass, renderer, inputTexture) {
   bloomPass.compositeMaterial.uniforms.bloomRadius.value = bloomPass.radius;
   bloomPass.compositeMaterial.uniforms.bloomTintColors.value = bloomPass.bloomTintColors;
   renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[0]);
-  renderer.clear();
   bloomPass._fsQuad.render(renderer);
 
-  renderer.setClearColor(bloomPass._oldClearColor, bloomPass._oldClearAlpha);
   renderer.autoClear = oldAutoClear;
   return bloomPass.renderTargetsHorizontal[0].texture;
 }
@@ -222,9 +218,11 @@ export function createPostPipeline(
   const useGtao = gtaoEnabled !== null ? gtaoEnabled : highQuality;
   const useBloom = bloomEnabled !== null ? bloomEnabled : highQuality;
 
-  // 1. Native-resolution MSAA HalfFloat Scene RT + resolved Hardware DepthTexture (ZERO main-resolution downgrade!)
+  // 1. Native-resolution MSAA Packed HDR (R11F_G11F_B10F: -50% color VRAM & bandwidth!) Scene RT + resolved Hardware DepthTexture
+  const hdrSingle = hdrTargetOpts(renderer, 0);
+  const hdrMsaa = hdrTargetOpts(renderer, effectiveSamples);
   const sceneRT = new THREE.WebGLRenderTarget(rtW, rtH, {
-    type: THREE.HalfFloatType,
+    ...hdrMsaa,
     samples: effectiveSamples,
     stencilBuffer: false,
     resolveDepthBuffer: true
@@ -238,7 +236,7 @@ export function createPostPipeline(
   const ensurePostRT = () => {
     if (!postRT) {
       postRT = new THREE.WebGLRenderTarget(curRtW, curRtH, {
-        type: THREE.HalfFloatType,
+        ...hdrSingle,
         samples: 0,
         depthBuffer: false,
         stencilBuffer: false
@@ -289,6 +287,10 @@ export function createPostPipeline(
       rings: 2,
       samples: gtaoPdSamples
     });
+    // c78 RGBA8 (UnsignedByteType) GTAO & Poisson-Denoise RTs: AO is strictly [0, 1] scalar ->
+    // halves GTAO write + Poisson denoise + TAA tAo DRAM bandwidth (-50%) & saves 2.56MB Retina / 0.68MB Mobile VRAM!
+    gtaoPass.gtaoRenderTarget.texture.type = THREE.UnsignedByteType;
+    gtaoPass.pdRenderTarget.texture.type = THREE.UnsignedByteType;
     gtaoPass.gtaoRenderTarget.depthBuffer = false;
     gtaoPass.gtaoRenderTarget.stencilBuffer = false;
     gtaoPass.pdRenderTarget.depthBuffer = false;
@@ -315,11 +317,11 @@ export function createPostPipeline(
     );
   }
 
-  // 5. Zero-Copy Depth-Reprojected Temporal Anti-Aliasing (outputs directly to writeHist -> eliminates full-Retina copyQuad!)
-  const taaPass = new TemporalAAPass(camera, sceneRT.depthTexture, rtW, rtH, { zeroCopy: true });
+  // 5. Zero-Copy Depth-Reprojected Temporal Anti-Aliasing (outputs directly to packed HDR writeHist -> -37.8MB VRAM & -50% bandwidth!)
+  const taaPass = new TemporalAAPass(camera, sceneRT.depthTexture, rtW, rtH, { zeroCopy: true, hdrOpts: hdrSingle });
   taaPass.enabled = highQuality;
 
-  // 6. Quarter-Area Low-Res Bloom (0.5x CSS input -> 4x fewer blur pixels across 12 passes & -5.3MB VRAM, fused into final SilverToneAndGradeShader!)
+  // 6. Quarter-Area Low-Res Packed HDR Bloom (0.5x CSS input -> R11F_G11F_B10F + NoBlending overwrite skips 12 gl.clear() calls!)
   let bloomPass;
   if (bloomEnabled === false) {
     bloomPass = { enabled: false, renderTargetBright: null, resolution: new THREE.Vector2(width, height), setSize() {}, dispose() {} };
@@ -327,14 +329,25 @@ export function createPostPipeline(
     const bw = Math.max(1, Math.round(width * 0.5));
     const bh = Math.max(1, Math.round(height * 0.5));
     bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.088, 0.64, 1.32);
-    const stripDepth = (t) => {
+    const prepBloomRT = (t) => {
       if (!t) return;
       t.depthBuffer = false;
       t.stencilBuffer = false;
+      t.texture.format = hdrSingle.format;
+      t.texture.type = hdrSingle.type;
     };
-    stripDepth(bloomPass.renderTargetBright);
-    for (const t of bloomPass.renderTargetsHorizontal) stripDepth(t);
-    for (const t of bloomPass.renderTargetsVertical) stripDepth(t);
+    prepBloomRT(bloomPass.renderTargetBright);
+    for (const t of bloomPass.renderTargetsHorizontal) prepBloomRT(t);
+    for (const t of bloomPass.renderTargetsVertical) prepBloomRT(t);
+    const prepBloomMat = (m) => {
+      if (!m) return;
+      m.blending = THREE.NoBlending;
+      m.depthTest = false;
+      m.depthWrite = false;
+    };
+    prepBloomMat(bloomPass.materialHighPassFilter);
+    prepBloomMat(bloomPass.compositeMaterial);
+    for (const m of bloomPass.separableBlurMaterials) prepBloomMat(m);
     bloomPass.enabled = useBloom;
   }
 
@@ -419,6 +432,7 @@ export function createPostPipeline(
     gradeMat.uniforms.tDiffuse.value = hdrTexture;
     gradeMat.uniforms.tBloom.value = bloomTex;
     gradeMat.uniforms.uBloomEnabled.value = bloomTex ? 1.0 : 0.0;
+    gradeMat.uniforms.uTaaActive.value = taaPass.enabled ? 1.0 : 0.0;
     gradeMat.uniforms.uExposure.value = renderer.toneMappingExposure;
     renderer.setRenderTarget(null);
     gradeQuad.render(renderer);

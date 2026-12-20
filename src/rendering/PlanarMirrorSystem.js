@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { updateSharedFogCamParams } from '../materials/SilverMaterials.js';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
+import { hdrTargetOpts } from './HdrFormat.js';
 
 /**
  * Physically-Based Linear HDR Architectural Silver-Mirror Shader:
@@ -395,10 +396,10 @@ export class PlanarMirrorSystem {
     return true;
   }
 
-  _ensureSlotRT(slot) {
+  _ensureSlotRT(slot, renderer) {
     if (!slot.rt) {
       slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
-        type: THREE.HalfFloatType,
+        ...hdrTargetOpts(renderer, slot.samples),
         samples: slot.samples,
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
@@ -744,7 +745,7 @@ export class PlanarMirrorSystem {
     this._reflFrustum.setFromProjectionMatrix(this._reflProjScreen);
     this._worldClipPlane.setFromNormalAndCoplanarPoint(normal, planePos);
 
-    const slotRT = this._ensureSlotRT(slot);
+    const slotRT = this._ensureSlotRT(slot, renderer);
     group.material.uniforms.tDiffuse.value = slotRT.texture;
 
     // 4. Oblique near-plane clipping (Lengyel 2005) — clips geometry strictly behind mirror plane!

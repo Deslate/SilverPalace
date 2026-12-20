@@ -386,7 +386,7 @@ async function boot() {
   const shadowProjScreen = new THREE.Matrix4();
   const shadowFrustum = new THREE.Frustum();
   let mainShadowKeepRadius = 0;
-  // c74 Lightweight 1x1 Shadow-Only Trigger RT & Empty-Frustum Camera (runs WebGLShadowMap cleanly with 0 main-pass draws!)
+  // c74/c78 Lightweight 1x1 Shadow-Only Trigger RT & Empty-Frustum Camera (runs WebGLShadowMap cleanly with 0 main-pass draws!)
   const shadowOnlyRT = new THREE.WebGLRenderTarget(1, 1, { depthBuffer: false, stencilBuffer: false });
   const shadowTriggerCam = new THREE.PerspectiveCamera(1, 1, 0.01, 0.02);
   shadowTriggerCam.position.set(0, -9999, 0);
@@ -411,6 +411,13 @@ async function boot() {
 
   const volumetricClouds = createTiangongVolumetricClouds(sharedUniforms, world.walk, activePerfProfile?.cloudOptions || {});
   world.stats.volumetricCloudVolumes = volumetricClouds.count;
+  // c78 Upload cloud 2D/3D LUTs immediately so their CPU TypedArrays free cleanly during boot!
+  if (volumetricClouds.seaMaterial?.uniforms) {
+    const cu = volumetricClouds.seaMaterial.uniforms;
+    if (cu.tChannelTopMap?.value) renderer.initTexture(cu.tChannelTopMap.value);
+    if (cu.tCauli2D?.value) renderer.initTexture(cu.tCauli2D.value);
+    if (cu.tNoise3D?.value) renderer.initTexture(cu.tNoise3D.value);
+  }
   // Layer-2 3D volumetric cloud twin: skipped by main camera (Layer 0+1), rendered by every Reflector virtual camera (Layer 0+1+2)!
   if (volumetricClouds.reflectionGroup) scene.add(volumetricClouds.reflectionGroup);
 
@@ -418,9 +425,12 @@ async function boot() {
   scene.add(atmosphereFX);
   markStage('cloudsAndFxMs');
 
-  // ONLY exclude horizonMirrorsGroup (pool ripple overlays sitting 5cm above water) from Reflector passes!
-  // Mid-ring palaces, 2,170 distant mountain palaces, viaducts, cloudSea, waterfalls, sunbeams & 693 3D cumulus clouds ALL reflect genuinely!
+  // Exclude pool ripple overlays + ultra-faint 0.10-0.24 alpha dust/mist cards from planar Reflector passes ONLY
+  // (MAIN pass keeps 100% of SilverAtmosphereFX; mirrors STILL reflect sky, palaces, waterfalls, sunbeams, CloudSea & 3D cumulus!)
   world.reflectExcludeObjects.push(world.horizonMirrorsGroup);
+  if (atmosphereFX.userData?.mirrorSkipObjects) {
+    world.reflectExcludeObjects.push(...atmosphereFX.userData.mirrorSkipObjects);
+  }
 
   setProgress(0.92, '正在组装银光电影级后处理管线（纯净 GTAO + 真深度裁剪体积云 + 全景反射 + TAA）…');
   const post = createPostPipeline(renderer, scene, camera, {
@@ -610,10 +620,16 @@ async function boot() {
       const prevCloudVis = cloudSea.visible;
       const prevFxVis = atmosphereFX.visible;
       const prevHorizMirrorVis = world.horizonMirrorsGroup.visible;
+      const prevMidVis = world.midRingGroup.visible;
+      const prevDistVis = world.distantRealmGroup.visible;
+      const prevHorizVis = world.horizonExtGroup.visible;
       skyDome.visible = false;
       cloudSea.visible = false;
       atmosphereFX.visible = false;
       world.horizonMirrorsGroup.visible = false;
+      world.midRingGroup.visible = false;
+      world.distantRealmGroup.visible = false;
+      world.horizonExtGroup.visible = false;
 
       const prevRT = renderer.getRenderTarget();
       const prevAutoClear = renderer.autoClear;
@@ -629,6 +645,9 @@ async function boot() {
       cloudSea.visible = prevCloudVis;
       atmosphereFX.visible = prevFxVis;
       world.horizonMirrorsGroup.visible = prevHorizMirrorVis;
+      world.midRingGroup.visible = prevMidVis;
+      world.distantRealmGroup.visible = prevDistVis;
+      world.horizonExtGroup.visible = prevHorizVis;
       for (let i = 0; i < tempUnfc.length; i++) tempUnfc[i].frustumCulled = false;
     }
 
@@ -644,8 +663,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c77',
-    perfProfile: `c77_${activePerfProfile.id}`,
+    version: 'c78',
+    perfProfile: `c78_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,

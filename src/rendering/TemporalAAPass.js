@@ -11,7 +11,7 @@ import { Pass, FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js'
  * - Slashes sub-pixel fine wire-mesh & specular aliasing shimmer during 30fps continuous camera motion!
  */
 export class TemporalAAPass extends Pass {
-  constructor(camera, depthTexture, width, height, { zeroCopy = false } = {}) {
+  constructor(camera, depthTexture, width, height, { zeroCopy = false, hdrOpts = null } = {}) {
     super();
     this.camera = camera;
     this.depthTexture = depthTexture;
@@ -22,7 +22,8 @@ export class TemporalAAPass extends Pass {
     this.height = Math.max(1, height);
 
     const rtOpts = {
-      type: THREE.HalfFloatType,
+      format: hdrOpts?.format ?? THREE.RGBAFormat,
+      type: hdrOpts?.type ?? THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
@@ -145,20 +146,6 @@ export class TemporalAAPass extends Pass {
           return max(result / max(wSum, 1e-5), vec3(0.0));
         }
 
-        vec3 sampleFusedNeighbor(vec2 uv, float hasCloud) {
-          vec3 s = max(texture2D(tCurrent, uv).rgb, vec3(0.0));
-          if (uFusedComp > 0.5) {
-            if (uAoIntensity > 0.001) {
-              s *= mix(vec3(1.0), texture2D(tAo, uv).rgb, uAoIntensity);
-            }
-            if (hasCloud > 0.5) {
-              vec4 cl = texture2D(tCloud, uv);
-              s = s * clamp(1.0 - cl.a, 0.0, 1.0) + cl.rgb;
-            }
-          }
-          return s;
-        }
-
         void main() {
           vec3 currRgb = max(texture2D(tCurrent, vUv).rgb, vec3(0.0));
           vec2 px = 1.0 / max(uResolution, vec2(1.0));
@@ -172,16 +159,20 @@ export class TemporalAAPass extends Pass {
           vec2 d2 = vUv + vec2(-px.x,  px.y); float dd2 = texture2D(tDepth, d2).x; if (dd2 < minDepth) { minDepth = dd2; bestUv = d2; }
           vec2 d3 = vUv + vec2( px.x,  px.y); float dd3 = texture2D(tDepth, d3).x; if (dd3 < minDepth) { minDepth = dd3; bestUv = d3; }
 
-          // c71 Zero-Copy Fused GTAO + Depth-Bilateral Volumetric Cloud Composite (eliminates postRT & FBO#33 -> -37.8MB VRAM & -75.6MB/frame DRAM!)
-          float hasCloud = 0.0;
+          // c71/c78 Zero-Copy Fused GTAO + Depth-Bilateral Volumetric Cloud Composite:
+          // Computes low-res aoMul (749x447 = 4x4 Retina px/texel) & cl (1224x731 = 2.35x2.35 Retina px/texel) ONCE
+          // and reuses them across the ±1px YCoCg cross neighbors -> eliminates 20-40M redundant RGBA16F fetches/frame!
+          vec3 aoMul = vec3(1.0);
+          float clInvA = 1.0;
+          vec3 clAdd = vec3(0.0);
           if (uFusedComp > 0.5) {
             if (uAoIntensity > 0.001) {
-              currRgb *= mix(vec3(1.0), texture2D(tAo, vUv).rgb, uAoIntensity);
+              aoMul = mix(vec3(1.0), texture2D(tAo, vUv).rgb, uAoIntensity);
+              currRgb *= aoMul;
             }
             if (uCloudWeight > 0.01) {
               vec4 clC = texture2D(tCloud, vUv);
               if (clC.a >= 0.0005) {
-                hasCloud = 1.0;
                 float zC = linearizeDepth(centerDepth);
                 float depthTol = max(zC * 0.055, 1.8);
                 vec4 clSum = clC;
@@ -200,7 +191,9 @@ export class TemporalAAPass extends Pass {
                 clSum += texture2D(tCloud, vUv + o3) * w3;
                 wSum += w0 + w1 + w2 + w3;
                 vec4 cl = clSum / wSum;
-                currRgb = currRgb * clamp(1.0 - cl.a, 0.0, 1.0) + cl.rgb;
+                clInvA = clamp(1.0 - cl.a, 0.0, 1.0);
+                clAdd = cl.rgb;
+                currRgb = currRgb * clInvA + clAdd;
               }
             }
           }
@@ -216,12 +209,18 @@ export class TemporalAAPass extends Pass {
           float validHist = (uReset < 0.5 && prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0) ? 1.0 : 0.0;
           vec2 safePrevUv = clamp(prevUv, vec2(0.0), vec2(1.0));
 
-          // 3. c71 5-Tap Cross Neighborhood Variance AABB in Karis-weighted YCoCg space
+          // 3. c78 5-Tap Cross Neighborhood Variance AABB + Folded 1px Specular Firefly Stabilizer:
+          // Reuses cached aoMul & clInvA/clAdd (0 extra tAo/tCloud fetches!) AND clamps isolated 1px specular
+          // spikes directly in Karis YCoCg registers -> eliminates 20M redundant HDR fetches in SilverToneAndGradeShader!
           vec3 currYcc = rgbToYCoCg(tonemapWeight(currRgb));
-          vec3 sN = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv + vec2(0.0, px.y), hasCloud)));
-          vec3 sS = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv - vec2(0.0, px.y), hasCloud)));
-          vec3 sE = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv + vec2(px.x, 0.0), hasCloud)));
-          vec3 sW = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv - vec2(px.x, 0.0), hasCloud)));
+          vec3 nN = max(texture2D(tCurrent, vUv + vec2(0.0, px.y)).rgb, vec3(0.0)) * aoMul * clInvA + clAdd;
+          vec3 nS = max(texture2D(tCurrent, vUv - vec2(0.0, px.y)).rgb, vec3(0.0)) * aoMul * clInvA + clAdd;
+          vec3 nE = max(texture2D(tCurrent, vUv + vec2(px.x, 0.0)).rgb, vec3(0.0)) * aoMul * clInvA + clAdd;
+          vec3 nW = max(texture2D(tCurrent, vUv - vec2(px.x, 0.0)).rgb, vec3(0.0)) * aoMul * clInvA + clAdd;
+          vec3 sN = rgbToYCoCg(tonemapWeight(nN));
+          vec3 sS = rgbToYCoCg(tonemapWeight(nS));
+          vec3 sE = rgbToYCoCg(tonemapWeight(nE));
+          vec3 sW = rgbToYCoCg(tonemapWeight(nW));
           vec3 m1 = currYcc + sN + sS + sE + sW;
           vec3 m2 = currYcc * currYcc + sN * sN + sS * sS + sE * sE + sW * sW;
           vec3 mu = m1 * 0.2;
@@ -229,6 +228,27 @@ export class TemporalAAPass extends Pass {
           float gamma = 1.22;
           vec3 boxMin = mu - gamma * sigma;
           vec3 boxMax = mu + gamma * sigma;
+
+          // Zero-fetch isolated 1px specular firefly & fine-wire edge-shimmer stabilizer in Karis perceptual luma space
+          float nbMaxL = max(max(sN.x, sS.x), max(sE.x, sW.x));
+          float nbMinL = min(min(sN.x, sS.x), min(sE.x, sW.x));
+          float spikeHi = smoothstep(0.055, 0.18, currYcc.x - nbMaxL);
+          float spikeLo = smoothstep(0.055, 0.18, nbMinL - currYcc.x);
+          float spikeW = max(spikeHi, spikeLo) * 0.82;
+          float localRange = nbMaxL - nbMinL;
+          float edgeDamp = smoothstep(0.24, 0.56, localRange) * smoothstep(0.03, 0.13, abs(currYcc.x - (nbMaxL + nbMinL) * 0.5));
+          if (spikeW > 0.001 || edgeDamp > 0.001) {
+            if (spikeW > 0.001) {
+              vec3 nbMinC = min(min(nN, nS), min(nE, nW));
+              vec3 nbMaxC = max(max(nN, nS), max(nE, nW));
+              currRgb = mix(currRgb, clamp(currRgb, nbMinC, nbMaxC), spikeW);
+            }
+            if (edgeDamp > 0.001) {
+              vec3 nbAvgC = (nN + nS + nE + nW) * 0.25;
+              currRgb = mix(currRgb, nbAvgC, edgeDamp * 0.28);
+            }
+            currYcc = rgbToYCoCg(tonemapWeight(currRgb));
+          }
 
           // c71 1-Tap Hardware Bilinear History Fetch (saves 20M RGBA16F fetches/frame at Retina vs 5-tap Catmull-Rom!)
           vec3 histRgb = max(texture2D(tHistory, safePrevUv).rgb, vec3(0.0));

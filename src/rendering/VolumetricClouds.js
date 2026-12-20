@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { GeometryCollector } from '../geometry/GeometryCollector.js';
 import { evalMountainHeight } from '../world/WorldTopography.js';
 
 function mulberry32(seed) {
@@ -251,20 +252,22 @@ function buildCloudSeaHeightmap(walk) {
     }
   }
 
-  // Pack into RGBA HalfFloat DataTexture (hardware LinearFilter, 0.03m precision!)
-  const packed = new Uint16Array(W * H * 4);
+  // c78 Pack into compact RG HalfFloat DataTexture (RG16F, 4 bytes/px vs RGBA16F 8 bytes/px -> -50% VRAM & bandwidth!)
+  const packed = new Uint16Array(W * H * 2);
   for (let i = 0; i < W * H; i++) {
-    packed[i * 4] = THREE.DataUtils.toHalfFloat(topArr[i]);
-    packed[i * 4 + 1] = THREE.DataUtils.toHalfFloat(relArr[i]);
-    packed[i * 4 + 2] = THREE.DataUtils.toHalfFloat(1.0);
-    packed[i * 4 + 3] = THREE.DataUtils.toHalfFloat(1.0);
+    packed[i * 2] = THREE.DataUtils.toHalfFloat(topArr[i]);
+    packed[i * 2 + 1] = THREE.DataUtils.toHalfFloat(relArr[i]);
   }
-  const tex = new THREE.DataTexture(packed, W, H, THREE.RGBAFormat, THREE.HalfFloatType);
+  const tex = new THREE.DataTexture(packed, W, H, THREE.RGFormat, THREE.HalfFloatType);
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.wrapS = THREE.ClampToEdgeWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
 
   return { tex, topArr, relArr, W, H, X0, X1, Z0, Z1, spanX, spanZ };
 }
@@ -344,6 +347,10 @@ function bakeCauli2DTexture(sunDir) {
   tex.minFilter = THREE.LinearFilter;
   tex.magFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
   return tex;
 }
 
@@ -451,6 +458,10 @@ function bakeCauli3DTexture() {
   tex3D.wrapR = THREE.RepeatWrapping;
   tex3D.unpackAlignment = 1;
   tex3D.needsUpdate = true;
+  tex3D.onUpdate = () => {
+    if (tex3D.image && tex3D.image.data) tex3D.image.data = null;
+    tex3D.onUpdate = null;
+  };
   return tex3D;
 }
 
@@ -1192,6 +1203,7 @@ export function createTiangongVolumetricClouds(
     g.setAttribute('aInvRad', new THREE.InstancedBufferAttribute(irArr, 3));
     g.setAttribute('aCloudMeta', new THREE.InstancedBufferAttribute(mArr, 4));
     g.computeBoundingSphere();
+    GeometryCollector.releaseGeometryCpuArrays(g);
     mesh.instanceMatrix.needsUpdate = true;
     mesh.computeBoundingSphere();
     mesh.frustumCulled = true;
@@ -1209,7 +1221,7 @@ export function createTiangongVolumetricClouds(
   // 1. Single displaced heightmap cloud-sea mesh (1 draw call, ZERO box seams!)
   // 2. Sculpted mountain/skyline cumulus domes twin
   // =========================================================================
-  const reflSeaGeom = new THREE.PlaneGeometry(hmap.spanX, hmap.spanZ, 128, 128);
+  const reflSeaGeom = new THREE.PlaneGeometry(hmap.spanX, hmap.spanZ, 96, 96);
   reflSeaGeom.rotateX(-Math.PI * 0.5);
   const rPos = reflSeaGeom.attributes.position;
   const cxMap = (hmap.X0 + hmap.X1) * 0.5;
@@ -1221,7 +1233,10 @@ export function createTiangongVolumetricClouds(
     const iz = Math.max(0, Math.min(hmap.H - 1, Math.round(((wz - hmap.Z0) / hmap.spanZ) * (hmap.H - 1))));
     rPos.setY(i, hmap.topArr[iz * hmap.W + ix] - 0.85);
   }
+  hmap.topArr = null;
+  hmap.relArr = null;
   reflSeaGeom.computeVertexNormals();
+  GeometryCollector.releaseGeometryCpuArrays(reflSeaGeom);
 
   const reflSeaMat = new THREE.ShaderMaterial({
     name: 'BakedLUTReflCloudSea',
