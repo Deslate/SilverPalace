@@ -299,7 +299,7 @@ function createNativeInstancedGroup(
         inst.instanceMatrix.needsUpdate = true;
         inst.computeBoundingSphere();
         inst.castShadow = castShadow && !isTransparentWire;
-        inst.receiveShadow = receiveShadow;
+        inst.receiveShadow = receiveShadow || matKey === 'wireStructure' || matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit';
         inst.frustumCulled = true;
         group.add(inst);
       } else {
@@ -323,7 +323,7 @@ function createNativeInstancedGroup(
         GeometryCollector.quantizeStaticMesh(mesh);
         GeometryCollector.releaseGeometryCpuArrays(g);
         mesh.castShadow = castShadow && !isTransparentWire;
-        mesh.receiveShadow = receiveShadow;
+        mesh.receiveShadow = receiveShadow || matKey === 'wireStructure' || matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit';
         mesh.frustumCulled = true;
         group.add(mesh);
       }

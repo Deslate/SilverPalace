@@ -19,10 +19,11 @@ import {
 } from '../geometry/PartsKit.js';
 
 /**
- * c77 LOD-Aware Balustrade Helper:
+ * c77/c80 LOD-Aware Balustrade Helper:
  * - detailed=true (LOD0 close-up): emits full carved fretwork / slatted balusters & orb finials (0.000 diff!).
- * - detailed=false (LOD1 >36m, midRing 120-420m, shadow/mirror LOD1): emits crisp 2-bar silver handrail + curb
- *   (24 tris vs 180-360 tris, -88%!) preserving exact architectural silhouette across Main, Mirror & Shadow passes!
+ * - detailed=false (LOD1 >36m, midRing 120-420m, shadow/mirror LOD1): c80 restores authentic Chinese balustrade
+ *   rhythm (handrail + mid-rail + curb + spaced vertical posts with finial tops) using ONLY lod1Silver
+ *   (0 extra draws, 0 alphaTest discard, ~4x leaner than LOD0 -> closes c77's visual gap with minimal cost!).
  */
 function emitLodAwareBalustrade(col, x1, y1, z1, x2, y2, z2, height = 1.08, detailed = true, opts = {}) {
   if (detailed) {
@@ -41,7 +42,19 @@ function emitLodAwareBalustrade(col, x1, y1, z1, x2, y2, z2, height = 1.08, deta
   const my = (y1 + y2) * 0.5;
   const mz = (z1 + z2) * 0.5;
   col.addBox('brightSilver', 0.14, 0.12, len, mx, my + height, mz, -pitch, yaw, 0);
+  col.addBox('brushedSilver', 0.10, 0.08, len, mx, my + height * 0.54, mz, -pitch, yaw, 0);
   col.addBox('brushedSilver', 0.14, 0.12, len, mx, my + 0.10, mz, -pitch, yaw, 0);
+  const bays = Math.max(1, Math.min(8, Math.round(horiz / 3.2)));
+  const startI = opts.endPosts === false ? 1 : 0;
+  const endI = opts.endPosts === false ? bays - 1 : bays;
+  const postH = height + 0.22;
+  for (let i = startI; i <= endI; i++) {
+    const t = i / bays;
+    const px = x1 + dx * t;
+    const py = y1 + dy * t;
+    const pz = z1 + dz * t;
+    col.addBox('brightSilver', 0.18, postH, 0.18, px, py + postH * 0.5, pz, 0, yaw, 0);
+  }
 }
 
 /**

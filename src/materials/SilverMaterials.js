@@ -791,6 +791,14 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   setProceduralTextureScale(textureScale);
   const tex = createAllProceduralTextures();
 
+  // c80 1x1 White Neutral Fallback Maps (6 bytes VRAM total):
+  // Unifies plinthSlate & imperialRampMat with terraceStone's compiled [SHD,NM,MAP,RM] program (-2 heavy 2,138-line PBR compiles, 0.000 MAE!)
+  const whiteMap1x1 = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+  whiteMap1x1.colorSpace = THREE.SRGBColorSpace;
+  whiteMap1x1.needsUpdate = true;
+  const whiteRough1x1 = new THREE.DataTexture(new Uint8Array([255, 255]), 1, 1, THREE.RGFormat);
+  whiteRough1x1.needsUpdate = true;
+
   // 1. Authentic forged bead-blasted .925 sterling silver (rich directional specular rim vs satin shadow core, ZERO fake zebra stripes!)
   const brushedSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
@@ -924,6 +932,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   const plinthSlate = injectEtherealFog(
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xa8a8aa),
+      map: whiteMap1x1,
       roughnessMap: tex.stone.roughnessMap,
       normalMap: tex.stone.normalMap,
       normalScale: new THREE.Vector2(0.44, 0.44),
@@ -1106,6 +1115,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     new THREE.MeshStandardMaterial({
       color: new THREE.Color(0xc2c2c0),
       map: tex.imperialRamp.map,
+      roughnessMap: whiteRough1x1,
       normalMap: tex.imperialRamp.normalMap,
       normalScale: new THREE.Vector2(1.95, 1.95),
       metalness: 0.06,

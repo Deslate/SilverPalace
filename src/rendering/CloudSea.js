@@ -220,6 +220,9 @@ export function createVolumetricCloudSea(sharedUniforms) {
     const mesh = new THREE.Mesh(isNorthBand ? northGeom : isOuterRing ? outerRingGeom : geom, mat);
     mesh.position.set(0, cfg.y, isNorthBand ? -1480 : isOuterRing ? -140 : 0);
     mesh.renderOrder = 2;
+    // c80: Far-north mountain cloud bands (z<-720m) sit on Layer 1 so MAIN & rank<=1 hero mirrors render them
+    // unchanged while rank>=2 secondary 512px mirrors (far=540m) skip 2 full-screen transparent layers!
+    if (isNorthBand) mesh.layers.set(1);
     group.add(mesh);
   }
 

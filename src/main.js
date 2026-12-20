@@ -663,9 +663,9 @@ async function boot() {
   let rafPaused = false;
 
   window.__silverPalace = {
-    ready: true,
-    version: 'c79',
-    perfProfile: `c79_${activePerfProfile.id}`,
+    ready: false,
+    version: 'c80',
+    perfProfile: `c80_${activePerfProfile.id}`,
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
     stats: world.stats,
@@ -998,13 +998,21 @@ async function boot() {
         }
       });
     }
-    // Initialize keyLight shadow map ONCE before pre-warm so every material compiles cleanly with USE_SHADOWMAP & zero GL_INVALID_OPERATION!
+    // Initialize keyLight shadow map ONCE before parallel pre-compile & pre-warm so every material compiles cleanly with USE_SHADOWMAP & zero GL_INVALID_OPERATION!
     lighting.updateShadowAnchor(camera.position);
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
     const prevShadowNeeds = renderer.shadowMap.needsUpdate;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
+    // c80 Parallel Shader Compilation (KHR_parallel_shader_compile):
+    // Bind preWarmRT FIRST so compileAsync compiles the EXACT linear-RT shaders (zero duplicate ACES backbuffer shaders!)
+    // across all CPU cores simultaneously before the 16x16 pre-warm VBO-upload render!
     renderer.setRenderTarget(preWarmRT);
+    if (typeof renderer.compileAsync === 'function') {
+      camera.layers.enable(2);
+      await renderer.compileAsync(scene, camera);
+      camera.layers.disable(2);
+    }
     renderer.render(scene, camera);
     renderer.setRenderTarget(null);
     preWarmRT.dispose();
@@ -1018,6 +1026,7 @@ async function boot() {
   renderFrame(0.016);
   markStage('firstRenderAndCompileMs');
   bootTimings.totalBootMs = +(performance.now() - tBoot0).toFixed(1);
+  window.__silverPalace.ready = true;
   setProgress(1.0, '银阙天宫境 · 就绪');
   overlay.classList.add('fade-out');
   hud.classList.remove('hud-hidden');
