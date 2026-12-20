@@ -47,6 +47,13 @@ export class TemporalAAPass extends Pass {
         tCurrent: { value: null },
         tHistory: { value: null },
         tDepth: { value: depthTexture },
+        tAo: { value: null },
+        tCloud: { value: null },
+        uFusedComp: { value: 0.0 },
+        uAoIntensity: { value: 0.0 },
+        uCloudWeight: { value: 0.0 },
+        uCloudTexel: { value: new THREE.Vector2(1 / 960, 1 / 540) },
+        uCamClip: { value: new THREE.Vector2(camera.near, camera.far) },
         uResolution: { value: new THREE.Vector2(this.width, this.height) },
         uCurrInvVP: { value: new THREE.Matrix4() },
         uPrevVP: { value: new THREE.Matrix4() },
@@ -65,6 +72,13 @@ export class TemporalAAPass extends Pass {
         uniform sampler2D tCurrent;
         uniform sampler2D tHistory;
         uniform sampler2D tDepth;
+        uniform sampler2D tAo;
+        uniform sampler2D tCloud;
+        uniform float uFusedComp;
+        uniform float uAoIntensity;
+        uniform float uCloudWeight;
+        uniform vec2 uCloudTexel;
+        uniform vec2 uCamClip;
         uniform vec2 uResolution;
         uniform mat4 uCurrInvVP;
         uniform mat4 uPrevVP;
@@ -72,6 +86,12 @@ export class TemporalAAPass extends Pass {
         uniform float uBlendMin;
         uniform float uBlendMax;
         varying vec2 vUv;
+
+        float linearizeDepth(float d) {
+          float n = uCamClip.x;
+          float f = uCamClip.y;
+          return (n * f) / max(f - d * (f - n), 0.0001);
+        }
 
         vec3 rgbToYCoCg(vec3 c) {
           return vec3(
@@ -125,17 +145,65 @@ export class TemporalAAPass extends Pass {
           return max(result / max(wSum, 1e-5), vec3(0.0));
         }
 
+        vec3 sampleFusedNeighbor(vec2 uv, float hasCloud) {
+          vec3 s = max(texture2D(tCurrent, uv).rgb, vec3(0.0));
+          if (uFusedComp > 0.5) {
+            if (uAoIntensity > 0.001) {
+              s *= mix(vec3(1.0), texture2D(tAo, uv).rgb, uAoIntensity);
+            }
+            if (hasCloud > 0.5) {
+              vec4 cl = texture2D(tCloud, uv);
+              s = s * clamp(1.0 - cl.a, 0.0, 1.0) + cl.rgb;
+            }
+          }
+          return s;
+        }
+
         void main() {
           vec3 currRgb = max(texture2D(tCurrent, vUv).rgb, vec3(0.0));
           vec2 px = 1.0 / max(uResolution, vec2(1.0));
 
-          // 1. c68 5-Tap Cross Closest-Depth Dilation (center + 4 corners: saves 20M full-Retina depth fetches/frame with identical foreground wire velocity!)
-          float minDepth = texture2D(tDepth, vUv).x;
+          // 1. c68 5-Tap Cross Closest-Depth Dilation (reused for fused bilateral cloud center depth!)
+          float centerDepth = texture2D(tDepth, vUv).x;
+          float minDepth = centerDepth;
           vec2 bestUv = vUv;
           vec2 d0 = vUv + vec2(-px.x, -px.y); float dd0 = texture2D(tDepth, d0).x; if (dd0 < minDepth) { minDepth = dd0; bestUv = d0; }
           vec2 d1 = vUv + vec2( px.x, -px.y); float dd1 = texture2D(tDepth, d1).x; if (dd1 < minDepth) { minDepth = dd1; bestUv = d1; }
           vec2 d2 = vUv + vec2(-px.x,  px.y); float dd2 = texture2D(tDepth, d2).x; if (dd2 < minDepth) { minDepth = dd2; bestUv = d2; }
           vec2 d3 = vUv + vec2( px.x,  px.y); float dd3 = texture2D(tDepth, d3).x; if (dd3 < minDepth) { minDepth = dd3; bestUv = d3; }
+
+          // c71 Zero-Copy Fused GTAO + Depth-Bilateral Volumetric Cloud Composite (eliminates postRT & FBO#33 -> -37.8MB VRAM & -75.6MB/frame DRAM!)
+          float hasCloud = 0.0;
+          if (uFusedComp > 0.5) {
+            if (uAoIntensity > 0.001) {
+              currRgb *= mix(vec3(1.0), texture2D(tAo, vUv).rgb, uAoIntensity);
+            }
+            if (uCloudWeight > 0.01) {
+              vec4 clC = texture2D(tCloud, vUv);
+              if (clC.a >= 0.0005) {
+                hasCloud = 1.0;
+                float zC = linearizeDepth(centerDepth);
+                float depthTol = max(zC * 0.055, 1.8);
+                vec4 clSum = clC;
+                float wSum = 1.0;
+                vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;
+                vec2 o1 = vec2(-0.85,  0.85) * uCloudTexel;
+                vec2 o2 = vec2( 0.85, -0.85) * uCloudTexel;
+                vec2 o3 = vec2(-0.85, -0.85) * uCloudTexel;
+                float w0 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o0).x) - zC) / depthTol);
+                float w1 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o1).x) - zC) / depthTol);
+                float w2 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o2).x) - zC) / depthTol);
+                float w3 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o3).x) - zC) / depthTol);
+                clSum += texture2D(tCloud, vUv + o0) * w0;
+                clSum += texture2D(tCloud, vUv + o1) * w1;
+                clSum += texture2D(tCloud, vUv + o2) * w2;
+                clSum += texture2D(tCloud, vUv + o3) * w3;
+                wSum += w0 + w1 + w2 + w3;
+                vec4 cl = clSum / wSum;
+                currRgb = currRgb * clamp(1.0 - cl.a, 0.0, 1.0) + cl.rgb;
+              }
+            }
+          }
 
           // 2. Exact 3D Camera-Matrix Reprojection: current NDC -> world -> previous UV
           vec4 ndc = vec4(bestUv * 2.0 - 1.0, minDepth * 2.0 - 1.0, 1.0);
@@ -143,30 +211,27 @@ export class TemporalAAPass extends Pass {
           wp /= max(abs(wp.w), 1e-6) * (wp.w < 0.0 ? -1.0 : 1.0);
           vec4 prevClip = uPrevVP * wp;
           vec2 prevUv = (prevClip.xy / max(abs(prevClip.w), 1e-6)) * 0.5 + 0.5;
-          // Apply the same sub-pixel offset from dilated bestUv back to vUv
           prevUv += (vUv - bestUv);
 
-          // Valid-history mask (computed without varying early-return before texture2D loops -> zero D3D11 X3595 warnings!)
           float validHist = (uReset < 0.5 && prevClip.w > 0.0 && prevUv.x >= 0.0 && prevUv.x <= 1.0 && prevUv.y >= 0.0 && prevUv.y <= 1.0) ? 1.0 : 0.0;
           vec2 safePrevUv = clamp(prevUv, vec2(0.0), vec2(1.0));
 
-          // 3. c70 5-Tap Cross Neighborhood Variance AABB in Karis-weighted YCoCg space
-          //    (reuses currRgb + 4 cardinal taps: saves 20M RGBA16F fetches/frame at Retina with identical ghost-free clamping!)
+          // 3. c71 5-Tap Cross Neighborhood Variance AABB in Karis-weighted YCoCg space
           vec3 currYcc = rgbToYCoCg(tonemapWeight(currRgb));
-          vec3 sN = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv + vec2(0.0, px.y)).rgb, vec3(0.0))));
-          vec3 sS = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv - vec2(0.0, px.y)).rgb, vec3(0.0))));
-          vec3 sE = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv + vec2(px.x, 0.0)).rgb, vec3(0.0))));
-          vec3 sW = rgbToYCoCg(tonemapWeight(max(texture2D(tCurrent, vUv - vec2(px.x, 0.0)).rgb, vec3(0.0))));
+          vec3 sN = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv + vec2(0.0, px.y), hasCloud)));
+          vec3 sS = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv - vec2(0.0, px.y), hasCloud)));
+          vec3 sE = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv + vec2(px.x, 0.0), hasCloud)));
+          vec3 sW = rgbToYCoCg(tonemapWeight(sampleFusedNeighbor(vUv - vec2(px.x, 0.0), hasCloud)));
           vec3 m1 = currYcc + sN + sS + sE + sW;
           vec3 m2 = currYcc * currYcc + sN * sN + sS * sS + sE * sE + sW * sW;
           vec3 mu = m1 * 0.2;
           vec3 sigma = sqrt(max(m2 * 0.2 - mu * mu, vec3(0.0)));
-          // Tight variance gamma (1.22) + Catmull-Rom bicubic history keeps moving filigree razor-sharp with ZERO ghosting trails!
           float gamma = 1.22;
           vec3 boxMin = mu - gamma * sigma;
           vec3 boxMax = mu + gamma * sigma;
 
-          vec3 histRgb = sampleHistoryCatmullRom(tHistory, safePrevUv, uResolution);
+          // c71 1-Tap Hardware Bilinear History Fetch (saves 20M RGBA16F fetches/frame at Retina vs 5-tap Catmull-Rom!)
+          vec3 histRgb = max(texture2D(tHistory, safePrevUv).rgb, vec3(0.0));
           vec3 histYcc = rgbToYCoCg(tonemapWeight(histRgb));
 
           // Clamp reprojected history into current neighborhood variance box
@@ -200,6 +265,21 @@ export class TemporalAAPass extends Pass {
 
     this.fsQuad = new FullScreenQuad(this.material);
     this.copyQuad = new FullScreenQuad(this.copyMat);
+  }
+
+  setFusedComposite({ aoTex = null, aoIntensity = 0.0, cloudTex = null, cloudWeight = 0.0, cloudW = 960, cloudH = 540 } = {}) {
+    const u = this.material.uniforms;
+    u.uFusedComp.value = 1.0;
+    u.tAo.value = aoTex;
+    u.uAoIntensity.value = aoTex ? aoIntensity : 0.0;
+    u.tCloud.value = cloudTex;
+    u.uCloudWeight.value = cloudTex ? cloudWeight : 0.0;
+    u.uCloudTexel.value.set(1 / Math.max(1, cloudW), 1 / Math.max(1, cloudH));
+    u.uCamClip.value.set(this.camera.near, this.camera.far);
+  }
+
+  clearFusedComposite() {
+    this.material.uniforms.uFusedComp.value = 0.0;
   }
 
   reset() {

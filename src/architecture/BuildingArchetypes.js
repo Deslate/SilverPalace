@@ -649,7 +649,7 @@ export function buildSilverArcadeBay({ bayLen = 8.0, width = 9.2, colH = 6.2, de
     });
     // Low fretwork outer arcade rail (omitted on openSides crosswalk bays so player walks straight into side courtyards!)
     if (!openSides) {
-      emitBalustradeRun(col, sx * (hx + 1.2), 0, -hz, sx * (hx + 1.2), 0, hz, 0.98, { maxBay: 2.0, endPosts: false });
+      emitBalustradeRun(col, sx * (hx + 1.2), 0, -hz, sx * (hx + 1.2), 0, hz, 0.98, { maxBay: 2.0, endPosts: false, simplePosts: !detailed });
     }
   }
 
@@ -684,9 +684,11 @@ export function buildCeremonialPaifangGate({ detailed = true, lotusCrown = false
     col.addBox('darkPewter', 1.22, 0.16, 2.10, cx, 0.30, 0);
     col.addBox('brushedSilver', 1.30, 0.24, 2.16, cx, 0.48, 0);
     col.addBox('brightSilver', 1.38, 0.10, 2.26, cx, 0.64, 0);
-    for (const sz of [-1, 1]) {
-      col.addCyl('brushedSilver', 0.44, 0.44, 0.44, 16, cx, 0.98, sz * 0.66, 0, 0, Math.PI * 0.5);
-      col.addCyl('brightSilver', 0.28, 0.28, 0.52, 14, cx, 0.98, sz * 0.66, 0, 0, Math.PI * 0.5);
+    if (detailed) {
+      for (const sz of [-1, 1]) {
+        col.addCyl('brushedSilver', 0.44, 0.44, 0.44, 16, cx, 0.98, sz * 0.66, 0, 0, Math.PI * 0.5);
+        col.addCyl('brightSilver', 0.28, 0.28, 0.52, 14, cx, 0.98, sz * 0.66, 0, 0, Math.PI * 0.5);
+      }
     }
   }
 
@@ -817,8 +819,8 @@ export function buildCoveredSkyBridge({ length = 32.0, width = 5.6, archHeight =
     col.addBox('brightSilver', 0.18, 0.24, slabLen + 0.1, -hx - 0.04, ym - 0.12, zm, -pitch, 0, 0);
 
     // Fretwork railings along both sides of bridge
-    emitBalustradeRun(col, hx - 0.08, y0, z0, hx - 0.08, y1, z1, 1.06, { maxBay: 2.0 });
-    emitBalustradeRun(col, -hx + 0.08, y0, z0, -hx + 0.08, y1, z1, 1.06, { maxBay: 2.0 });
+    emitBalustradeRun(col, hx - 0.08, y0, z0, hx - 0.08, y1, z1, 1.06, { maxBay: 2.0, simplePosts: !detailed });
+    emitBalustradeRun(col, -hx + 0.08, y0, z0, -hx + 0.08, y1, z1, 1.06, { maxBay: 2.0, simplePosts: !detailed });
 
     // Columns at segment joints + covered undulating straight-segment roof canopy
     if (i > 0 && i < segs) {
@@ -850,14 +852,17 @@ export function buildCoveredSkyBridge({ length = 32.0, width = 5.6, archHeight =
   });
 
   // Sculpted architectural double-pier bridge spandrels with cross-braced silver truss beams & diagonal arch struts!
+  const pierSeg = detailed ? 12 : 6;
   for (const pz of [-length * 0.34, length * 0.34]) {
     const py = archY(pz);
     for (const sx of [-1, 1]) {
       const px = sx * (hx - 0.48);
-      col.addCyl('brushedSilver', 0.44, 0.58, 18.0, 12, px, py - 9.4, pz);
-      col.addCyl('brightSilver', 0.56, 0.56, 0.24, 12, px, py - 1.1, pz);
-      col.addCyl('brightSilver', 0.58, 0.58, 0.22, 12, px, py - 5.4, pz);
-      col.addCyl('brightSilver', 0.62, 0.62, 0.22, 12, px, py - 10.2, pz);
+      col.addCyl('brushedSilver', 0.44, 0.58, 18.0, pierSeg, px, py - 9.4, pz, 0, 0, 0, !detailed);
+      if (detailed) {
+        col.addCyl('brightSilver', 0.56, 0.56, 0.24, pierSeg, px, py - 1.1, pz);
+        col.addCyl('brightSilver', 0.58, 0.58, 0.22, pierSeg, px, py - 5.4, pz);
+        col.addCyl('brightSilver', 0.62, 0.62, 0.22, pierSeg, px, py - 10.2, pz);
+      }
       // Exact endpoint-to-endpoint diagonal arch knee-brace welded flush from pier collar (P1) up into bridge arch girder (P2)!
       const zPier = pz;
       const yPier = py - 3.2;
@@ -949,7 +954,7 @@ export function buildCoveredWalkwayBay({ bayLen = 9.0, width = 4.6, colH = 4.6, 
     if (detailed) {
       col.addPlane('beamFriezeMat', bayLen - 0.5, 0.58, sx * (hx - 0.16), colH - 0.68, 0, 0, sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
     }
-    emitBalustradeRun(col, sx * (hx - 0.08), 0, -hz, sx * (hx - 0.08), 0, hz, 0.96, { maxBay: 2.25, endPosts: false });
+    emitBalustradeRun(col, sx * (hx - 0.08), 0, -hz, sx * (hx - 0.08), 0, hz, 0.96, { maxBay: 2.25, endPosts: false, simplePosts: !detailed });
   }
   col.addBox('brushedSilver', width, 0.26, 0.22, 0, colH - 0.16, -hz);
   if (detailed) {
@@ -995,14 +1000,14 @@ export function buildOuterPalaceCompound(variant = 0) {
     for (let f = 0; f < 4; f++) {
       const r = 6.8 * Math.pow(0.83, f);
       const fh = 4.8 * Math.pow(0.94, f);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.24, 0.26, fh, Math.cos(a) * r * 0.86, y + fh * 0.5, Math.sin(a) * r * 0.86);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.28, 0.30, fh, Math.cos(a) * r * 0.86, y + fh * 0.5, Math.sin(a) * r * 0.86);
       }
       if (f > 0) {
-        col.addCyl('brightSilver', r + 0.9, r + 0.9, 0.24, 8, 0, y, 0, 0, Math.PI / 8, 0, true);
+        col.addCyl('brightSilver', r + 0.9, r + 0.9, 0.24, 6, 0, y, 0, 0, Math.PI / 6, 0, true);
       }
-      col.addCyl('wireStructure', r * 0.48, r * 0.50, fh * 0.92, 8, 0, y + fh * 0.46, 0, 0, Math.PI / 8, 0, true, 0.55);
+      col.addCyl('wireStructure', r * 0.48, r * 0.50, fh * 0.92, 6, 0, y + fh * 0.46, 0, 0, Math.PI / 6, 0, true, 0.55);
       emitOctagonalRoof(col, 0, y + fh, 0, r + 2.3, { height: f === 3 ? 4.8 : 2.3, cornerLift: 0.78, dragonCaisson: false, detailed: false });
       y += fh + 1.8;
     }
@@ -1049,14 +1054,14 @@ export function buildOuterPalaceCompound(variant = 0) {
     for (let f = 0; f < 6; f++) {
       const r = 5.6 * Math.pow(0.86, f);
       const fh = 4.5 * Math.pow(0.95, f);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.21, 0.23, fh, Math.cos(a) * r * 0.88, y + fh * 0.5, Math.sin(a) * r * 0.88);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.25, 0.27, fh, Math.cos(a) * r * 0.88, y + fh * 0.5, Math.sin(a) * r * 0.88);
       }
       if (f > 0) {
-        col.addCyl('brightSilver', r + 0.8, r + 0.8, 0.22, 8, 0, y, 0, 0, Math.PI / 8, 0, true);
+        col.addCyl('brightSilver', r + 0.8, r + 0.8, 0.22, 6, 0, y, 0, 0, Math.PI / 6, 0, true);
       }
-      col.addCyl('wireStructure', r * 0.44, r * 0.46, fh * 0.9, 8, 0, y + fh * 0.45, 0, 0, Math.PI / 8, 0, true, 0.55);
+      col.addCyl('wireStructure', r * 0.44, r * 0.46, fh * 0.9, 6, 0, y + fh * 0.45, 0, 0, Math.PI / 6, 0, true, 0.55);
       emitOctagonalRoof(col, 0, y + fh, 0, r + 2.1, { height: f === 5 ? 4.6 : 1.9, cornerLift: 0.74, dragonCaisson: false, detailed: false });
       y += fh + 1.45;
     }
@@ -1122,11 +1127,11 @@ export function buildOuterPalaceCompound(variant = 0) {
     for (let f = 0; f < 3; f++) {
       const r = 9.2 * Math.pow(0.81, f);
       const fh = 5.4 * Math.pow(0.92, f);
-      for (let i = 0; i < 8; i++) {
-        const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
-        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.28, 0.30, fh, Math.cos(a) * r * 0.88, y + fh * 0.5, Math.sin(a) * r * 0.88);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        addFarCol(f === 0 ? 'brushedSilver' : 'brightSilver', 0.32, 0.34, fh, Math.cos(a) * r * 0.88, y + fh * 0.5, Math.sin(a) * r * 0.88);
       }
-      col.addCyl('wireStructure', r * 0.52, r * 0.54, fh * 0.92, 8, 0, y + fh * 0.46, 0, 0, Math.PI / 8, 0, true, 0.55);
+      col.addCyl('wireStructure', r * 0.52, r * 0.54, fh * 0.92, 6, 0, y + fh * 0.46, 0, 0, Math.PI / 6, 0, true, 0.55);
       emitOctagonalRoof(col, 0, y + fh, 0, r + 2.6, { height: f === 2 ? 5.2 : 2.5, cornerLift: 0.85, dragonCaisson: false, detailed: false });
       y += fh + 2.1;
     }
@@ -1364,12 +1369,12 @@ export function buildDoubleStoryWingedPavilion({
   const rz = hz + 1.25;
   const gap = 2.0;
   for (const sz of [-1, 1]) {
-    emitBalustradeRun(col, -rx, 0, sz * rz, -gap, 0, sz * rz, 1.05, { style: 'slatted' });
-    emitBalustradeRun(col, gap, 0, sz * rz, rx, 0, sz * rz, 1.05, { style: 'slatted' });
+    emitBalustradeRun(col, -rx, 0, sz * rz, -gap, 0, sz * rz, 1.05, { style: 'slatted', simplePosts: !detailed });
+    emitBalustradeRun(col, gap, 0, sz * rz, rx, 0, sz * rz, 1.05, { style: 'slatted', simplePosts: !detailed });
   }
   for (const sx of [-1, 1]) {
-    emitBalustradeRun(col, sx * rx, 0, -rz, sx * rx, 0, -gap, 1.05, { style: 'slatted' });
-    emitBalustradeRun(col, sx * rx, 0, gap, sx * rx, 0, rz, 1.05, { style: 'slatted' });
+    emitBalustradeRun(col, sx * rx, 0, -rz, sx * rx, 0, -gap, 1.05, { style: 'slatted', simplePosts: !detailed });
+    emitBalustradeRun(col, sx * rx, 0, gap, sx * rx, 0, rz, 1.05, { style: 'slatted', simplePosts: !detailed });
   }
 
   // Lower sweeping waist eave (重檐下檐)
@@ -1393,10 +1398,10 @@ export function buildDoubleStoryWingedPavilion({
   col.addBox('brightSilver', uw + 2.7, 0.16, ud + 2.7, 0, y2 - 0.32, 0);
   const br2x = uhx + 1.1;
   const br2z = uhz + 1.1;
-  emitBalustradeRun(col, -br2x, y2, br2z, br2x, y2, br2z, 1.04, { style: 'slatted' });
-  emitBalustradeRun(col, -br2x, y2, -br2z, br2x, y2, -br2z, 1.04, { style: 'slatted' });
-  emitBalustradeRun(col, br2x, y2, -br2z, br2x, y2, br2z, 1.04, { style: 'slatted' });
-  emitBalustradeRun(col, -br2x, y2, -br2z, -br2x, y2, br2z, 1.04, { style: 'slatted' });
+  emitBalustradeRun(col, -br2x, y2, br2z, br2x, y2, br2z, 1.04, { style: 'slatted', simplePosts: !detailed });
+  emitBalustradeRun(col, -br2x, y2, -br2z, br2x, y2, -br2z, 1.04, { style: 'slatted', simplePosts: !detailed });
+  emitBalustradeRun(col, br2x, y2, -br2z, br2x, y2, br2z, 1.04, { style: 'slatted', simplePosts: !detailed });
+  emitBalustradeRun(col, -br2x, y2, -br2z, -br2x, y2, br2z, 1.04, { style: 'slatted', simplePosts: !detailed });
 
   for (const [cx, cz, diagAngle] of [
     [-uhx, -uhz, Math.PI * 0.25],
@@ -1404,7 +1409,7 @@ export function buildDoubleStoryWingedPavilion({
     [uhx, uhz, -Math.PI * 0.75],
     [-uhx, uhz, -Math.PI * 0.25]
   ]) {
-    emitMeshColumn(col, cx, y2, cz, upperColH, 0.26);
+    emitMeshColumn(col, cx, y2, cz, upperColH, 0.26, detailed);
     emitDougong(col, cx, y2 + upperColH, cz, diagAngle - Math.PI * 0.25, 0.96, { corner: true, detailed });
   }
   const b2Y = y2 + upperColH - 0.2;
@@ -1479,10 +1484,11 @@ export function buildWalkableSilverRotunda({ radius = 8.0, lowerColH = 5.8, uppe
   const sides = 12;
 
   // 2-tier circular stepped imperial plinth (+0.055m threshold step -> ZERO z-fighting!)
-  col.addCyl('plinthSlate', radius + 2.8, radius + 3.2, 0.42, 24, 0, -1.75, 0);
-  col.addCyl('darkPewter', radius + 2.3, radius + 2.5, 1.15, 24, 0, -0.98, 0);
-  col.addCyl('brightSilver', radius + 2.5, radius + 2.5, 0.18, 24, 0, -0.26, 0);
-  col.addCyl('terraceStone', radius + 2.1, radius + 2.1, 0.24, 24, 0, -0.065, 0);
+  const pSeg = detailed ? 24 : 12;
+  col.addCyl('plinthSlate', radius + 2.8, radius + 3.2, 0.42, pSeg, 0, -1.75, 0);
+  col.addCyl('darkPewter', radius + 2.3, radius + 2.5, 1.15, pSeg, 0, -0.98, 0);
+  col.addCyl('brightSilver', radius + 2.5, radius + 2.5, 0.18, pSeg, 0, -0.26, 0);
+  col.addCyl('terraceStone', radius + 2.1, radius + 2.1, 0.24, pSeg, 0, -0.065, 0);
 
   // 12 solid fluted load-bearing perimeter columns + Dougong + circular architrave + 4 open axial entries
   for (let i = 0; i < sides; i++) {
@@ -1518,7 +1524,8 @@ export function buildWalkableSilverRotunda({ radius = 8.0, lowerColH = 5.8, uppe
       const rr = radius + 1.55;
       emitBalustradeRun(col, Math.cos(a) * rr, 0, Math.sin(a) * rr, Math.cos(aNext) * rr, 0, Math.sin(aNext) * rr, 1.05, {
         style: 'slatted',
-        maxBay: 2.2
+        maxBay: 2.2,
+        simplePosts: !detailed
       });
     }
   }
@@ -1538,7 +1545,7 @@ export function buildWalkableSilverRotunda({ radius = 8.0, lowerColH = 5.8, uppe
   for (let i = 0; i < sides; i++) {
     const a = (i / sides) * Math.PI * 2 + Math.PI / 12;
     const aNext = ((i + 1) / sides) * Math.PI * 2 + Math.PI / 12;
-    emitMeshColumn(col, Math.cos(a) * r2, y2, Math.sin(a) * r2, upperColH, 0.23);
+    emitMeshColumn(col, Math.cos(a) * r2, y2, Math.sin(a) * r2, upperColH, 0.23, detailed);
     emitDougong(col, Math.cos(a) * r2, y2 + upperColH, Math.sin(a) * r2, -a, 0.85, { detailed: false });
     const p0x = Math.cos(a) * br;
     const p0z = Math.sin(a) * br;
@@ -1628,7 +1635,7 @@ export function buildLakesideGableAlcove({ width = 6.4, depth = 6.4, colH = 4.6,
 
   // Built-in traditional Meirenkao resting benches (美人靠) on East & West sides while keeping N/S walkable!
   for (const sx of [-1, 1]) {
-    emitBalustradeRun(col, sx * (hx + 0.28), 0, -hz + 0.35, sx * (hx + 0.28), 0, hz - 0.35, 0.98, { style: 'slatted' });
+    emitBalustradeRun(col, sx * (hx + 0.28), 0, -hz + 0.35, sx * (hx + 0.28), 0, hz - 0.35, 0.98, { style: 'slatted', simplePosts: !detailed });
     // Sculpted silver seating bench cantilevered inward
     col.addBox('brightSilver', 0.54, 0.08, depth - 1.2, sx * (hx - 0.05), 0.48, 0);
     col.addBox('brushedSilver', 0.36, 0.46, 0.14, sx * (hx - 0.05), 0.23, -hz * 0.55);

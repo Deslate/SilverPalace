@@ -8,18 +8,23 @@ const _vB = new THREE.Vector3();
  * (faithful to ref8.png, ref14.jpg, ref15.jpg).
  */
 export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { detailed = true } = {}) {
-  const seg = detailed ? 10 : 5;
-  // Grounded 3-tier Chinese Architectural Drum Plinth (方形素覆盆鼓镜柱础 — adds heavy masonry weight & GTAO grounding!)
-  if (detailed) {
-    col.addBox('plinthSlate', radius * 3.35, 0.09, radius * 3.35, x, y + 0.045, z);
-    col.addBox('darkPewter', radius * 3.10, 0.035, radius * 3.10, x, y + 0.105, z);
-    col.addCyl('plinthSlate', radius * 1.44, radius * 1.58, 0.16, seg, x, y + 0.20, z, 0, 0, 0, true);
-    col.addCyl('darkPewter', radius * 1.42, radius * 1.42, 0.025, seg, x, y + 0.29, z, 0, 0, 0, true);
-    col.addCyl('brightSilver', radius * 1.18, radius * 1.36, 0.14, seg, x, y + 0.37, z, 0, 0, 0, true);
-  } else {
-    col.addCyl('plinthSlate', radius * 1.48, radius * 1.62, 0.26, 5, x, y + 0.13, z, 0, 0, 0, true);
-    col.addCyl('brightSilver', radius * 1.24, radius * 1.38, 0.16, seg, x, y + 0.34, z, 0, 0, 0, true);
+  // c71 Lean LOD1/MidRing Column (>36m / 120-420m): 3 clean 5-sided cylinders (30 tris vs 102 tris, -71%!)
+  // Preserves exact stepped drum base, tapered silver shaft & flared lotus capital silhouette!
+  if (!detailed) {
+    col.addCyl('plinthSlate', radius * 1.44, radius * 1.60, 0.36, 5, x, y + 0.18, z, 0, 0, 0, true);
+    const shaftH = Math.max(0.8, height - 0.72);
+    col.addCyl('brushedSilver', radius * 0.96, radius * 1.02, shaftH, 5, x, y + 0.36 + shaftH * 0.5, z, 0, 0, 0, true);
+    col.addCyl('brightSilver', radius * 1.64, radius * 1.04, 0.36, 5, x, y + height - 0.18, z, 0, 0, 0, true);
+    return;
   }
+
+  const seg = 10;
+  // Grounded 3-tier Chinese Architectural Drum Plinth (方形素覆盆鼓镜柱础 — adds heavy masonry weight & GTAO grounding!)
+  col.addBox('plinthSlate', radius * 3.35, 0.09, radius * 3.35, x, y + 0.045, z);
+  col.addBox('darkPewter', radius * 3.10, 0.035, radius * 3.10, x, y + 0.105, z);
+  col.addCyl('plinthSlate', radius * 1.44, radius * 1.58, 0.16, seg, x, y + 0.20, z, 0, 0, 0, true);
+  col.addCyl('darkPewter', radius * 1.42, radius * 1.42, 0.025, seg, x, y + 0.29, z, 0, 0, 0, true);
+  col.addCyl('brightSilver', radius * 1.18, radius * 1.36, 0.14, seg, x, y + 0.37, z, 0, 0, 0, true);
 
   // Main solid satin brushed silver shaft (openEnded: top/bottom caps are 100% buried inside plinth & collar -> ZERO visual diff!)
   const shaftH = Math.max(0.8, height - 1.15);
@@ -27,61 +32,53 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
 
   const neckY = y + height - 0.72;
   // Bolted structural metal flange collar below fluted neck (exact ref15.jpg detail!)
-  if (detailed) {
-    col.addCyl('brushedSilver', radius * 1.24, radius * 1.24, 0.22, seg, x, neckY - 0.34, z, 0, 0, 0, true);
-    col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.22, z, 0, 0, 0, true);
-    col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.45, z, 0, 0, 0, true);
-  }
+  col.addCyl('brushedSilver', radius * 1.24, radius * 1.24, 0.22, seg, x, neckY - 0.34, z, 0, 0, 0, true);
+  col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.22, z, 0, 0, 0, true);
+  col.addCyl('darkPewter', radius * 1.27, radius * 1.27, 0.04, seg, x, neckY - 0.45, z, 0, 0, 0, true);
   // Upper collar band + SOLID core cylinder + vertical fluted ribs (faithful to ref14 / ref15)
   col.addCyl('brightSilver', radius * 1.18, radius * 1.18, 0.12, seg, x, neckY, z, 0, 0, 0, true);
   col.addCyl('darkPewter', radius * 0.96, radius * 0.96, 0.48, seg, x, neckY + 0.28, z, 0, 0, 0, true);
-  if (detailed) {
-    const fluteCount = 8;
-    for (let i = 0; i < fluteCount; i++) {
-      const a = (i / fluteCount) * Math.PI * 2;
-      col.addCyl(
-        'brushedSilver',
-        radius * 0.11,
-        radius * 0.11,
-        0.46,
-        4,
-        x + Math.cos(a) * radius * 0.98,
-        neckY + 0.28,
-        z + Math.sin(a) * radius * 0.98,
-        0,
-        -a,
-        0,
-        true
-      );
-    }
-  } else {
-    col.addCyl('brushedSilver', radius * 1.06, radius * 1.06, 0.46, 6, x, neckY + 0.28, z, 0, 0, 0, true);
+  const fluteCount = 8;
+  for (let i = 0; i < fluteCount; i++) {
+    const a = (i / fluteCount) * Math.PI * 2;
+    col.addCyl(
+      'brushedSilver',
+      radius * 0.11,
+      radius * 0.11,
+      0.46,
+      4,
+      x + Math.cos(a) * radius * 0.98,
+      neckY + 0.28,
+      z + Math.sin(a) * radius * 0.98,
+      0,
+      -a,
+      0,
+      true
+    );
   }
 
   // Smooth turned satin-aluminum lotus capital bowl + delicate ref14.jpg sculpted lotus-petal relief ribs & bright collar trim!
   col.addCyl('brushedSilver', radius * 1.42, radius * 1.10, 0.14, seg, x, y + height - 0.24, z, 0, 0, 0, true);
   col.addCyl('brightSilver', radius * 1.64, radius * 1.42, 0.14, seg, x, y + height - 0.11, z, 0, 0, 0, true);
-  if (detailed) {
-    col.addCyl('brightSilver', radius * 1.14, radius * 1.14, 0.032, seg, x, y + height - 0.30, z, 0, 0, 0, true);
-    col.addCyl('brightSilver', radius * 1.44, radius * 1.44, 0.026, seg, x, y + height - 0.17, z, 0, 0, 0, true);
-    for (let i = 0; i < 8; i++) {
-      const a = (i / 8) * Math.PI * 2;
-      const pr = radius * 1.46;
-      col.addCyl(
-        'brightSilver',
-        0.013,
-        0.010,
-        0.24,
-        3,
-        x + Math.cos(a) * pr,
-        y + height - 0.17,
-        z + Math.sin(a) * pr,
-        Math.sin(a) * 0.58,
-        0,
-        -Math.cos(a) * 0.58,
-        true
-      );
-    }
+  col.addCyl('brightSilver', radius * 1.14, radius * 1.14, 0.032, seg, x, y + height - 0.30, z, 0, 0, 0, true);
+  col.addCyl('brightSilver', radius * 1.44, radius * 1.44, 0.026, seg, x, y + height - 0.17, z, 0, 0, 0, true);
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2;
+    const pr = radius * 1.46;
+    col.addCyl(
+      'brightSilver',
+      0.013,
+      0.010,
+      0.24,
+      3,
+      x + Math.cos(a) * pr,
+      y + height - 0.17,
+      z + Math.sin(a) * pr,
+      Math.sin(a) * 0.58,
+      0,
+      -Math.cos(a) * 0.58,
+      true
+    );
   }
   col.addCyl('brushedSilver', radius * 1.67, radius * 1.64, 0.05, seg, x, y + height - 0.025, z, 0, 0, 0, true);
   col.addCyl('darkPewter', radius * 1.68, radius * 1.68, 0.035, seg, x, y + height - 0.002, z, 0, 0, 0, true);
@@ -92,8 +89,15 @@ export function emitFlutedColumn(col, x, y, z, height = 5.2, radius = 0.28, { de
  * (faithful to ref2.jpg, ref12.jpg, ref13.jpg).
  */
 export function emitMeshColumn(col, x, y, z, height = 4.4, radius = 0.25, detailed = true) {
-  const seg = detailed ? 10 : 5;
   const solidH = Math.min(1.35, height * 0.34);
+  if (!detailed) {
+    col.addCyl('brushedSilver', radius * 1.06, radius * 1.12, solidH + 0.22, 5, x, y + (solidH + 0.22) * 0.5, z, 0, 0, 0, true);
+    const meshY0 = y + 0.22 + solidH;
+    const meshH = Math.max(0.6, height - (0.26 + solidH));
+    col.addCyl('wireStructure', radius * 0.98, radius * 0.98, meshH, 5, x, meshY0 + meshH * 0.5, z, 0, 0, 0, true, 0.55);
+    return;
+  }
+  const seg = 10;
   col.addCyl('plinthSlate', radius * 1.38, radius * 1.48, 0.18, seg, x, y + 0.09, z, 0, 0, 0, true);
   col.addCyl('brushedSilver', radius * 1.04, radius * 1.06, solidH, seg, x, y + 0.18 + solidH * 0.5, z, 0, 0, 0, true);
   col.addCyl('brightSilver', radius * 1.24, radius * 1.24, 0.1, seg, x, y + 0.18 + solidH, z, 0, 0, 0, true);
@@ -103,30 +107,28 @@ export function emitMeshColumn(col, x, y, z, height = 4.4, radius = 0.25, detail
   const meshH = Math.max(0.6, height - (0.26 + solidH));
   col.addCyl('wireStructure', radius * 0.98, radius * 0.98, meshH, seg, x, meshY0 + meshH * 0.5, z, 0, 0, 0, true, 0.55);
 
-  if (detailed) {
-    // Crisp bright silver structural hoop rings & 4 vertical slender ribs
-    const rings = Math.max(2, Math.round(meshH / 1.05));
-    for (let i = 0; i <= rings; i++) {
-      const ry = meshY0 + (i / rings) * meshH;
-      col.addCyl('brightSilver', radius * 1.04, radius * 1.04, 0.04, seg, x, ry, z, 0, 0, 0, true);
-    }
-    for (let i = 0; i < 4; i++) {
-      const a = (i / 4) * Math.PI * 2;
-      col.addCyl(
-        'brightSilver',
-        0.024,
-        0.024,
-        meshH,
-        4,
-        x + Math.cos(a) * radius * 0.98,
-        meshY0 + meshH * 0.5,
-        z + Math.sin(a) * radius * 0.98,
-        0,
-        0,
-        0,
-        true
-      );
-    }
+  // Crisp bright silver structural hoop rings & 4 vertical slender ribs
+  const rings = Math.max(2, Math.round(meshH / 1.05));
+  for (let i = 0; i <= rings; i++) {
+    const ry = meshY0 + (i / rings) * meshH;
+    col.addCyl('brightSilver', radius * 1.04, radius * 1.04, 0.04, seg, x, ry, z, 0, 0, 0, true);
+  }
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    col.addCyl(
+      'brightSilver',
+      0.024,
+      0.024,
+      meshH,
+      4,
+      x + Math.cos(a) * radius * 0.98,
+      meshY0 + meshH * 0.5,
+      z + Math.sin(a) * radius * 0.98,
+      0,
+      0,
+      0,
+      true
+    );
   }
 }
 
@@ -136,28 +138,21 @@ export function emitMeshColumn(col, x, y, z, height = 4.4, radius = 0.25, detail
  * cutout wind-bell pendants between corner brackets (faithful to ref14.jpg & ref15.jpg!).
  */
 export function emitDougong(col, x, y, z, rotY = 0, scale = 1.0, { corner = false, detailed = true } = {}) {
+  // c71 Lean LOD1/MidRing Dougong (>36m / 120-420m): crisp 3-box stepped silhouette (36 tris vs 72-96 tris, -55%!)
+  if (!detailed) {
+    col.addBox('darkPewter', 0.48 * scale, 0.20 * scale, 0.48 * scale, x, y + 0.10 * scale, z, 0, rotY, 0);
+    const tierY = y + 0.36 * scale;
+    const span = 1.38 * scale;
+    col.addBox('brightSilver', span, 0.30 * scale, 0.14 * scale, x, tierY, z, 0, rotY, 0);
+    col.addBox('brightSilver', 0.14 * scale, 0.30 * scale, span, x, tierY, z, 0, rotY, 0);
+    return;
+  }
+
   const dirs = corner ? [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5, Math.PI * 0.25] : [0, Math.PI * 0.5, Math.PI, Math.PI * 1.5];
 
   // Central bearing cap (坐斗) with beveled top rim
   col.addBox('darkPewter', 0.46 * scale, 0.18 * scale, 0.46 * scale, x, y + 0.09 * scale, z, 0, rotY, 0);
   col.addBox('brightSilver', 0.50 * scale, 0.04 * scale, 0.50 * scale, x, y + 0.19 * scale, z, 0, rotY, 0);
-
-  // Mid-ring (120..420m) simplified Dougong: clean 2-tier cross silhouette in 9 boxes (~108 tris) instead of 88 boxes (~1,056 tris)!
-  // Cuts ~2.5M sub-pixel triangles from midRingGroup across main & every mirror pass with ZERO visible difference at >120m!
-  if (!detailed) {
-    for (let t = 0; t < 2; t++) {
-      const tierY = y + (0.26 + t * 0.26) * scale;
-      const span = (1.0 + t * 0.52) * scale;
-      const armH = 0.19 * scale;
-      const armT = 0.11 * scale;
-      col.addBox('brightSilver', span, armH, armT, x, tierY, z, 0, rotY, 0);
-      col.addBox('brightSilver', armT, armH, span, x, tierY, z, 0, rotY, 0);
-      if (corner) {
-        col.addBox('brightSilver', span * 1.15, armH, armT, x, tierY + 0.04 * scale, z, 0, rotY + Math.PI * 0.25, 0);
-      }
-    }
-    return;
-  }
 
   // c67 First-Principles Sculpted Dougong Geometry:
   // Preserves the exact 3-tier U-swept silhouette, translucent wire-mesh web infill, dark-pewter cap blocks & corner bells,
@@ -626,6 +621,12 @@ export function emitBalustradeRun(
     const px = x1 + dx * t;
     const py = y1 + dy * t;
     const pz = z1 + dz * t;
+    if (simplePosts) {
+      // Lean 1-box newel post + 4-sided lotus finial cap for >36m LOD1 & 120-900m mid/far buildings (-45% post tris!)
+      col.addBox('brushedSilver', postW, height + 0.18, postW, px, py + (height + 0.18) * 0.5, pz, 0, yaw, 0);
+      col.addCyl('brightSilver', 0.02, 0.095, 0.22, 4, px, py + height + 0.28, pz, 0, 0, 0, true);
+      continue;
+    }
     col.addBox(grandOrb ? 'brightSilver' : 'brushedSilver', postW, height + 0.14, postW, px, py + (height + 0.14) * 0.5, pz, 0, yaw, 0);
     col.addBox('brightSilver', postW + 0.06, 0.065, postW + 0.06, px, py + height + 0.16, pz, 0, yaw, 0);
     if (grandOrb) {
@@ -634,10 +635,7 @@ export function emitBalustradeRun(
       col.addBox('darkPewter', postW + 0.03, 0.032, postW + 0.03, px, py + height + 0.105, pz, 0, yaw, 0);
       col.addBox('brightSilver', postW + 0.05, 0.038, postW + 0.05, px, py + height * 0.52, pz, 0, yaw, 0);
     }
-    if (simplePosts) {
-      // Clean crisp 5-sided silver lotus finial cap for 120-900m mid/far buildings
-      col.addCyl('brightSilver', 0.02, 0.085, 0.22, 5, px, py + height + 0.28, pz, 0, 0, 0, true);
-    } else if (style === 'slatted') {
+    if (style === 'slatted') {
       // Crisp lotus-bud cap on slatted stair rails
       col.addCyl('brightSilver', 0.02, 0.075, 0.16, 6, px, py + height + 0.27, pz, 0, 0, 0, true);
       col.addCyl('brightSilver', 0.072, 0.045, 0.07, 6, px, py + height + 0.19, pz, 0, 0, 0, true);

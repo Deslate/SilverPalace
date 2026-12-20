@@ -153,6 +153,47 @@ export class VolumetricCloudPass extends Pass {
     this.compositeMat.uniforms.uCloudTexel.value.set(1 / this.cloudWidth, 1 / this.cloudHeight);
   }
 
+  /**
+   * c71 Zero-Copy Fused Mode: renders ONLY Stage 1 (heightmap cloud-sea) + Stage 2 (3D cumulus domes)
+   * into this.cloudRT so TemporalAAPass can composite tCloud + tAo directly in ONE pass (eliminates postRT & FBO#33!).
+   */
+  renderCloudBufferOnly(renderer) {
+    if (!this.sceneDepthTexture) return false;
+    this.camera.updateMatrixWorld();
+    this._viewProj.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this._invViewProj.copy(this._viewProj).invert();
+
+    for (const mat of this.cloudMaterials) {
+      if (!mat?.uniforms) continue;
+      mat.uniforms.tSceneDepth.value = this.sceneDepthTexture;
+      mat.uniforms.uInvViewProj.value.copy(this._invViewProj);
+      mat.uniforms.uCloudRes.value.set(this.cloudWidth, this.cloudHeight);
+    }
+
+    renderer.getClearColor(this._prevClearColor);
+    const prevClearAlpha = renderer.getClearAlpha();
+    const prevAutoClear = renderer.autoClear;
+
+    renderer.setRenderTarget(this.cloudRT);
+    renderer.autoClear = false;
+    renderer.setClearColor(this._clearColor, 0.0);
+    renderer.clear(true, false, false);
+
+    if (this.seaQuad && this.seaMaterial) {
+      this.seaMaterial.uniforms.tSceneDepth.value = this.sceneDepthTexture;
+      this.seaMaterial.uniforms.uInvViewProj.value.copy(this._invViewProj);
+      this.seaMaterial.uniforms.uCamPos.value.copy(this.camera.position);
+      this.seaMaterial.uniforms.uCloudRes.value.set(this.cloudWidth, this.cloudHeight);
+      this.seaQuad.render(renderer);
+    }
+
+    renderer.render(this.cloudScene, this.camera);
+
+    renderer.setClearColor(this._prevClearColor, prevClearAlpha);
+    renderer.autoClear = prevAutoClear;
+    return true;
+  }
+
   render(renderer, writeBuffer, readBuffer) {
     if (!this.sceneDepthTexture) {
       this.compositeMat.uniforms.tScene.value = readBuffer.texture;

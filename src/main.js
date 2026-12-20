@@ -58,27 +58,32 @@ if (params.get('ui') === '0') {
   document.body.classList.add('ui-collapsed', 'ui-capture-clean');
 }
 
-// c70 First-Principles Fragment/Early-Z/Int16-Normal/Precomputed-Fog + Native InstancedMesh Profiles:
-// - Keeps native DPR2 Retina/Mobile sharpness, 0.85x/0.75x CSS clouds, 2xMSAA all mirrors, full +-76m/+-64m shadows, smooth 10/8 GTAO
-// - Adds Int16 normalized normals (-45MB VBO / -20% vertex bandwidth), front-to-back Early-Z renderOrder (incl. skyDome),
-//   farPlinth + warp-coherent stone + precomputed CPU fog constants + Padé/algebraic shader fast-path, and FPS-adaptive mirror cadence!
+// c71 First-Principles Real-Mobile VRAM/Triangle + Mac VSync Breakthrough Profiles:
+// - Keeps native DPR2 Retina/Mobile sharpness, 0.85x/0.75x CSS clouds, hero 2xMSAA mirrors, smooth grain-free GTAO
+// - Packs filigree alpha into map.a (-28MB VRAM), scales mobile procedural maps 0.5x (-85MB mobile VRAM & 4x faster phone boot),
+//   fuses Cloud+GTAO into TAA (-37.8MB Retina VRAM & eliminates FBO#33), cuts LOD1/midRing tris -65% & 0.5x Bloom,
+//   adds foreground dist<=28m zero-loss fog early-out & alternating-frame motion mirror cadence!
 const perfParam = (params.get('perf') || '').toLowerCase();
 const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c70 默认移动端 (原生清晰度 / 6+1 2×MSAA动态镜 / 2048 ±64m阴影 / 0.75×CSS云海 / Early-Z+Int16法线+原生实例化)',
-        shadowMapSize: 2048,
+        label: 'c71 默认移动端 (原生清晰度 / 6+1 动态镜 / 1536 ±64m阴影 / 0.75×CSS云海 / 半尺寸程序纹理+融合TAA+精简LOD1)',
+        shadowMapSize: 1536,
         shadowFrustumSize: 64,
+        mainLod0Dist: 26,
+        mirrorSheenLodDist: 24,
+        mirrorHeroLodDist: 8,
+        textureScale: 0.5,
         mirrorOptions: {
           maxPlanarSlots: 6,
           heroSlotCount: 2,
-          sheenSize: 768,
-          heroSize: 640,
+          sheenSize: 512,
+          heroSize: 512,
           subSize: 384,
-          sheenSamples: 2,
+          sheenSamples: 0,
           heroSamples: 2,
-          subSamples: 2,
+          subSamples: 0,
           distantReflectMaxRank: 0,
           maxLivePassesPerFrame: 1
         },
@@ -88,7 +93,7 @@ const buildDefaultProfile = (isMob) =>
           gtaoEnabled: true,
           gtaoSamples: 8,
           gtaoPdSamples: 6,
-          gtaoCssScale: 0.62,
+          gtaoCssScale: 0.52,
           gtaoIntensity: 1.12,
           cloudCssScale: 0.75,
           bloomEnabled: true
@@ -97,18 +102,22 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c70 默认桌面/Mac Retina (原生Retina / 10+1 2×MSAA全镜 / 2048 ±76m全阴影 / 0.85×CSS云海 / Early-Z+Int16法线+原生实例化)',
+        label: 'c71 默认桌面/Mac Retina (原生Retina / 10+1 动态镜 / 2048 ±76m阴影 / 0.85×CSS云海 / 融合云+AO+TAA+精简LOD1)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
+        mainLod0Dist: 36,
+        mirrorSheenLodDist: 34,
+        mirrorHeroLodDist: 14,
+        textureScale: 1.0,
         mirrorOptions: {
           maxPlanarSlots: 10,
           heroSlotCount: 3,
-          sheenSize: 1024,
+          sheenSize: 768,
           heroSize: 768,
           subSize: 512,
-          sheenSamples: 2,
+          sheenSamples: 0,
           heroSamples: 2,
-          subSamples: 2,
+          subSamples: 0,
           distantReflectMaxRank: 1,
           maxLivePassesPerFrame: 1
         },
@@ -118,7 +127,7 @@ const buildDefaultProfile = (isMob) =>
           gtaoEnabled: true,
           gtaoSamples: 8,
           gtaoPdSamples: 7,
-          gtaoCssScale: 0.56,
+          gtaoCssScale: 0.52,
           gtaoIntensity: 1.12,
           cloudCssScale: 0.85,
           bloomEnabled: true
@@ -277,7 +286,10 @@ async function boot() {
   const skyDome = createSilverSkyDome(sharedUniforms, renderer);
   scene.add(skyDome);
 
-  const materials = createSilverMaterialKit(sharedUniforms, { anisotropy: initialMobileMode ? 4 : 8 });
+  const materials = createSilverMaterialKit(sharedUniforms, {
+    anisotropy: initialMobileMode ? 4 : 8,
+    textureScale: activePerfProfile?.textureScale ?? (initialMobileMode ? 0.5 : 1.0)
+  });
   markStage('proceduralTexturesMs');
 
   const world = buildPalaceWorld(scene, materials, setProgress, sharedUniforms, activePerfProfile?.mirrorOptions || null);
@@ -285,15 +297,16 @@ async function boot() {
   const mainProjScreen = new THREE.Matrix4();
   const mainFrustum = new THREE.Frustum();
   let mainShadowKeepRadius = 0;
-  // c70 Mirror-Aware Spatial District HLOD:
-  // Wet avenue keeps full LOD0 within 42m (hides 3cm sub-pixel tiny filigree badges under wavy wet slate);
-  // hero mirror (rank 0) keeps LOD0 within 14m; secondary mirrors (rank >= 1) use crisp LOD1 across the valley!
+  const mainLod0Dist = activePerfProfile?.mainLod0Dist ?? 36;
+  const mirrorSheenLodDist = activePerfProfile?.mirrorSheenLodDist ?? 34;
+  const mirrorHeroLodDist = activePerfProfile?.mirrorHeroLodDist ?? 14;
+  // c71 Mirror-Aware Spatial District HLOD:
   world.mirrorSystem.onBeforeMirrorRender = (planePos, group, rank, reflFrustum, mirrorPlane) => {
-    const mirrorLodDist = group.isSheenGlaze ? 42 : rank === 0 ? 14 : -1;
+    const mirrorLodDist = group.isSheenGlaze ? mirrorSheenLodDist : rank === 0 ? mirrorHeroLodDist : -1;
     world.updateDistrictLOD(planePos, mirrorLodDist, reflFrustum, 0, mirrorPlane, true);
   };
   world.mirrorSystem.onAfterMirrorsRender = () => {
-    world.updateDistrictLOD(camera.position, 36, mainFrustum, mainShadowKeepRadius, null, false);
+    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
   };
   markStage('buildPalaceWorldMs');
 
@@ -470,10 +483,10 @@ async function boot() {
     mainFrustum.setFromProjectionMatrix(mainProjScreen);
     mainShadowKeepRadius = shadowUpdated ? (activePerfProfile.shadowFrustumSize || 76) + 45 : 0;
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, 36, mainFrustum, mainShadowKeepRadius, null, false);
+    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, 36, mainFrustum, mainShadowKeepRadius, null, false);
+    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
     post.composer.render();
   }
 
@@ -481,8 +494,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c70',
-    perfProfile: `c70_${activePerfProfile.id}`,
+    version: 'c71',
+    perfProfile: `c71_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,

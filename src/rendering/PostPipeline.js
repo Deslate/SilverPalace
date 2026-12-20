@@ -231,13 +231,21 @@ export function createPostPipeline(
   });
   sceneRT.depthTexture = new THREE.DepthTexture(rtW, rtH, THREE.UnsignedIntType);
 
-  // 2. Single full-res HalfFloat intermediate RT for fused Cloud+AO composite (eliminates EffectComposer's duplicate renderTarget2 -> -40 MB on Retina!)
-  const postRT = new THREE.WebGLRenderTarget(rtW, rtH, {
-    type: THREE.HalfFloatType,
-    samples: 0,
-    depthBuffer: false,
-    stencilBuffer: false
-  });
+  // 2. Lazy fallback full-res RT (ONLY allocated if TAA is disabled! Default c71 fuses Cloud+AO directly into TAA -> -37.8MB Retina VRAM & -75.6MB/frame DRAM!)
+  let postRT = null;
+  let curRtW = rtW;
+  let curRtH = rtH;
+  const ensurePostRT = () => {
+    if (!postRT) {
+      postRT = new THREE.WebGLRenderTarget(curRtW, curRtH, {
+        type: THREE.HalfFloatType,
+        samples: 0,
+        depthBuffer: false,
+        stencilBuffer: false
+      });
+    }
+    return postRT;
+  };
 
   // 3. c67 Crisp Under-Eave GTAO (0.65x CSS resolution + tighter edge-preserving Poisson Denoise radius -> restores sharp eave/lotus contact shadows!)
   let gtaoPass;
@@ -276,7 +284,7 @@ export function createPostPipeline(
       lumaPhi: 10,
       depthPhi: 1.55,
       normalPhi: 3.6,
-      radius: 3.6,
+      radius: 3.2,
       radiusExponent: 1.70,
       rings: 2,
       samples: gtaoPdSamples
@@ -311,12 +319,14 @@ export function createPostPipeline(
   const taaPass = new TemporalAAPass(camera, sceneRT.depthTexture, rtW, rtH, { zeroCopy: true });
   taaPass.enabled = highQuality;
 
-  // 6. Half-CSS Low-Res Bloom (fused into final SilverToneAndGradeShader -> eliminates full-Retina additive blend pass!)
+  // 6. Quarter-Area Low-Res Bloom (0.5x CSS input -> 4x fewer blur pixels across 12 passes & -5.3MB VRAM, fused into final SilverToneAndGradeShader!)
   let bloomPass;
   if (bloomEnabled === false) {
     bloomPass = { enabled: false, renderTargetBright: null, resolution: new THREE.Vector2(width, height), setSize() {}, dispose() {} };
   } else {
-    bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.088, 0.64, 1.32);
+    const bw = Math.max(1, Math.round(width * 0.5));
+    const bh = Math.max(1, Math.round(height * 0.5));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.088, 0.64, 1.32);
     const stripDepth = (t) => {
       if (!t) return;
       t.depthBuffer = false;
@@ -351,37 +361,52 @@ export function createPostPipeline(
     sceneStats.calls = renderer.info.render.calls;
     sceneStats.triangles = renderer.info.render.triangles;
 
-    // Stage B: 0.65x-CSS Crisp Under-Eave GTAO -> pdRenderTarget (zero full-res copy/blend!)
+    // Stage B: CSS-Scaled Crisp Under-Eave GTAO -> pdRenderTarget (zero full-res copy/blend!)
     let aoTex = null;
     if (gtaoPass.enabled && gtaoPass.pdRenderTarget) {
-      gtaoPass.render(renderer, postRT, sceneRT, 0, false);
+      gtaoPass.render(renderer, sceneRT, sceneRT, 0, false);
       aoTex = gtaoPass.pdRenderTarget.texture;
     }
 
-    // Stage C: CSS-Scaled 3D Volumetric Cloud Sea + Cumulus + Fused GTAO Bilateral Composite -> postRT
-    let currentRT = sceneRT;
-    if (cloudPass && cloudPass.enabled) {
-      cloudPass.setSceneDepthTexture(sceneRT.depthTexture);
-      cloudPass.setAoTexture(aoTex, aoTex ? gtaoIntensity : 0.0);
-      cloudPass.renderToScreen = false;
-      cloudPass.render(renderer, postRT, sceneRT);
-      currentRT = postRT;
-    } else if (aoTex && cloudPass) {
-      // Clouds toggled off via debug flag, still apply AO cleanly via cloudPass composite with cleared empty cloudRT
-      cloudPass.setSceneDepthTexture(null);
-      cloudPass.setAoTexture(aoTex, gtaoIntensity);
-      cloudPass.renderToScreen = false;
-      cloudPass.render(renderer, postRT, sceneRT);
-      currentRT = postRT;
-    }
-
-    // Stage D: Zero-Copy Depth-Reprojected TAA (writes directly to historyRT[write], NO full-res copyQuad!)
-    let hdrTexture = currentRT.texture;
+    // Stage C + D: c71 Zero-Copy Fused Cloud + GTAO + Depth-Reprojected TAA (eliminates postRT & FBO#33!)
+    let hdrTexture = sceneRT.texture;
     if (taaPass.enabled) {
+      let cloudTex = null;
+      if (cloudPass && cloudPass.enabled) {
+        cloudPass.setSceneDepthTexture(sceneRT.depthTexture);
+        if (cloudPass.renderCloudBufferOnly(renderer)) cloudTex = cloudPass.cloudRT.texture;
+      }
       taaPass.depthTexture = sceneRT.depthTexture;
+      taaPass.setFusedComposite({
+        aoTex,
+        aoIntensity: aoTex ? gtaoIntensity : 0.0,
+        cloudTex,
+        cloudWeight: cloudTex ? 1.0 : 0.0,
+        cloudW: cloudPass ? cloudPass.cloudWidth : 960,
+        cloudH: cloudPass ? cloudPass.cloudHeight : 540
+      });
       taaPass.renderToScreen = false;
-      taaPass.render(renderer, null, currentRT);
-      hdrTexture = taaPass.outputTexture || currentRT.texture;
+      taaPass.render(renderer, null, sceneRT);
+      hdrTexture = taaPass.outputTexture || sceneRT.texture;
+    } else {
+      taaPass.clearFusedComposite();
+      let currentRT = sceneRT;
+      if (cloudPass && cloudPass.enabled) {
+        const fbRT = ensurePostRT();
+        cloudPass.setSceneDepthTexture(sceneRT.depthTexture);
+        cloudPass.setAoTexture(aoTex, aoTex ? gtaoIntensity : 0.0);
+        cloudPass.renderToScreen = false;
+        cloudPass.render(renderer, fbRT, sceneRT);
+        currentRT = fbRT;
+      } else if (aoTex && cloudPass) {
+        const fbRT = ensurePostRT();
+        cloudPass.setSceneDepthTexture(null);
+        cloudPass.setAoTexture(aoTex, gtaoIntensity);
+        cloudPass.renderToScreen = false;
+        cloudPass.render(renderer, fbRT, sceneRT);
+        currentRT = fbRT;
+      }
+      hdrTexture = currentRT.texture;
     }
 
     // Stage E: Half-CSS Bloom pyramid (writes to 0.5x-CSS renderTargetsHorizontal[0], NO full-res blend!)
@@ -403,8 +428,10 @@ export function createPostPipeline(
     const pRatio = renderer.getPixelRatio();
     const rw = Math.max(1, Math.floor(w * pRatio));
     const rh = Math.max(1, Math.floor(h * pRatio));
+    curRtW = rw;
+    curRtH = rh;
     sceneRT.setSize(rw, rh);
-    postRT.setSize(rw, rh);
+    if (postRT) postRT.setSize(rw, rh);
     if (gtaoPass.setSize && gtaoPass.gtaoRenderTarget) {
       gtaoPass.setSize(Math.max(1, Math.round(w * gtaoCssScale)), Math.max(1, Math.round(h * gtaoCssScale)));
     }
@@ -413,8 +440,10 @@ export function createPostPipeline(
     }
     taaPass.setSize(rw, rh);
     if (bloomPass.setSize && bloomPass.renderTargetBright) {
-      bloomPass.resolution.set(w, h);
-      bloomPass.setSize(w, h);
+      const bw = Math.max(1, Math.round(w * 0.5));
+      const bh = Math.max(1, Math.round(h * 0.5));
+      bloomPass.resolution.set(bw, bh);
+      bloomPass.setSize(bw, bh);
     }
     gradeMat.uniforms.uResolution.value.set(rw, rh);
   }

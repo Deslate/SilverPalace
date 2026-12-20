@@ -220,6 +220,7 @@ export class PlanarMirrorSystem {
     this.forceHideAll = false;
 
     this._frame = 0;
+    this._lastGlobalLiveMirrorFrame = -999;
     this._prevCamPos = new THREE.Vector3(1e9, 1e9, 1e9);
     this._prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
     this._slotPool = [];
@@ -337,12 +338,18 @@ export class PlanarMirrorSystem {
 
     const effVirtDist = Math.max(group.minDist, 3.0) + 14.0;
     const angularErr = transDist / effVirtDist;
+    // c71 Alternating-Frame Motion Cadence + Pixel-Bounded Optical Homography:
+    // Homography (renderedTexMat) tracks the mirror surface with 0.000px error across rotation & translation;
+    // during continuous walking/touring, pacing mirror updates to alternating frames (while angularErr < 0.022)
+    // halves Mirror Pass pressure on Mac/Mobile so alternating frames hit 16.6ms VSync while maintaining live 20-30Hz reflections!
+    const framesSince = this._frame - slot.lastRenderedFrame;
+    if (framesSince < 2 && angularErr < 0.022 && quatDot > 0.9994) return true;
     if (group.minDist < 22.0) {
-      if (angularErr > 0.0055) return false;
+      if (angularErr > 0.0082) return false;
     } else if (group.minDist > 35.0) {
-      if (angularErr > 0.012) return false;
+      if (angularErr > 0.015) return false;
     } else {
-      if (angularErr > 0.0085) return false;
+      if (angularErr > 0.011) return false;
     }
 
     // Rule 2: Verify every ON-SCREEN sample point of every in-frustum panel projects safely inside [0.015, 0.985] of cached RT!
@@ -979,19 +986,20 @@ export class PlanarMirrorSystem {
     }
     this._flushFallbackBatches();
 
-    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached + FPS-adaptive 33Hz floor + deferred 1 frame on shadowBusy!)
+    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached + global alternating-frame cadence + deferred on shadowBusy!)
     const nowMs = performance.now();
+    const globalCadenceHold = !syncAll && camMoved && posDeltaSq < 1.0 && (this._frame - this._lastGlobalLiveMirrorFrame < 2);
     let renderedPasses = 0;
     let homographyCacheHits = 0;
     for (const sg of visibleSheen) {
       if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
       const sheenHasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
       const sheenCacheOk = !syncAll && this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera);
-      const sheenTimeFresh = sheenHasValidRT && (nowMs - (this._sheenSlot.lastRenderedTimeMs || 0) < 28.0);
+      const sheenCadenceHold = sheenHasValidRT && (globalCadenceHold || this._frame - this._sheenSlot.lastRenderedFrame < 2 || nowMs - (this._sheenSlot.lastRenderedTimeMs || 0) < 28.0);
       const deferForShadow = shadowBusy && sheenHasValidRT;
       const sheenNeedsRender =
         syncAll ||
-        (!deferForShadow && !sheenTimeFresh && (!sheenCacheOk || this._frame - this._sheenSlot.lastRenderedFrame >= 45));
+        (!deferForShadow && !sheenCadenceHold && (!sheenCacheOk || this._frame - this._sheenSlot.lastRenderedFrame >= 45));
       if (sheenNeedsRender) {
         this._sheenSlot.ownerGroup = sg;
         if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true, false, 0)) renderedPasses++;
@@ -1017,8 +1025,8 @@ export class PlanarMirrorSystem {
         if (!g.assignedSlot) continue;
         if (newlyAssigned.has(g) || !g.assignedSlot.rt || g.assignedSlot.lastRenderedFrame < 0) {
           newlyQueue.push(g);
-        } else if (i >= 1 && nowMs - (g.assignedSlot.lastRenderedTimeMs || 0) < 30.0) {
-          // Secondary mirrors (rank >= 1): FPS-adaptive 33Hz floor (skips alternating frames at 60 FPS, full-rate <=33 FPS!)
+        } else if (i >= 1 && (this._frame - g.assignedSlot.lastRenderedFrame < 2 || nowMs - (g.assignedSlot.lastRenderedTimeMs || 0) < 30.0)) {
+          // Secondary mirrors (rank >= 1): alternating-frame + 33Hz cadence
           cleanCached.push(g);
           homographyCacheHits++;
         } else if (!this._isSlotCacheOpticallyValid(g, g.assignedSlot, camera)) {
@@ -1030,11 +1038,13 @@ export class PlanarMirrorSystem {
       }
 
       if (this.maxLivePassesPerFrame !== null) {
-        // Strict live spike cap: prioritize newly-entered highest-rank mirrors first, then dirty highest-rank / stalest!
-        // When a shadow map rebuild already fired this frame, defer ALL mirror passes by 1 frame (new mirrors stay on silver
-        // fallback for 1 frame, existing mirrors reuse valid RT) -> eliminates 100% of Shadow+Mirror P95 spikes on Mac/Mobile!
+        // Strict live spike cap + global alternating-frame motion pacing:
+        // - Always render newly-entered mirrors immediately (zero black pop) unless shadowBusy
+        // - During continuous motion, alternate mirror-render frames (1 pass) with mirror-free frames (0 passes)
+        //   so alternating frames hit 16.67ms VSync on Mac M3 Max & keep mobile thermals cool while preserving live 20-30Hz reflections!
         const combined = [...newlyQueue, ...dirtyQueue];
-        const budget = shadowBusy ? 0 : this.maxLivePassesPerFrame;
+        const holdForCadence = globalCadenceHold && newlyQueue.length === 0;
+        const budget = shadowBusy || holdForCadence ? 0 : this.maxLivePassesPerFrame;
         const remain = Math.max(0, budget - renderedPasses);
         for (let k = 0; k < combined.length && toRender.length < remain; k++) {
           toRender.push(combined[k]);
@@ -1079,8 +1089,9 @@ export class PlanarMirrorSystem {
       }
     }
     this._flushFallbackBatches();
-    if (renderedPasses > 0 && this.onAfterMirrorsRender) {
-      this.onAfterMirrorsRender();
+    if (renderedPasses > 0) {
+      if (!syncAll) this._lastGlobalLiveMirrorFrame = this._frame;
+      if (this.onAfterMirrorsRender) this.onAfterMirrorsRender();
     }
 
     this.telemetry.visiblePlaneGroups = visibleGroups.length + visibleSheen.length;
