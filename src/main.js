@@ -58,17 +58,17 @@ if (params.get('ui') === '0') {
   document.body.classList.add('ui-collapsed', 'ui-capture-clean');
 }
 
-// c67 First-Principles Adaptive Default Profiles (ZERO main-resolution downgrade, 100% live dynamic planar mirrors & crisp under-eave GTAO!):
-// - Default automatically adapts mirror pool & shadow frustum between Desktop/Mac and Mobile for real hardware performance & VRAM safety.
-// - Explicit URL overrides (?perf=ultra | ?perf=p1 | ?perf=p2) remain available for reproducible A/B evaluation.
+// c68 First-Principles Zero-Stall 6-District Spatial HLOD Profiles:
+// - Restores high-res volumetric clouds (0.85x CSS desktop / 0.75x CSS mobile), 2xMSAA on ALL live mirrors (hero + secondary),
+//   and full +-76m shadow frustum (zero distant shadow clipping), while slashing triangles & eliminating all mid-pass texSubImage2D stalls!
 const perfParam = (params.get('perf') || '').toLowerCase();
 const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c67 默认移动端 (原生清晰度 / 6+1动态镜 / 2048阴影 / 锐利檐底GTAO / CSS云海)',
+        label: 'c68 默认移动端 (原生清晰度 / 6+1 2×MSAA动态镜 / 2048 ±64m阴影 / 0.75×CSS云海 / 零Stall 6分区HLOD)',
         shadowMapSize: 2048,
-        shadowFrustumSize: 54,
+        shadowFrustumSize: 64,
         mirrorOptions: {
           maxPlanarSlots: 6,
           heroSlotCount: 2,
@@ -77,11 +77,11 @@ const buildDefaultProfile = (isMob) =>
           subSize: 384,
           sheenSamples: 2,
           heroSamples: 2,
-          subSamples: 0,
+          subSamples: 2,
           distantReflectMaxRank: 1,
           maxLivePassesPerFrame: 1
         },
-        cloudOptions: { coarseSteps: 15, fineNear: 13, fineMid: 8, fineFar: 6 },
+        cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
         postOptions: {
           sceneSamples: 2,
           gtaoEnabled: true,
@@ -89,16 +89,16 @@ const buildDefaultProfile = (isMob) =>
           gtaoPdSamples: 4,
           gtaoCssScale: 0.62,
           gtaoIntensity: 1.12,
-          cloudCssScale: 0.60,
+          cloudCssScale: 0.75,
           bloomEnabled: true
         },
         horizonMinCamY: 26
       }
     : {
         id: 'default_desktop',
-        label: 'c67 默认桌面/Mac Retina (原生Retina清晰度 / 10+1动态镜 / 2048阴影 / 锐利檐底GTAO / CSS云海)',
+        label: 'c68 默认桌面/Mac Retina (原生Retina / 10+1 2×MSAA全镜 / 2048 ±76m全阴影 / 0.85×CSS云海 / 零Stall 6分区HLOD)',
         shadowMapSize: 2048,
-        shadowFrustumSize: 60,
+        shadowFrustumSize: 76,
         mirrorOptions: {
           maxPlanarSlots: 10,
           heroSlotCount: 3,
@@ -107,11 +107,11 @@ const buildDefaultProfile = (isMob) =>
           subSize: 512,
           sheenSamples: 2,
           heroSamples: 2,
-          subSamples: 0,
+          subSamples: 2,
           distantReflectMaxRank: 2,
           maxLivePassesPerFrame: 1
         },
-        cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
+        cloudOptions: { coarseSteps: 18, fineNear: 15, fineMid: 10, fineFar: 7 },
         postOptions: {
           sceneSamples: 4,
           gtaoEnabled: true,
@@ -119,7 +119,7 @@ const buildDefaultProfile = (isMob) =>
           gtaoPdSamples: 5,
           gtaoCssScale: 0.65,
           gtaoIntensity: 1.12,
-          cloudCssScale: 0.65,
+          cloudCssScale: 0.85,
           bloomEnabled: true
         },
         horizonMinCamY: 28
@@ -281,6 +281,17 @@ async function boot() {
 
   const world = buildPalaceWorld(scene, materials, setProgress, sharedUniforms, activePerfProfile?.mirrorOptions || null);
   world.mirrorSystem.skyDome = skyDome;
+  const mainProjScreen = new THREE.Matrix4();
+  const mainFrustum = new THREE.Frustum();
+  let mainShadowKeepRadius = 0;
+  // c68 Mirror-Aware Spatial District HLOD: renders full LOD0 within 28-52m of mirror plane, crisp LOD1 beyond,
+  // and cleanly culls districts + outer cells behind the mirror plane or outside reflCam frustum (0 texSubImage2D!)
+  world.mirrorSystem.onBeforeMirrorRender = (planePos, group, _rank, reflFrustum, mirrorPlane) => {
+    world.updateDistrictLOD(planePos, group.isSheenGlaze ? 52 : 28, reflFrustum, 0, mirrorPlane, !group.isSheenGlaze);
+  };
+  world.mirrorSystem.onAfterMirrorsRender = () => {
+    world.updateDistrictLOD(camera.position, 48, mainFrustum, mainShadowKeepRadius, null, false);
+  };
   markStage('buildPalaceWorldMs');
 
   const cloudSea = createVolumetricCloudSea(sharedUniforms);
@@ -451,7 +462,13 @@ async function boot() {
     if (activePerfProfile && typeof activePerfProfile.horizonMinCamY === 'number') {
       world.horizonExtGroup.visible = camera.position.y >= activePerfProfile.horizonMinCamY;
     }
+    camera.updateMatrixWorld();
+    mainProjScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    mainFrustum.setFromProjectionMatrix(mainProjScreen);
+    mainShadowKeepRadius = shadowUpdated ? (activePerfProfile.shadowFrustumSize || 76) + 45 : 0;
+    world.updateDistrictLOD(camera.position, 48, mainFrustum, mainShadowKeepRadius, null, false);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
+    world.updateDistrictLOD(camera.position, 48, mainFrustum, mainShadowKeepRadius, null, false);
     post.composer.render();
   }
 
@@ -459,8 +476,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: true,
-    version: 'c67',
-    perfProfile: `c67_${activePerfProfile.id}`,
+    version: 'c68',
+    perfProfile: `c68_${activePerfProfile.id}`,
     bootTimings,
     stats: world.stats,
     presets: CAMERA_PRESETS,
@@ -575,6 +592,47 @@ async function boot() {
       geometries: renderer.info.memory.geometries,
       textures: renderer.info.memory.textures
     }),
+    getVisibleBreakdown: () => {
+      camera.updateMatrixWorld();
+      const m = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      const fr = new THREE.Frustum().setFromProjectionMatrix(m);
+      const groups = {};
+      const addRow = (tag, draws, tris) => {
+        if (!groups[tag]) groups[tag] = { draws: 0, tris: 0 };
+        groups[tag].draws += draws;
+        groups[tag].tris += tris;
+      };
+      const meshTris = (obj) => {
+        if (obj.isBatchedMesh) {
+          let t = 0;
+          const gi = obj._geometryInfo || [];
+          const ii = obj._instanceInfo || [];
+          for (let i = 0; i < ii.length; i++) if (ii[i]?.active && gi[ii[i].geometryIndex]) t += (gi[ii[i].geometryIndex].count || 0) / 3;
+          return Math.round(t);
+        }
+        const g = obj.geometry;
+        if (!g) return 0;
+        const base = g.index ? g.index.count / 3 : (g.attributes.position?.count || 0) / 3;
+        return Math.round(base * (obj.isInstancedMesh ? obj.count : 1));
+      };
+      const walkVis = (node, tag) => {
+        if (!node.visible) return;
+        const nextTag = node.name ? node.name : tag;
+        if (node.isMesh && (node.layers.mask & camera.layers.mask)) {
+          if (!node.frustumCulled || fr.intersectsObject(node)) {
+            addRow(nextTag, 1, meshTris(node));
+          }
+        }
+        for (let i = 0; i < node.children.length; i++) walkVis(node.children[i], nextTag);
+      };
+      walkVis(world.worldGroup, 'worldOther');
+      walkVis(world.midRingGroup, 'midRing');
+      walkVis(world.distantRealmGroup, 'distant');
+      walkVis(world.horizonExtGroup, 'horizon');
+      walkVis(cloudSea, 'cloudSea');
+      walkVis(atmosphereFX, 'atmosphereFX');
+      return groups;
+    },
     getSceneProfile: () => {
       const items = [];
       let totalWorldTris = 0;

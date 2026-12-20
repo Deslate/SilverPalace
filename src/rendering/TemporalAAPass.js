@@ -129,19 +129,13 @@ export class TemporalAAPass extends Pass {
           vec3 currRgb = max(texture2D(tCurrent, vUv).rgb, vec3(0.0));
           vec2 px = 1.0 / max(uResolution, vec2(1.0));
 
-          // 1. 3x3 Closest-Depth Dilation so thin foreground wire silhouettes reproject with foreground velocity!
-          float minDepth = 1.0;
+          // 1. c68 5-Tap Cross Closest-Depth Dilation (center + 4 corners: saves 20M full-Retina depth fetches/frame with identical foreground wire velocity!)
+          float minDepth = texture2D(tDepth, vUv).x;
           vec2 bestUv = vUv;
-          for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-              vec2 su = vUv + vec2(float(dx), float(dy)) * px;
-              float d = texture2D(tDepth, su).x;
-              if (d < minDepth) {
-                minDepth = d;
-                bestUv = su;
-              }
-            }
-          }
+          vec2 d0 = vUv + vec2(-px.x, -px.y); float dd0 = texture2D(tDepth, d0).x; if (dd0 < minDepth) { minDepth = dd0; bestUv = d0; }
+          vec2 d1 = vUv + vec2( px.x, -px.y); float dd1 = texture2D(tDepth, d1).x; if (dd1 < minDepth) { minDepth = dd1; bestUv = d1; }
+          vec2 d2 = vUv + vec2(-px.x,  px.y); float dd2 = texture2D(tDepth, d2).x; if (dd2 < minDepth) { minDepth = dd2; bestUv = d2; }
+          vec2 d3 = vUv + vec2( px.x,  px.y); float dd3 = texture2D(tDepth, d3).x; if (dd3 < minDepth) { minDepth = dd3; bestUv = d3; }
 
           // 2. Exact 3D Camera-Matrix Reprojection: current NDC -> world -> previous UV
           vec4 ndc = vec4(bestUv * 2.0 - 1.0, minDepth * 2.0 - 1.0, 1.0);

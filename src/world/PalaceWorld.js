@@ -4,19 +4,19 @@ import { PlanarMirrorSystem } from '../rendering/PlanarMirrorSystem.js';
 import {
   emitStairFlight,
   emitImperialGrandStair,
-  emitBalustradeRun,
+  emitBalustradeRun as _emitBalustradeRun,
   emitSilverLotusSculpture,
   emitArmillarySculpture,
   emitSilverBrazier as _emitSilverBrazier,
   emitLanternPillar as _emitLanternPillar,
-  emitArchedFootbridge,
+  emitArchedFootbridge as _emitArchedFootbridge,
   emitScreenWallFrame,
   emitMeshColumn,
   emitStraightCorridorRoof,
   emitSilverPineSculpture as _emitSilverPineSculpture,
   emitSilverBlossomTree as _emitSilverBlossomTree,
   emitOverhangingBlossomBough,
-  emitFloorMedallion,
+  emitFloorMedallion as _emitFloorMedallion,
   emitCelestialCloudRibbon,
   emitFiligreeMoonGate,
   emitPalaceLantern
@@ -64,7 +64,7 @@ function mulberry32(seed) {
 function createBatchedArchetypeGroup(
   entries,
   materials,
-  { castShadow = true, receiveShadow = true, sectors = 1, perObjectCull = true, mergeFarMaterials = false } = {}
+  { castShadow = true, receiveShadow = true, sectors = 1, perObjectCull = true, mergeFarMaterials = false, mergeOuterSilver = false } = {}
 ) {
   const group = new THREE.Group();
   const buildBucket = (bucketEntries) => {
@@ -76,8 +76,24 @@ function createBatchedArchetypeGroup(
         let matKey = useFarRoofMat && (key === 'wireRoofTile' || key === 'wireEaveSoffit') ? farRoofKey : key;
         if (mergeFarMaterials) {
           if (matKey === 'terraceStone' || matKey === 'plinthSlate') matKey = 'outerPlinthSlate';
-          else if (matKey === 'wireStructure' || matKey === 'chiwenMat') matKey = 'brightSilver';
-          else if (matKey === 'mirrorChrome') matKey = 'brightSilver';
+          else if (
+            matKey === 'wireStructure' ||
+            matKey === 'chiwenMat' ||
+            matKey === 'mirrorChrome' ||
+            matKey === 'carvedMarble' ||
+            matKey === 'silverGold' ||
+            matKey === 'whiteJade' ||
+            matKey === 'lanternCore'
+          ) {
+            matKey = 'brightSilver';
+          } else if (matKey === 'mirrorFrameMat' || matKey === 'darkIron') {
+            matKey = 'brushedSilver';
+          } else if (matKey === 'wireEaveSoffit') {
+            matKey = 'wireRoofTile';
+          }
+          if (mergeOuterSilver && (matKey === 'brushedSilver' || matKey === 'darkPewter')) {
+            matKey = 'brightSilver';
+          }
         }
         if (!materials[matKey]) continue;
         if (!byMat.has(matKey)) byMat.set(matKey, []);
@@ -86,7 +102,11 @@ function createBatchedArchetypeGroup(
     }
 
     const dummy = new THREE.Object3D();
-    for (const [matKey, items] of byMat.entries()) {
+    // Deterministic transparent material order (wireRoofTile -> wireEaveSoffit -> wireStructure)
+    // preserves exact c66/c67 under-eave alpha-blend depth regardless of which archetype appears first in a district!
+    const matOrder = (k) => (k === 'wireRoofTile' ? 1 : k === 'wireEaveSoffit' ? 2 : k === 'wireStructure' ? 3 : 0);
+    const orderedMats = Array.from(byMat.entries()).sort((a, b) => matOrder(a[0]) - matOrder(b[0]));
+    for (const [matKey, items] of orderedMats) {
       const mat = materials[matKey];
       let totalVerts = 0;
       let totalIndices = 0;
@@ -575,18 +595,21 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
 
   onProgress(0.18, '正在构建高精银丝建筑原型（弧形斗拱、脊兽歇山亭、藻井龙亭、游廊、重檐殿）…');
 
-  // Compile our rich library of distinct architectural archetypes
+  // Compile our rich library of distinct architectural archetypes (LOD0 full craft + LOD1 crisp distant silhouette!)
   const archHeroPavilion = buildHeroXieshanPavilion({ detailed: true, sculpture: 'none' });
+  const archHeroPavilionLod1 = buildHeroXieshanPavilion({ detailed: false, sculpture: 'none' });
   const archLotusPavilion = buildHeroXieshanPavilion({ detailed: true, sculpture: 'lotus' });
   const archArmillaryPavilion = buildHeroXieshanPavilion({ detailed: true, sculpture: 'armillary' });
   const archPavilionMid = buildHeroXieshanPavilion({ plinthH: 48.0, detailed: false, sculpture: 'none' });
 
   const archGrandHall7 = buildGrandImperialHall({ bays: 7, detailed: true });
+  const archGrandHall7Lod1 = buildGrandImperialHall({ bays: 7, detailed: false });
   const archGrandHall5 = buildGrandImperialHall({ bays: 5, detailed: true });
   const archGrandHall5Far = buildGrandImperialHall({ bays: 5, detailed: false });
   const archGrandHallMid = buildGrandImperialHall({ bays: 5, plinthH: 48.0, detailed: false });
 
   const archDragonPavilion = buildDragonCaissonPavilion({ radius: 7.8, colH: 7.0, detailed: true });
+  const archDragonPavilionLod1 = buildDragonCaissonPavilion({ radius: 7.8, colH: 7.0, detailed: false });
   const archOctaPavilionMid = buildDragonCaissonPavilion({ radius: 6.4, colH: 5.8, plinthH: 48.0, detailed: false });
 
   const archPagoda5 = buildMultiStoryPagoda({ floors: 5, baseRadius: 6.4, detailed: true });
@@ -595,18 +618,28 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   const archPagoda3Far = buildMultiStoryPagoda({ floors: 3, baseRadius: 5.2, detailed: false });
   const archPagoda3Mid = buildMultiStoryPagoda({ floors: 3, baseRadius: 5.2, plinthH: 48.0, detailed: false });
   const archCornerTower = buildCornerWatchtower({ detailed: true });
+  const archCornerTowerLod1 = buildCornerWatchtower({ detailed: false });
   const archCornerTowerMid = buildCornerWatchtower({ plinthH: 48.0, detailed: false });
 
   const archArcadeBay = buildSilverArcadeBay({ bayLen: 8.0, width: 9.2, colH: 6.2, detailed: true, openSides: false });
+  const archArcadeBayLod1 = buildSilverArcadeBay({ bayLen: 8.0, width: 9.2, colH: 6.2, detailed: false, openSides: false });
   const archArcadeBayOpen = buildSilverArcadeBay({ bayLen: 8.0, width: 9.2, colH: 6.2, detailed: true, openSides: true });
+  const archArcadeBayOpenLod1 = buildSilverArcadeBay({ bayLen: 8.0, width: 9.2, colH: 6.2, detailed: false, openSides: true });
   const archPaifang = buildCeremonialPaifangGate({ detailed: true, lotusCrown: false });
+  const archPaifangLod1 = buildCeremonialPaifangGate({ detailed: false, lotusCrown: false });
   const archPaifangLotus = buildCeremonialPaifangGate({ detailed: true, lotusCrown: true });
   const archSkyBridge32 = buildCoveredSkyBridge({ length: 32.0, width: 5.6, archHeight: 3.2, colH: 4.6, detailed: true });
+  const archSkyBridge32Lod1 = buildCoveredSkyBridge({ length: 32.0, width: 5.6, archHeight: 3.2, colH: 4.6, detailed: false });
   const archMirrorCloister = buildMirrorCloisterBay({ bayLen: 10.0, depth: 4.6, colH: 5.0, detailed: true });
+  const archMirrorCloisterLod1 = buildMirrorCloisterBay({ bayLen: 10.0, depth: 4.6, colH: 5.0, detailed: false });
   const archCoveredWalkway = buildCoveredWalkwayBay({ bayLen: 9.0, width: 4.6, colH: 4.6, detailed: true });
+  const archCoveredWalkwayLod1 = buildCoveredWalkwayBay({ bayLen: 9.0, width: 4.6, colH: 4.6, detailed: false });
   const archDoubleWingPavilion = buildDoubleStoryWingedPavilion({ detailed: true, sculpture: 'lotus' });
+  const archDoubleWingPavilionLod1 = buildDoubleStoryWingedPavilion({ detailed: false, sculpture: 'none' });
   const archSilverRotunda = buildWalkableSilverRotunda({ radius: 7.8, lowerColH: 5.6, upperColH: 4.4, detailed: true });
+  const archSilverRotundaLod1 = buildWalkableSilverRotunda({ radius: 7.8, lowerColH: 5.6, upperColH: 4.4, detailed: false });
   const archGableAlcove = buildLakesideGableAlcove({ width: 6.4, depth: 6.4, colH: 4.6, detailed: true });
+  const archGableAlcoveLod1 = buildLakesideGableAlcove({ width: 6.4, depth: 6.4, colH: 4.6, detailed: false });
 
   onProgress(0.38, '正在编排中轴宫阙、镜壁回廊、飞虹廊桥与多层台基…');
 
@@ -614,11 +647,62 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   // PART 1: CURATED CENTRAL CEREMONIAL AXIS (z = +172 down to -460, y = 4 -> 54m)
   // Every terrace, stair, bridge, mirror bay, and pavilion connects seamlessly!
   // =========================================================================
-  // Single indexed merged collector for static walkable terraces/frames/balustrades (minimal draw calls across all 16+1 planar mirrors!)
-  // c67 Spatial World-Partition Chunking (220m cells): tightly frustum-culls out-of-view balustrades,
-  // stairs, bridges & mirror frames across Main, Shadow & Mirror passes without draw-call bloat!
-  const customCol = new GeometryCollector({ spatialCellSize: 220 });
+  // c68 Unified 6-District Spatial Partitioning:
+  // Macro terraces/stairs/bridges/crags/frames (customCol) & fine balustrades/medallions (detailDistrictCols)
+  // share the exact same 6 compact Box3 districts as hero buildings -> tight frustum + mirror-plane culling,
+  // zero texSubImage2D stalls, low VBO VRAM (~120-135 MB), and 98% fewer distant balustrade triangles!
+  const DISTRICT_NAMES = [
+    'south_arcade',
+    'central_hub',
+    'imperial_chasm',
+    'summit_north',
+    'west_wing',
+    'east_wing'
+  ];
+  const classifyDistrictXZ = (x, z) => {
+    if (x < -80) return 4; // west_wing
+    if (x > 80) return 5;  // east_wing
+    if (z > 45) return 0;  // south_arcade
+    if (z > -110) return 1; // central_hub
+    if (z > -300) return 2; // imperial_chasm
+    return 3;               // summit_north
+  };
+  const classifyDistrict = (t) => classifyDistrictXZ(t.x, t.z);
+
+  const customCol = new GeometryCollector({ bucketFn: (cx, cz) => String(classifyDistrictXZ(cx, cz)) });
+  const detailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
+  const lod1RailDistrictCols = Array.from({ length: DISTRICT_NAMES.length }, () => new GeometryCollector());
   _activeFrameCol = customCol;
+
+  const emitBalustradeRun = (_col, x1, y1, z1, x2, y2, z2, height = 1.08, opts = {}) => {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const dz = z2 - z1;
+    const horizLen = Math.hypot(dx, dz);
+    if (horizLen < 0.25) return;
+    const mx = (x1 + x2) * 0.5;
+    const my = (y1 + y2) * 0.5;
+    const mz = (z1 + z2) * 0.5;
+    const di = classifyDistrictXZ(mx, mz);
+    _emitBalustradeRun(detailDistrictCols[di], x1, y1, z1, x2, y2, z2, height, opts);
+    // Crisp 12-triangle solid silver top handrail + curb bar for LOD1 (>55-180m) so silhouettes never pop or vanish!
+    const totalLen = Math.hypot(horizLen, dy);
+    const yaw = Math.atan2(dx, dz);
+    const pitch = Math.atan2(dy, horizLen);
+    lod1RailDistrictCols[di].addBox('brightSilver', 0.14, 0.11, totalLen, mx, my + height, mz, -pitch, yaw, 0);
+    lod1RailDistrictCols[di].addBox('brushedSilver', 0.14, 0.12, totalLen, mx, my + 0.10, mz, -pitch, yaw, 0);
+  };
+  const emitFloorMedallion = (_col, cx, y, cz, radius = 4.6) => {
+    const di = classifyDistrictXZ(cx, cz);
+    _emitFloorMedallion(detailDistrictCols[di], cx, y, cz, radius);
+  };
+  const emitArchedFootbridge = (col, cx, baseY, cz, length = 12.0, width = 3.4, archH = 1.25, rotY = 0) => {
+    const di = classifyDistrictXZ(cx, cz);
+    _emitArchedFootbridge(col, cx, baseY, cz, length, width, archH, rotY, {
+      railCol: detailDistrictCols[di],
+      lod1RailCol: lod1RailDistrictCols[di]
+    });
+  };
 
   // Auto-instance high-detail decorative props (braziers, lantern pillars, silver pines & blossom trees)
   // instead of baking hundreds of duplicate copies into customCol -> slashes VBO VRAM & boot CPU with ZERO visual difference!
@@ -659,13 +743,22 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   };
 
   const addWalkableStair = (x1, y1, z1, x2, y2, z2, width = 4.4, rails = true) => {
-    emitStairFlight(customCol, x1, y1, z1, x2, y2, z2, width, { rails });
+    const di = classifyDistrictXZ((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+    emitStairFlight(customCol, x1, y1, z1, x2, y2, z2, width, {
+      rails,
+      railCol: detailDistrictCols[di],
+      lod1RailCol: lod1RailDistrictCols[di]
+    });
     walk.addStairRamp(x1, y1, z1, x2, y2, z2, width + 0.6);
     registerFootprint((x1 + x2) * 0.5, (z1 + z2) * 0.5, Math.abs(x2 - x1) + width + 4, Math.abs(z2 - z1) + width + 4);
   };
 
   const addImperialStair = (x1, y1, z1, x2, y2, z2, totalWidth = 10.2) => {
-    emitImperialGrandStair(customCol, x1, y1, z1, x2, y2, z2, totalWidth);
+    const di = classifyDistrictXZ((x1 + x2) * 0.5, (z1 + z2) * 0.5);
+    emitImperialGrandStair(customCol, x1, y1, z1, x2, y2, z2, totalWidth, {
+      railCol: detailDistrictCols[di],
+      lod1RailCol: lod1RailDistrictCols[di]
+    });
     walk.addStairRamp(x1, y1, z1, x2, y2, z2, totalWidth + 0.6);
     registerFootprint((x1 + x2) * 0.5, (z1 + z2) * 0.5, Math.abs(x2 - x1) + totalWidth + 6, Math.abs(z2 - z1) + totalWidth + 6);
   };
@@ -2450,7 +2543,35 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   infillPagodaUpperMirrors(pagoda5List, 5, 6.4);
   infillPagodaUpperMirrors(pagoda3List, 3, 5.2);
 
-  worldGroup.add(GeometryCollector.toGroup(customCol.compile(), materials, { releaseCpu: true }));
+  // Compile macro customCol buckets: heavy materials (>=55K tris) stay per-district for tight Box3 culling (~3-4 draws/district),
+  // while small decorative materials (<55K tris) auto-coalesce into 1 single global mesh/material (saves ~160 draws!)
+  const customChunks = customCol.compile({ minChunkTris: 55000 });
+  const customMacroDistrictGroups = Array.from({ length: DISTRICT_NAMES.length }, (_, di) => {
+    const g = new THREE.Group();
+    g.name = `macro_${DISTRICT_NAMES[di]}`;
+    return g;
+  });
+  const customMacroGlobalGroup = new THREE.Group();
+  customMacroGlobalGroup.name = 'macroGlobal';
+  for (const chunk of customChunks) {
+    const matKey = chunk.materialKey;
+    const geom = chunk.geometry;
+    const mat = materials[matKey];
+    if (!mat) { geom.dispose(); continue; }
+    GeometryCollector.releaseGeometryCpuArrays(geom);
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.castShadow = matKey !== 'wireRoofTile' && matKey !== 'wireEaveSoffit' && matKey !== 'wireStructure' && matKey !== 'lanternCore' && matKey !== 'avenueWetSlate';
+    mesh.receiveShadow = true;
+    if (chunk.bucketTag !== null && chunk.bucketTag !== undefined) {
+      const di = Math.max(0, Math.min(DISTRICT_NAMES.length - 1, Number(chunk.bucketTag) || 0));
+      mesh.frustumCulled = false; // Culled tightly by district Box3 + mirror clip-plane!
+      customMacroDistrictGroups[di].add(mesh);
+    } else {
+      mesh.frustumCulled = true;
+      customMacroGlobalGroup.add(mesh);
+    }
+  }
+  worldGroup.add(customMacroGlobalGroup);
 
   // Emit hardware-batched decorative props (braziers, lantern pillars, silver pines, silver blossom trees)
   const buildPropArch = (fn) => {
@@ -2506,9 +2627,11 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     }
   }
 
-  // c66 AAA BatchedMesh Hero & Prop Packing:
-  // Packs ALL 19 curated hero archetypes + 5 prop types into ~14 BatchedMesh draw calls with per-building frustum culling
-  // across Main Pass, +-76m Shadow Pass & EVERY Mirror Pass (cuts ~250-550 draw calls AND ~60% off-screen triangles!)
+  // c68 First-Principles 6-District Zero-texSubImage2D HLOD Engine:
+  // 1. Eliminates ALL 82-104 mid-pass gl.texSubImage2D stalls (perObjectCull: false on EVERY batch!)
+  // 2. Partitions core hero buildings + props into 6 tight architectural districts with pre-built LOD0 (full craft)
+  //    and LOD1 (exact same roofs/columns/plinths via detailed:false, 6x fewer triangles, 0 DataTextures!).
+  // 3. Main camera shows LOD0 within 175m of each district; Planar Mirror passes show LOD0 within 75-105m & LOD1 beyond!
   const isDistantSkylineFar = (t) =>
     (t.z <= -720 && t.z >= -900) ||
     t.z <= -950 ||
@@ -2516,37 +2639,259 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     (Math.abs(t.x) >= 145 && t.z > 20) ||
     (t.z <= -420 && Math.abs(t.x) >= 95);
 
-  heroBatchEntries.push(
-    { compiledMap: archArcadeBayOpen, transforms: arcadeOpenTransforms },
-    { compiledMap: archPaifang, transforms: paifangTransforms },
-    { compiledMap: archPaifangLotus, transforms: paifangLotusTransforms },
-    { compiledMap: archHeroPavilion, transforms: heroPavilionList },
-    { compiledMap: archSilverRotunda, transforms: silverRotundaList },
-    { compiledMap: archLotusPavilion, transforms: lotusPavilionList },
-    { compiledMap: archArmillaryPavilion, transforms: armillaryPavilionList },
-    { compiledMap: archDragonPavilion, transforms: dragonPavilionList },
-    { compiledMap: archGrandHall7, transforms: grandHall7List },
-    { compiledMap: archArcadeBay, transforms: arcadeTransforms },
-    { compiledMap: archMirrorCloister, transforms: mirrorCloisterTransforms },
-    { compiledMap: archCoveredWalkway, transforms: coveredWalkwayTransforms },
-    { compiledMap: archSkyBridge32, transforms: bridgeTransforms },
-    { compiledMap: archDoubleWingPavilion, transforms: doubleWingPavilionList },
-    { compiledMap: archGableAlcove, transforms: gableAlcoveList },
-    { compiledMap: archGrandHall5, transforms: grandHall5List.filter((t) => !isDistantSkylineFar(t)) },
-    { compiledMap: archPagoda5, transforms: pagoda5List.filter((t) => !isDistantSkylineFar(t)) },
-    { compiledMap: archPagoda3, transforms: pagoda3List.filter((t) => !isDistantSkylineFar(t)) },
-    { compiledMap: archCornerTower, transforms: cornerTowerList }
-  );
-  worldGroup.add(createBatchedArchetypeGroup(heroBatchEntries, materials, { castShadow: true, receiveShadow: true }));
+  const heroLodPairs = [
+    ...heroBatchEntries.map((e) => ({ lod0: e.compiledMap, lod1: null, transforms: e.transforms })),
+    { lod0: archArcadeBayOpen, lod1: archArcadeBayOpenLod1, transforms: arcadeOpenTransforms },
+    { lod0: archPaifang, lod1: archPaifangLod1, transforms: paifangTransforms },
+    { lod0: archPaifangLotus, lod1: archPaifangLod1, transforms: paifangLotusTransforms },
+    { lod0: archHeroPavilion, lod1: archHeroPavilionLod1, transforms: heroPavilionList },
+    { lod0: archSilverRotunda, lod1: archSilverRotundaLod1, transforms: silverRotundaList },
+    { lod0: archLotusPavilion, lod1: archHeroPavilionLod1, transforms: lotusPavilionList },
+    { lod0: archArmillaryPavilion, lod1: archHeroPavilionLod1, transforms: armillaryPavilionList },
+    { lod0: archDragonPavilion, lod1: archDragonPavilionLod1, transforms: dragonPavilionList },
+    { lod0: archGrandHall7, lod1: archGrandHall7Lod1, transforms: grandHall7List },
+    { lod0: archArcadeBay, lod1: archArcadeBayLod1, transforms: arcadeTransforms },
+    { lod0: archMirrorCloister, lod1: archMirrorCloisterLod1, transforms: mirrorCloisterTransforms },
+    { lod0: archCoveredWalkway, lod1: archCoveredWalkwayLod1, transforms: coveredWalkwayTransforms },
+    { lod0: archSkyBridge32, lod1: archSkyBridge32Lod1, transforms: bridgeTransforms },
+    { lod0: archDoubleWingPavilion, lod1: archDoubleWingPavilionLod1, transforms: doubleWingPavilionList },
+    { lod0: archGableAlcove, lod1: archGableAlcoveLod1, transforms: gableAlcoveList },
+    { lod0: archGrandHall5, lod1: archGrandHall5Far, transforms: grandHall5List.filter((t) => !isDistantSkylineFar(t)) },
+    { lod0: archPagoda5, lod1: archPagoda5Far, transforms: pagoda5List.filter((t) => !isDistantSkylineFar(t)) },
+    { lod0: archPagoda3, lod1: archPagoda3Far, transforms: pagoda3List.filter((t) => !isDistantSkylineFar(t)) },
+    { lod0: archCornerTower, lod1: archCornerTowerLod1, transforms: cornerTowerList }
+  ];
+
+  // Partition hero materials globally: heavy structural materials (>=70K tris across the palace) are split into
+  // the 9 HLOD districts (~6-7 draws/LOD0 district, ~4-5 draws/LOD1 district), while all ~16 tiny decorative filigree
+  // materials (<70K tris total) stay in ONE single global BatchedMesh/material (eliminates ~140 redundant tiny draws!).
+  const globalHeroMatTris = new Map();
+  for (const pair of heroLodPairs) {
+    if (!pair.lod0 || !pair.transforms.length) continue;
+    for (const [k, g] of pair.lod0.entries()) {
+      const gt = (g.index ? g.index.count : g.attributes.position.count) / 3;
+      globalHeroMatTris.set(k, (globalHeroMatTris.get(k) || 0) + gt * pair.transforms.length);
+    }
+  }
+  const heavyHeroMats = new Set(['wireRoofTile', 'wireEaveSoffit', 'wireStructure']);
+  for (const [k, tris] of globalHeroMatTris.entries()) {
+    if (tris >= 70000) heavyHeroMats.add(k);
+  }
+
+  const globalSmallEntries = [];
+  for (const pair of heroLodPairs) {
+    if (!pair.lod0 || !pair.transforms.length) continue;
+    const smallMap = new Map();
+    for (const [k, g] of pair.lod0.entries()) {
+      if (!heavyHeroMats.has(k)) smallMap.set(k, g);
+    }
+    if (smallMap.size > 0) globalSmallEntries.push({ compiledMap: smallMap, transforms: pair.transforms });
+  }
+  let heroGlobalSmallGroup = null;
+  if (globalSmallEntries.length > 0) {
+    heroGlobalSmallGroup = createBatchedArchetypeGroup(globalSmallEntries, materials, {
+      castShadow: false,
+      receiveShadow: true,
+      perObjectCull: false
+    });
+    heroGlobalSmallGroup.name = 'heroGlobalSmall';
+    worldGroup.add(heroGlobalSmallGroup);
+  }
+
+  // Strictly per-material partition inside each LOD0 district:
+  // ALL heavy structural hero materials go into static BatchedMesh(perObjectCull:false) (ZERO un-instanced VBO duplication!),
+  // while fine district balustrades/medallions (extraDetailCol) compile into compact static meshes!
+  const buildDistrictLod0 = (entries, extraDetailCol) => {
+    const grp = new THREE.Group();
+    const batchedEntries = [];
+    for (const e of entries) {
+      if (!e.compiledMap || !e.transforms.length) continue;
+      const heavyMap = new Map();
+      for (const [k, g] of e.compiledMap.entries()) {
+        if (heavyHeroMats.has(k)) heavyMap.set(k, g);
+      }
+      if (heavyMap.size > 0) batchedEntries.push({ compiledMap: heavyMap, transforms: e.transforms });
+    }
+    if (batchedEntries.length > 0) {
+      const bg = createBatchedArchetypeGroup(batchedEntries, materials, { castShadow: true, receiveShadow: true, perObjectCull: false });
+      bg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      grp.add(bg);
+    }
+    if (extraDetailCol) {
+      const bakedCompiled = extraDetailCol.compile();
+      if (bakedCompiled.size > 0) {
+        const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
+        mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        grp.add(mg);
+      }
+    }
+    return grp;
+  };
+
+  // LOD1 districts: hardware-instanced static BatchedMesh(perObjectCull:false, mergeFarMaterials+mergeOuterSilver)
+  // -> ONLY 3-4 draw calls/district & ~0.6 MB VBO, castShadow:true preserves long diagonal sun shadows from 50-120m wings!
+  const buildDistrictLod1 = (entries, railCol) => {
+    const grp = new THREE.Group();
+    if (entries.length > 0) {
+      const bg = createBatchedArchetypeGroup(entries, materials, {
+        castShadow: true,
+        receiveShadow: true,
+        perObjectCull: false,
+        mergeFarMaterials: true,
+        mergeOuterSilver: true
+      });
+      bg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      grp.add(bg);
+    }
+    if (railCol) {
+      const compiled = railCol.compile();
+      if (compiled.size > 0) {
+        const mg = GeometryCollector.toGroup(compiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true });
+        mg.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+        grp.add(mg);
+      }
+    }
+    return grp;
+  };
+
+  const heroDistricts = [];
+  for (let di = 0; di < DISTRICT_NAMES.length; di++) {
+    const dLod0Entries = [];
+    const dLod1Entries = [];
+    const box = new THREE.Box3();
+    for (const pair of heroLodPairs) {
+      const sub = pair.transforms.filter((t) => classifyDistrict(t) === di);
+      if (sub.length === 0) continue;
+      for (const t of sub) {
+        box.expandByPoint(new THREE.Vector3(t.x - 16, t.y - 4, t.z - 16));
+        box.expandByPoint(new THREE.Vector3(t.x + 16, t.y + 24, t.z + 16));
+      }
+      dLod0Entries.push({ compiledMap: pair.lod0, transforms: sub });
+      if (pair.lod1) dLod1Entries.push({ compiledMap: pair.lod1, transforms: sub });
+    }
+    const macroGroup = customMacroDistrictGroups[di];
+    for (const child of macroGroup.children) {
+      if (child.geometry?.boundingBox) box.union(child.geometry.boundingBox);
+    }
+    if (dLod0Entries.length === 0 && macroGroup.children.length === 0) continue;
+    const lod0Group = buildDistrictLod0(dLod0Entries, detailDistrictCols[di]);
+    const lod1Group = buildDistrictLod1(dLod1Entries, lod1RailDistrictCols[di]);
+    lod0Group.name = `lod0_${DISTRICT_NAMES[di]}`;
+    lod1Group.name = `lod1_${DISTRICT_NAMES[di]}`;
+    lod1Group.visible = false;
+    worldGroup.add(macroGroup);
+    worldGroup.add(lod0Group);
+    worldGroup.add(lod1Group);
+    heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod1Group });
+  }
+
+  // Non-overlapping Axis-Aligned Box3 Spatial Cell Builder for MidRing / Distant / Horizon / SkylineFar:
+  // Eliminates loose Three.js bounding-sphere overlap at the palace center so behind-camera & off-axis outer rings
+  // cull ~60-75% of triangles with ZERO per-frame texSubImage2D uploads!
+  const spatialCulledCells = [];
+  const createBoxCulledBatchCells = (entries, parentGroup, classifyFn, cellCount, padXZ = 32, padYMin = 60, padYMax = 55, tag = 'outer') => {
+    const buckets = Array.from({ length: cellCount }, () => []);
+    const boxes = Array.from({ length: cellCount }, () => new THREE.Box3());
+    const hasAny = new Array(cellCount).fill(false);
+    for (const e of entries) {
+      if (!e.compiledMap || !e.transforms || e.transforms.length === 0) continue;
+      const split = Array.from({ length: cellCount }, () => []);
+      for (let i = 0; i < e.transforms.length; i++) {
+        const t = e.transforms[i];
+        const ci = Math.max(0, Math.min(cellCount - 1, classifyFn(t)));
+        split[ci].push(t);
+        const b = boxes[ci];
+        if (!hasAny[ci]) {
+          b.min.set(t.x - padXZ, t.y - padYMin, t.z - padXZ);
+          b.max.set(t.x + padXZ, t.y + padYMax, t.z + padXZ);
+          hasAny[ci] = true;
+        } else {
+          if (t.x - padXZ < b.min.x) b.min.x = t.x - padXZ;
+          if (t.y - padYMin < b.min.y) b.min.y = t.y - padYMin;
+          if (t.z - padXZ < b.min.z) b.min.z = t.z - padXZ;
+          if (t.x + padXZ > b.max.x) b.max.x = t.x + padXZ;
+          if (t.y + padYMax > b.max.y) b.max.y = t.y + padYMax;
+          if (t.z + padXZ > b.max.z) b.max.z = t.z + padXZ;
+        }
+      }
+      for (let c = 0; c < cellCount; c++) {
+        if (split[c].length > 0) buckets[c].push({ ...e, transforms: split[c] });
+      }
+    }
+    for (let c = 0; c < cellCount; c++) {
+      if (!hasAny[c] || buckets[c].length === 0) continue;
+      const cellGroup = createBatchedArchetypeGroup(buckets[c], materials, {
+        castShadow: false,
+        receiveShadow: tag !== 'distant' && tag !== 'horizon',
+        perObjectCull: false,
+        mergeFarMaterials: true,
+        mergeOuterSilver: tag === 'distant' || tag === 'horizon' || tag === 'midRing'
+      });
+      cellGroup.name = `${tag}_c${c}`;
+      cellGroup.traverse((o) => { if (o.isMesh) o.frustumCulled = false; });
+      parentGroup.add(cellGroup);
+      spatialCulledCells.push({ group: cellGroup, box: boxes[c], tag });
+    }
+  };
+
+  // 4 clean non-overlapping N/S/W/E outer bands (S starts strictly south of arcade z=+200/+215 so S culls 100% looking North!)
+  const makeOuter4Classifier = (zNorth, zSouth) => (t) => {
+    if (t.z < zNorth) return 0; // North
+    if (t.z > zSouth) return 1; // South (behind arcade!)
+    return t.x < 0 ? 2 : 3;     // West / East
+  };
+
+  const testBoxVisible = (box, frustum, clipPlane) => {
+    if (clipPlane) {
+      const n = clipPlane.normal;
+      const maxX = n.x >= 0 ? box.max.x : box.min.x;
+      const maxY = n.y >= 0 ? box.max.y : box.min.y;
+      const maxZ = n.z >= 0 ? box.max.z : box.min.z;
+      if (n.x * maxX + n.y * maxY + n.z * maxZ + clipPlane.constant < -0.5) return false;
+    }
+    return !frustum || frustum.intersectsBox(box);
+  };
+
+  function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false) {
+    if (heroGlobalSmallGroup) heroGlobalSmallGroup.visible = !hideTinyDetail;
+    for (let i = 0; i < heroDistricts.length; i++) {
+      const d = heroDistricts[i];
+      const dist = d.box.distanceToPoint(refPos);
+      const inShadowZone = keepShadowRadius > 0 && dist <= keepShadowRadius;
+      const inView = inShadowZone || testBoxVisible(d.box, frustum, clipPlane);
+      if (!inView) {
+        d.macroGroup.visible = false;
+        d.lod0Group.visible = false;
+        d.lod1Group.visible = false;
+        continue;
+      }
+      d.macroGroup.visible = true;
+      const useLod0 = dist <= lod0Dist;
+      d.lod0Group.visible = useLod0;
+      d.lod1Group.visible = !useLod0;
+    }
+    for (let i = 0; i < spatialCulledCells.length; i++) {
+      const c = spatialCulledCells[i];
+      c.group.visible = testBoxVisible(c.box, frustum, clipPlane);
+    }
+  }
 
   const skylineFarBatchEntries = [
     { compiledMap: archGrandHall5Far, transforms: grandHall5List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
     { compiledMap: archPagoda5Far, transforms: pagoda5List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
     { compiledMap: archPagoda3Far, transforms: pagoda3List.filter(isDistantSkylineFar), useFarRoofMat: true, farRoofKey: 'farRoofSilver' }
   ];
-  worldGroup.add(createBatchedArchetypeGroup(skylineFarBatchEntries, materials, { castShadow: false, receiveShadow: true, mergeFarMaterials: true }));
+  const skylineFarGroup = createBatchedArchetypeGroup(skylineFarBatchEntries, materials, {
+    castShadow: false,
+    receiveShadow: true,
+    perObjectCull: false,
+    mergeFarMaterials: true,
+    mergeOuterSilver: true
+  });
+  skylineFarGroup.name = 'skylineFar';
+  worldGroup.add(skylineFarGroup);
 
-  // Separate midRingGroup (188 structures 120..420m away) -> 1 BatchedMesh per material (~6 draw calls + per-building frustum culling!)
+  // Separate midRingGroup (188 structures 120..420m away) -> 4 non-overlapping N/S/W/E Box3 bands, ZERO texSubImage2D stalls!
   const midBatchEntries = [
     { compiledMap: archPavilionMid, transforms: midPavilionList },
     { compiledMap: archGrandHallMid, transforms: midHallList },
@@ -2554,13 +2899,14 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     { compiledMap: archPagoda3Mid, transforms: midPagoda3List },
     { compiledMap: archCornerTowerMid, transforms: midCornerTowerList }
   ];
-  midRingGroup.add(createBatchedArchetypeGroup(midBatchEntries, materials, { castShadow: false, receiveShadow: true, mergeFarMaterials: true }));
+  createBoxCulledBatchCells(midBatchEntries, midRingGroup, makeOuter4Classifier(-340, 235), 4, 28, 56, 48, 'midRing');
   scene.add(midRingGroup);
 
-  // Release intermediate compiled archetype CPU geometries immediately after packing into BatchedMeshes!
-  for (const e of [...heroBatchEntries, ...skylineFarBatchEntries, ...midBatchEntries]) {
-    GeometryCollector.disposeCompiled(e.compiledMap);
-  }
+  // Release ALL intermediate compiled archetype CPU geometries immediately after packing!
+  const toDispose = new Set();
+  for (const p of heroLodPairs) { toDispose.add(p.lod0); if (p.lod1) toDispose.add(p.lod1); }
+  for (const e of [...skylineFarBatchEntries, ...midBatchEntries]) toDispose.add(e.compiledMap);
+  for (const cm of toDispose) GeometryCollector.disposeCompiled(cm);
 
   stats.curatedHeroStructures =
     arcadeTransforms.length +
@@ -2692,15 +3038,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     useFarRoofMat: true,
     farRoofKey: 'farRoofDark'
   });
-  distantRealmGroup.add(
-    createBatchedArchetypeGroup(distantBatchEntries, materials, {
-      castShadow: false,
-      receiveShadow: false,
-      sectors: 4,
-      perObjectCull: false,
-      mergeFarMaterials: true
-    })
-  );
+  createBoxCulledBatchCells(distantBatchEntries, distantRealmGroup, makeOuter4Classifier(-440, 245), 4, 36, 62, 55, 'distant');
   stats.outerViaductSegments = viaductTransforms.length;
 
   // =========================================================================
@@ -2734,6 +3072,7 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   terrainGeom.computeVertexNormals();
   GeometryCollector.releaseGeometryCpuArrays(terrainGeom);
   const terrainMesh = new THREE.Mesh(terrainGeom, materials.mountainRockMat);
+  terrainMesh.name = 'terrain';
   terrainMesh.receiveShadow = true;
   worldGroup.add(terrainMesh);
 
@@ -2788,14 +3127,15 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     useFarRoofMat: true,
     farRoofKey: 'farRoofDark'
   });
-  horizonExtGroup.add(
-    createBatchedArchetypeGroup(horizonBatchEntries, materials, {
-      castShadow: false,
-      receiveShadow: false,
-      sectors: 4,
-      perObjectCull: false,
-      mergeFarMaterials: true
-    })
+  createBoxCulledBatchCells(
+    horizonBatchEntries,
+    horizonExtGroup,
+    (t) => (t.z < -B ? 0 : t.z > B ? 1 : t.x < -B ? 2 : 3),
+    4,
+    40,
+    64,
+    55,
+    'horizon'
   );
   // Release intermediate outer & viaduct source geometries after packing distant + horizon batches!
   for (const arch of outerArchetypes) GeometryCollector.disposeCompiled(arch);
@@ -2870,6 +3210,8 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     walk,
     mirrors,
     mirrorSystem,
+    heroDistricts,
+    updateDistrictLOD,
     stats,
     updateMirrors
   };

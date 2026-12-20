@@ -113,6 +113,9 @@ export function createVolumetricCloudSea(sharedUniforms) {
 
   const geom = new THREE.PlaneGeometry(4200, 4200, 1, 1);
   geom.rotateX(-Math.PI * 0.5);
+  // c68: Tightly bound far-north high-altitude cloud strata (z < -720) so they never waste full-screen discarded fragments!
+  const northGeom = new THREE.PlaneGeometry(4200, 1600, 1, 1);
+  northGeom.rotateX(-Math.PI * 0.5);
 
   for (const cfg of layers) {
     const mat = new THREE.ShaderMaterial({
@@ -205,8 +208,9 @@ export function createVolumetricCloudSea(sharedUniforms) {
       `
     });
 
-    const mesh = new THREE.Mesh(geom, mat);
-    mesh.position.y = cfg.y;
+    const isNorthBand = cfg.outerOnly > 3.5;
+    const mesh = new THREE.Mesh(isNorthBand ? northGeom : geom, mat);
+    mesh.position.set(0, cfg.y, isNorthBand ? -1480 : 0);
     mesh.renderOrder = 2;
     group.add(mesh);
   }

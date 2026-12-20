@@ -159,22 +159,29 @@ export function normalizeGeometry(geom) {
  * - Supports optional compileSpatial(cellSize) for tight per-chunk frustum culling across main, shadow & planar mirror passes!
  */
 export class GeometryCollector {
-  constructor({ spatialCellSize = 0 } = {}) {
+  constructor({ spatialCellSize = 0, bucketFn = null } = {}) {
     this.spatialCellSize = spatialCellSize;
+    this.bucketFn = bucketFn;
     this.buckets = new Map();
   }
 
   _getBucket(materialKey, cx = 0, cz = 0) {
     let bucketKey = materialKey;
-    if (this.spatialCellSize > 0) {
+    let tag = null;
+    if (this.bucketFn) {
+      tag = String(this.bucketFn(cx, cz));
+      bucketKey = `${materialKey}@@${tag}`;
+    } else if (this.spatialCellSize > 0) {
       const gx = Math.floor(cx / this.spatialCellSize);
       const gz = Math.floor(cz / this.spatialCellSize);
-      bucketKey = `${materialKey}@@${gx}_${gz}`;
+      tag = `${gx}_${gz}`;
+      bucketKey = `${materialKey}@@${tag}`;
     }
     let b = this.buckets.get(bucketKey);
     if (!b) {
       b = new StreamBucket();
       b.materialKey = materialKey;
+      b.bucketTag = tag;
       this.buckets.set(bucketKey, b);
     }
     return b;
@@ -202,7 +209,7 @@ export class GeometryCollector {
     // Compute spatial cell center when spatial chunking is active
     let cx = 0;
     let cz = 0;
-    if (this.spatialCellSize > 0) {
+    if (this.bucketFn || this.spatialCellSize > 0) {
       if (!geometry.boundingSphere) geometry.computeBoundingSphere();
       _v.copy(geometry.boundingSphere.center);
       if (matrix) _v.applyMatrix4(matrix);
@@ -460,7 +467,7 @@ export class GeometryCollector {
    * while heavy materials (>= minChunkTris) stay tightly spatially chunked!
    */
   compile({ minChunkTris = 45000 } = {}) {
-    if (this.spatialCellSize > 0) {
+    if (this.spatialCellSize > 0 || this.bucketFn) {
       const byMat = new Map();
       for (const bucket of this.buckets.values()) {
         if (bucket.vertCount === 0 || bucket.idx.length === 0) continue;
@@ -480,7 +487,7 @@ export class GeometryCollector {
         if (list.length === 1 || totalTris >= minChunkTris) {
           for (let i = 0; i < list.length; i++) {
             const geom = list[i].toBufferGeometry();
-            if (geom) chunks.push({ materialKey: matKey, geometry: geom });
+            if (geom) chunks.push({ materialKey: matKey, bucketTag: list.length === 1 && totalTris < minChunkTris ? null : list[i].bucketTag, geometry: geom });
           }
         } else {
           // Coalesce small spatial cells for this material into ONE single draw call!
@@ -512,7 +519,7 @@ export class GeometryCollector {
             merged.vertCount += b.vertCount;
           }
           const geom = merged.toBufferGeometry();
-          if (geom) chunks.push({ materialKey: matKey, geometry: geom });
+          if (geom) chunks.push({ materialKey: matKey, bucketTag: null, geometry: geom });
         }
       }
       this.buckets.clear();

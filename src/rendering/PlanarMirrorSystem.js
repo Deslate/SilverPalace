@@ -224,6 +224,8 @@ export class PlanarMirrorSystem {
     this._slotPool = [];
     this._sheenSlot = null;
     this.skyDome = null;
+    this.onBeforeMirrorRender = null;
+    this.onAfterMirrorsRender = null;
     this._savedSkyPos = new THREE.Vector3();
 
     // Scratch math objects (zero per-frame GC allocation!)
@@ -239,6 +241,9 @@ export class PlanarMirrorSystem {
     this._clipPoint = new THREE.Vector3();
     this._projScreen = new THREE.Matrix4();
     this._frustum = new THREE.Frustum();
+    this._reflProjScreen = new THREE.Matrix4();
+    this._reflFrustum = new THREE.Frustum();
+    this._worldClipPlane = new THREE.Plane();
     this._sphere = new THREE.Sphere();
     this._rotMat = new THREE.Matrix4();
     this._biasMat = new THREE.Matrix4().set(
@@ -321,6 +326,9 @@ export class PlanarMirrorSystem {
     const parallax = transDist / Math.max(group.minDist, 2.5);
     if (group.isSheenGlaze || group.minDist < 22.0) {
       if (transDist > 0.025) return false;
+    } else if (group.minDist > 35.0) {
+      // Distant courtyard/upper-story mirrors (>35m): <0.0085 rad parallax (<3px on 512px RT) safely reuses cache across 2-3 smooth steps!
+      if (parallax > 0.0085) return false;
     } else {
       if (parallax > 0.0045) return false;
     }
@@ -659,7 +667,7 @@ export class PlanarMirrorSystem {
    * Computes reflection camera + oblique near-plane clip matrix and renders ONE shared planar reflection
    * pass for a Coplanar MirrorPlaneGroup into its assigned HalfFloat 4xMSAA RenderTarget!
    */
-  _renderPlaneGroup(group, slot, renderer, scene, camera, includeDistant = true, useGuardBand = false) {
+  _renderPlaneGroup(group, slot, renderer, scene, camera, includeDistant = true, useGuardBand = false, rank = 0) {
     const reflCam = this._reflCam;
     const normal = group.normal;
     const planePos = group.anchorPos;
@@ -677,7 +685,8 @@ export class PlanarMirrorSystem {
     reflCam.position.copy(this._view);
     reflCam.up.set(0, 1, 0).applyMatrix4(this._rotMat).reflect(normal);
     reflCam.lookAt(this._target);
-    reflCam.far = camera.far;
+    // Tighter far clip on peripheral architectural wall mirrors (rank >= 2) where mist already reaches 80% by 500m!
+    reflCam.far = !group.isSheenGlaze && rank >= 2 ? Math.min(camera.far, 540) : camera.far;
     reflCam.near = camera.near;
     // c67 Live Guard-Band Homography Margin (+14% FOV on live non-sheen renders):
     // Gives +7% angular margin on all 4 edges so edge-touching mirrors stay cached across ~6 deg of continuous head-turning
@@ -686,7 +695,7 @@ export class PlanarMirrorSystem {
     reflCam.fov = effectiveFov;
     reflCam.aspect = camera.aspect;
     reflCam.updateMatrixWorld();
-    if (Math.abs(effectiveFov - camera.fov) > 0.001) {
+    if (Math.abs(effectiveFov - camera.fov) > 0.001 || Math.abs(reflCam.far - camera.far) > 1.0) {
       reflCam.updateProjectionMatrix();
     } else {
       reflCam.projectionMatrix.copy(camera.projectionMatrix);
@@ -697,6 +706,11 @@ export class PlanarMirrorSystem {
     worldTexMat.copy(this._biasMat);
     worldTexMat.multiply(reflCam.projectionMatrix);
     worldTexMat.multiply(reflCam.matrixWorldInverse);
+
+    // Pre-oblique frustum & world mirror plane for exact behind-mirror / behind-frustum district HLOD culling!
+    this._reflProjScreen.multiplyMatrices(reflCam.projectionMatrix, reflCam.matrixWorldInverse);
+    this._reflFrustum.setFromProjectionMatrix(this._reflProjScreen);
+    this._worldClipPlane.setFromNormalAndCoplanarPoint(normal, planePos);
 
     const slotRT = this._ensureSlotRT(slot);
     group.material.uniforms.tDiffuse.value = slotRT.texture;
@@ -758,12 +772,18 @@ export class PlanarMirrorSystem {
       this.sharedUniforms.uFogCamYOverride.value = Math.max(camera.position.y, planePos.y + 0.5);
     }
 
+    if (this.onBeforeMirrorRender) {
+      this.onBeforeMirrorRender(planePos, group, rank, this._reflFrustum, this._worldClipPlane);
+    }
+
     const prevRT = renderer.getRenderTarget();
     const prevXr = renderer.xr.enabled;
     const prevShadowAuto = renderer.shadowMap.autoUpdate;
+    const prevShadowNeeds = renderer.shadowMap.needsUpdate;
 
     renderer.xr.enabled = false;
     renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = false;
     renderer.setRenderTarget(slotRT);
     renderer.state.buffers.depth.setMask(true);
     renderer.clear();
@@ -772,6 +792,7 @@ export class PlanarMirrorSystem {
     renderer.setRenderTarget(prevRT);
     renderer.xr.enabled = prevXr;
     renderer.shadowMap.autoUpdate = prevShadowAuto;
+    renderer.shadowMap.needsUpdate = prevShadowNeeds;
 
     if (this.skyDome) {
       this.skyDome.position.copy(this._savedSkyPos);
@@ -946,19 +967,20 @@ export class PlanarMirrorSystem {
     }
     this._flushFallbackBatches();
 
-    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached when stationary or sub-threshold rotation!)
+    // 5. Render Wet-Avenue Sheen Reflector (dedicated slot: optical-homography cached + deferred 1 frame on shadowBusy to eliminate P95 spikes!)
     let renderedPasses = 0;
     let homographyCacheHits = 0;
     for (const sg of visibleSheen) {
       if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
+      const sheenHasValidRT = Boolean(this._sheenSlot.rt && this._sheenSlot.lastRenderedFrame > 0 && this._sheenSlot.ownerGroup === sg);
       const sheenCacheOk = !syncAll && this._isSlotCacheOpticallyValid(sg, this._sheenSlot, camera);
+      const deferForShadow = shadowBusy && sheenHasValidRT;
       const sheenNeedsRender =
         syncAll ||
-        !sheenCacheOk ||
-        this._frame - this._sheenSlot.lastRenderedFrame >= 45;
+        (!deferForShadow && (!sheenCacheOk || this._frame - this._sheenSlot.lastRenderedFrame >= 45));
       if (sheenNeedsRender) {
         this._sheenSlot.ownerGroup = sg;
-        if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true)) renderedPasses++;
+        if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true, false, 0)) renderedPasses++;
       } else {
         homographyCacheHits++;
       }
@@ -991,9 +1013,10 @@ export class PlanarMirrorSystem {
 
       if (this.maxLivePassesPerFrame !== null) {
         // Strict live spike cap: prioritize newly-entered highest-rank mirrors first, then dirty highest-rank / stalest!
-        // When a shadow map rebuild already fired this frame, skip peripheral mirror renders to eliminate combined frame spikes!
+        // When a shadow map rebuild already fired this frame, defer already-valid cached mirrors by 1 frame (only render
+        // newly-entered mirrors with no RT yet) -> eliminates Shadow+Mirror combined P95 frame-time spikes across the tour!
         const combined = [...newlyQueue, ...dirtyQueue];
-        const budget = shadowBusy ? (combined.length > 0 && (activeRankMap.get(combined[0]) ?? 99) === 0 ? 1 : 0) : this.maxLivePassesPerFrame;
+        const budget = shadowBusy ? (newlyQueue.length > 0 ? 1 : 0) : this.maxLivePassesPerFrame;
         const remain = Math.max(0, budget - renderedPasses);
         for (let k = 0; k < combined.length && toRender.length < remain; k++) {
           toRender.push(combined[k]);
@@ -1031,13 +1054,16 @@ export class PlanarMirrorSystem {
       const g = toRender[i];
       const rank = activeRankMap.get(g) ?? 99;
       const includeDistant = rank <= this.distantReflectMaxRank;
-      if (this._renderPlaneGroup(g, g.assignedSlot, renderer, scene, camera, includeDistant, !syncAll)) {
+      if (this._renderPlaneGroup(g, g.assignedSlot, renderer, scene, camera, includeDistant, !syncAll, rank)) {
         renderedPasses++;
         if (g.mirrorMesh) g.mirrorMesh.visible = true;
         this._setGroupFallbackVisible(g, false);
       }
     }
     this._flushFallbackBatches();
+    if (renderedPasses > 0 && this.onAfterMirrorsRender) {
+      this.onAfterMirrorsRender();
+    }
 
     this.telemetry.visiblePlaneGroups = visibleGroups.length + visibleSheen.length;
     this.telemetry.activePlanarGroups = activeGroups.length + visibleSheen.length;

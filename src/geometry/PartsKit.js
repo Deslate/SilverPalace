@@ -344,7 +344,8 @@ export function emitLanternPillar(col, cx, y, cz, height = 3.8, scale = 1.0) {
 /**
  * Arched Carved Silver-Stone Courtyard Footbridge (玉带银石拱桥) spanning shallow mirror-water reflecting pools!
  */
-export function emitArchedFootbridge(col, cx, baseY, cz, length = 12.0, width = 3.4, archH = 1.25, rotY = 0) {
+export function emitArchedFootbridge(col, cx, baseY, cz, length = 12.0, width = 3.4, archH = 1.25, rotY = 0, { railCol = null, lod1RailCol = null } = {}) {
+  const rCol = railCol || col;
   const cosR = Math.cos(rotY);
   const sinR = Math.sin(rotY);
   const toWorld = (lx, ly, lz) => [cx + lx * cosR + lz * sinR, ly, cz - lx * sinR + lz * cosR];
@@ -386,22 +387,33 @@ export function emitArchedFootbridge(col, cx, baseY, cz, length = 12.0, width = 
     const placePost = i === 0 || i === segs - 1 || i % 2 === 0;
     const [ax0, ay0, az0] = toWorld(hx - 0.05, y0, z0);
     const [ax1, ay1, az1] = toWorld(hx - 0.05, y1, z1);
-    emitBalustradeRun(col, ax0, ay0, az0, ax1, ay1, az1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
+    emitBalustradeRun(rCol, ax0, ay0, az0, ax1, ay1, az1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
     const [bx0, by0, bz0] = toWorld(-hx + 0.05, y0, z0);
     const [bx1, by1, bz1] = toWorld(-hx + 0.05, y1, z1);
-    emitBalustradeRun(col, bx0, by0, bz0, bx1, by1, bz1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
+    emitBalustradeRun(rCol, bx0, by0, bz0, bx1, by1, bz1, 0.94, { maxBay: 2.2, endPosts: false, style: 'fretwork' });
+    if (lod1RailCol && i % 2 === 0) {
+      const z2 = Math.min(length * 0.5, z0 + segLen * 2);
+      const y2 = baseY + archY(z2);
+      const ym2 = (y0 + y2) * 0.5;
+      const zm2 = (z0 + z2) * 0.5;
+      const p2 = Math.atan2(y2 - y0, z2 - z0);
+      const l2 = Math.hypot(z2 - z0, y2 - y0);
+      for (const sx of [-1, 1]) {
+        lod1RailCol.addBox('brightSilver', 0.14, 0.11, l2 + 0.04, ...toWorld(sx * (hx - 0.05), ym2 + 0.94, zm2), -p2, rotY, 0);
+      }
+    }
     if (placePost) {
       for (const [px, py, pz] of [[ax0, ay0, az0], [bx0, by0, bz0]]) {
-        col.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
-        col.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
-        col.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
+        rCol.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
+        rCol.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
+        rCol.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
       }
     }
     if (i === segs - 1) {
       for (const [px, py, pz] of [[ax1, ay1, az1], [bx1, by1, bz1]]) {
-        col.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
-        col.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
-        col.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
+        rCol.addBox('brushedSilver', 0.16, 1.08, 0.16, px, py + 0.54, pz, 0, rotY, 0);
+        rCol.addBox('brightSilver', 0.22, 0.065, 0.22, px, py + 1.10, pz, 0, rotY, 0);
+        rCol.addCyl('brightSilver', 0.02, 0.085, 0.24, 6, px, py + 1.24, pz, 0, 0, 0, true);
       }
     }
   }
@@ -439,7 +451,7 @@ export function emitScreenWallFrame(col, cx, y, cz, width = 9.2, height = 4.2, r
 /**
  * Grand Imperial Staircase with Carved Silver-Stone Danbi Cloud-Dragon Center Ramp (丹陛御路大台阶)!
  */
-export function emitImperialGrandStair(col, x1, y1, z1, x2, y2, z2, totalWidth = 10.4) {
+export function emitImperialGrandStair(col, x1, y1, z1, x2, y2, z2, totalWidth = 10.4, { railCol = null, lod1RailCol = null } = {}) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dz = z2 - z1;
@@ -456,8 +468,8 @@ export function emitImperialGrandStair(col, x1, y1, z1, x2, y2, z2, totalWidth =
   const offset = rampW * 0.5 + sideW * 0.5;
 
   // Left & Right walkable stair flights
-  emitStairFlight(col, x1 - nx * offset, y1, z1 - nz * offset, x2 - nx * offset, y2, z2 - nz * offset, sideW, { rails: true });
-  emitStairFlight(col, x1 + nx * offset, y1, z1 + nz * offset, x2 + nx * offset, y2, z2 + nz * offset, sideW, { rails: true });
+  emitStairFlight(col, x1 - nx * offset, y1, z1 - nz * offset, x2 - nx * offset, y2, z2 - nz * offset, sideW, { rails: true, railCol, lod1RailCol });
+  emitStairFlight(col, x1 + nx * offset, y1, z1 + nz * offset, x2 + nx * offset, y2, z2 + nz * offset, sideW, { rails: true, railCol, lod1RailCol });
 
   // Central Carved Silver-Stone Danbi Imperial Relief Slab (丹陛御路)
   const mx = (x1 + x2) * 0.5;
@@ -649,7 +661,7 @@ export function emitBalustradeRun(
 /**
  * Walkable grand architectural stairway with silver-slate treads, stringers, and fretwork balustrades.
  */
-export function emitStairFlight(col, x1, y1, z1, x2, y2, z2, width = 3.6, { rails = true } = {}) {
+export function emitStairFlight(col, x1, y1, z1, x2, y2, z2, width = 3.6, { rails = true, railCol = null, lod1RailCol = null } = {}) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const dz = z2 - z1;
@@ -719,7 +731,10 @@ export function emitStairFlight(col, x1, y1, z1, x2, y2, z2, width = 3.6, { rail
     );
     if (rails) {
       // Crisp vertical slatted balusters along staircases (faithful to ref8.png & ref13.jpg!)
-      emitBalustradeRun(col, x1 + ox, y1 + 0.14, z1 + oz, x2 + ox, y2 + 0.14, z2 + oz, 1.02, { maxBay: 2.0, style: 'slatted' });
+      emitBalustradeRun(railCol || col, x1 + ox, y1 + 0.14, z1 + oz, x2 + ox, y2 + 0.14, z2 + oz, 1.02, { maxBay: 2.0, style: 'slatted' });
+      if (lod1RailCol) {
+        lod1RailCol.addBox('brightSilver', 0.13, 0.10, totalLen, (x1 + x2) * 0.5 + ox, (y1 + y2) * 0.5 + 1.16, (z1 + z2) * 0.5 + oz, -pitch, yaw, 0);
+      }
     }
   }
 }
