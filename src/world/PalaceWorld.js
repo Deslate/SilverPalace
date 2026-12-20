@@ -735,7 +735,7 @@ function createAvenueSheenReflector(w, d, x, y, z, { maxDist = 245, mirrorSystem
  * featuring an expanded multi-loop walkable Central + East + West Palace Complex
  * surrounded by a 7-variant dense undulating outer palace realm & four-way mirror extension.
  */
-export function buildPalaceWorld(scene, materials, onProgress = () => {}, sharedUniforms = null, mirrorOptions = null) {
+export async function buildPalaceWorld(scene, materials, onProgress = () => {}, sharedUniforms = null, mirrorOptions = null, onFlushPhase = null) {
   const worldGroup = new THREE.Group();
   const midRingGroup = new THREE.Group();
   const distantRealmGroup = new THREE.Group();
@@ -873,12 +873,17 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     const mz = (z1 + z2) * 0.5;
     const di = classifyDistrictXZ(mx, mz);
     _emitBalustradeRun(detailDistrictCols[di], x1, y1, z1, x2, y2, z2, height, opts);
-    // Crisp 12-triangle solid silver top handrail + curb bar for LOD1 (>55-180m) so silhouettes never pop or vanish!
+    // Crisp solid silver top handrail + curb bar + vertical posts for LOD1 (>36m & shadow map) so silhouettes & railing shadows stay grounded!
     const totalLen = Math.hypot(horizLen, dy);
     const yaw = Math.atan2(dx, dz);
     const pitch = Math.atan2(dy, horizLen);
     lod1RailDistrictCols[di].addBox('brightSilver', 0.14, 0.11, totalLen, mx, my + height, mz, -pitch, yaw, 0);
     lod1RailDistrictCols[di].addBox('brushedSilver', 0.14, 0.12, totalLen, mx, my + 0.10, mz, -pitch, yaw, 0);
+    const postSpans = Math.max(1, Math.round(horizLen / 2.6));
+    for (let pi = 0; pi <= postSpans; pi++) {
+      const pt = pi / postSpans;
+      lod1RailDistrictCols[di].addBox('brightSilver', 0.15, height, 0.15, x1 + dx * pt, y1 + dy * pt + height * 0.5, z1 + dz * pt, 0, yaw, 0);
+    }
   };
   const emitFloorMedallion = (_col, cx, y, cz, radius = 4.6) => {
     const di = classifyDistrictXZ(cx, cz);
@@ -2760,6 +2765,15 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     }
   }
   worldGroup.add(customMacroGlobalGroup);
+  for (let di = 0; di < customMacroDistrictGroups.length; di++) {
+    worldGroup.add(customMacroDistrictGroups[di]);
+  }
+  scene.add(worldGroup);
+  // c75 Early Macro GPU Flush: uploads & frees customCol's ~45MB CPU geometry arrays BEFORE allocating heroDistricts LOD0/LOD1!
+  // (Safe: customMacro* contains zero usedSharedGeoms and every chunk already attached releaseGeometryCpuArrays above.)
+  if (onFlushPhase) {
+    await onFlushPhase([customMacroGlobalGroup, ...customMacroDistrictGroups], null);
+  }
 
   // Emit hardware-batched decorative props (braziers, lantern pillars, silver pines, silver blossom trees)
   const buildPropArch = (fn) => {
@@ -3003,7 +3017,9 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     }
     if (dLod0Entries.length === 0 && macroGroup.children.length === 0) continue;
     const { grp: lod0Group, smallGroup: lod0SmallGroup } = buildDistrictLod0(dLod0Entries, detailDistrictCols[di]);
+    detailDistrictCols[di] = null;
     const lod1Group = buildDistrictLod1(dLod1Entries, lod1RailDistrictCols[di]);
+    lod1RailDistrictCols[di] = null;
     lod0Group.name = `lod0_${DISTRICT_NAMES[di]}`;
     lod1Group.name = `lod1_${DISTRICT_NAMES[di]}`;
     lod1Group.visible = false;
@@ -3013,7 +3029,6 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
     setRenderOrder(macroGroup, 1);
     setRenderOrder(lod0Group, 1);
     setRenderOrder(lod1Group, 2);
-    worldGroup.add(macroGroup);
     worldGroup.add(lod0Group);
     worldGroup.add(lod1Group);
     heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod0SmallGroup, lod1Group });
@@ -3124,6 +3139,18 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
       if (usedSharedGeoms.has(g)) GeometryCollector.releaseGeometryCpuArrays(g);
       else g?.dispose();
     }
+  }
+  toDispose.clear();
+  heroLodPairs.length = 0;
+  detailDistrictCols.length = 0;
+  lod1RailDistrictCols.length = 0;
+  skylineFarBatchEntries.length = 0;
+  midBatchEntries.length = 0;
+  mergedGeomCache.clear();
+  // c75 Phased Boot GPU Flush: upload & free Phase 1 (~65 MB hero+midRing CPU arrays) + yield 1 tick for V8 GC
+  // BEFORE allocating Phase 2 (outer/distant/horizon) -> slashes boot transient memory peak!
+  if (onFlushPhase) {
+    await onFlushPhase([worldGroup, midRingGroup], heroDistricts);
   }
 
   stats.curatedHeroStructures =
@@ -3425,12 +3452,10 @@ export function buildPalaceWorld(scene, materials, onProgress = () => {}, shared
   stats.maxRealPlanarSlots = mirrorSystem.maxPlanarSlots + 1;
   stats.walkableMetrics = walk.computeWalkableMetrics();
 
-  scene.add(worldGroup);
-
-  // c73: Explicitly release temporary boot-time caches & arrays before returning so V8 GC reclaims peak boot heap immediately!
+  // worldGroup already added to scene in Phase 1 flush!
+  // c73/c75: Explicitly release temporary boot-time caches & arrays before returning so V8 GC reclaims peak boot heap immediately!
   mergedGeomCache.clear();
   usedSharedGeoms.clear();
-  heroLodPairs.length = 0;
   outerLists.length = 0;
   distantBatchEntries.length = 0;
   horizonBatchEntries.length = 0;

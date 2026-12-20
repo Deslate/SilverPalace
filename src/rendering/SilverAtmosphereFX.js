@@ -26,7 +26,7 @@ function addMergedFxGroup(parent, geomsWithMatrices, material, renderOrder = 3) 
 export function createSilverAtmosphereFX(sharedUniforms) {
   const group = new THREE.Group();
 
-  // 1. Soft Fresnel-faded Volumetric Celestial Sun-Shafts with internal animated ray-streaks!
+  // 1. Soft Fresnel-faded Volumetric Celestial Sun-Shafts (DoubleSide preserves exact occluded-back-wall depth fade!)
   const shaftMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
@@ -58,16 +58,18 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       void main() {
         vec3 toPos = vWorldPos - cameraPosition;
         float dist = length(toPos);
-        vec3 viewDir = -toPos / max(dist, 0.001);
-        float edge = pow(abs(dot(vNormalW, viewDir)), 1.85);
+        float distFade = smoothstep(14.0, 48.0, dist) * (1.0 - smoothstep(320.0, 680.0, dist));
+        if (distFade < 0.004) discard;
+        vec3 rayDir = toPos / max(dist, 0.001);
+        float e0 = abs(dot(vNormalW, -rayDir));
+        float edge = e0 * e0;
         float vFade = smoothstep(0.0, 0.34, vUv.y) * smoothstep(1.0, 0.14, vUv.y);
         // Multi-frequency drifting sun-ray filaments simulating mist parting between elevated temple roofs!
         float rays = 0.56
           + 0.24 * sin(vUv.x * 18.85 + uTime * 0.18 + vWorldPos.x * 0.03)
           + 0.20 * cos(vUv.x * 31.42 - uTime * 0.14 + vWorldPos.z * 0.02);
-        // Stronger ethereal Tyndall scatter when camera looks vaguely toward the celestial sun azimuth
-        float scatterBoost = 0.78 + 0.55 * pow(max(0.0, dot(toPos / max(dist, 0.001), uSunDir)), 2.0);
-        float distFade = smoothstep(14.0, 48.0, dist) * (1.0 - smoothstep(320.0, 680.0, dist));
+        float sd = max(0.0, dot(rayDir, uSunDir));
+        float scatterBoost = 0.78 + 0.55 * (sd * sd);
         float alpha = edge * vFade * clamp(rays, 0.25, 1.0) * scatterBoost * distFade * 0.27;
         if (alpha < 0.002) discard;
         // Luminous champagne-ivory backlit celestial Tyndall sun-ray shaft cutting through cool silver-blue mist!
@@ -354,6 +356,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   const moteGeom = new THREE.BufferGeometry();
   moteGeom.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
   moteGeom.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+  GeometryCollector.releaseGeometryCpuArrays(moteGeom, { releaseIndex: false });
 
   const moteMat = new THREE.ShaderMaterial({
     transparent: true,
@@ -397,15 +400,15 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   motes.renderOrder = 4;
   group.add(motes);
 
-  // 3. Animated Ethereal Silver-Mist Cliff Waterfalls (银瀑云涧 — inspired by fantasy_xianxia.jpg!)
-  // Pure monochrome cool-silver silk mist cascades spilling from elevated palace pools into the cloud chasm!
+  // 3. Animated Ethereal Silver-Mist Cliff Waterfalls (c75: hardware uWeatherLUT replaces procedural sin() vnoise!)
   const waterfallMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     side: THREE.DoubleSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uWeatherLUT: sharedUniforms.uWeatherLUT
     },
     vertexShader: `
       varying vec2 vUv;
@@ -422,25 +425,15 @@ export function createSilverAtmosphereFX(sharedUniforms) {
       varying vec3 vWorldPos;
       uniform float uTime;
       uniform vec3 uSunDir;
-
-      float hash2(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-      }
-      float vnoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
-      }
+      uniform sampler2D uWeatherLUT;
 
       void main() {
-        // Vertical silky cascading filaments scrolling downward
-        float flow1 = vnoise(vec2(vUv.x * 14.0, vUv.y * 4.5 + uTime * 1.15));
-        float flow2 = vnoise(vec2(vUv.x * 28.0 + 3.7, vUv.y * 9.0 + uTime * 1.95));
+        float dist = length(cameraPosition - vWorldPos);
+        float distFade = 1.0 - smoothstep(460.0, 820.0, dist);
+        if (distFade < 0.01) discard;
+        // Vertical silky cascading filaments scrolling downward via pre-baked LUT
+        float flow1 = texture2D(uWeatherLUT, vec2(vUv.x * 14.0, vUv.y * 4.5 + uTime * 1.15) * 0.0625).b;
+        float flow2 = texture2D(uWeatherLUT, vec2(vUv.x * 28.0 + 3.7, vUv.y * 9.0 + uTime * 1.95) * 0.0625).b;
         float veil = flow1 * 0.62 + flow2 * 0.38;
 
         // Soft side feathering & mist-dissolve bottom + bright crest lip
@@ -448,9 +441,6 @@ export function createSilverAtmosphereFX(sharedUniforms) {
         float topLip = smoothstep(1.0, 0.92, vUv.y);
         float botMist = smoothstep(0.0, 0.32, vUv.y);
         float crestFoam = smoothstep(0.84, 0.98, vUv.y) * 0.25;
-
-        float dist = length(cameraPosition - vWorldPos);
-        float distFade = 1.0 - smoothstep(460.0, 820.0, dist);
 
         float alpha = (veil * 0.56 + crestFoam) * edgeX * topLip * botMist * distFade * 0.62;
         if (alpha < 0.012) discard;

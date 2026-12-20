@@ -39,7 +39,9 @@ class GrowableFloat32 {
     this.length = i + 3;
   }
   toArray() {
-    return this.data.slice(0, this.length);
+    const out = this.length === this.data.length ? this.data : this.data.slice(0, this.length);
+    this.data = null;
+    return out;
   }
 }
 
@@ -66,12 +68,15 @@ class GrowableUint32 {
     this.length = i + 3;
   }
   toTypedIndex(vertCount) {
+    let out;
     if (vertCount <= 65535) {
-      const out = new Uint16Array(this.length);
+      out = new Uint16Array(this.length);
       for (let i = 0; i < this.length; i++) out[i] = this.data[i];
-      return out;
+    } else {
+      out = this.length === this.data.length ? this.data : this.data.slice(0, this.length);
     }
-    return this.data.slice(0, this.length);
+    this.data = null;
+    return out;
   }
 }
 
@@ -86,9 +91,10 @@ class StreamBucket {
   toBufferGeometry() {
     if (this.vertCount === 0 || this.idx.length === 0) return null;
     const geom = new THREE.BufferGeometry();
+    // c75: Convert & null each raw Growable buffer sequentially to halve peak transient boot heap!
     geom.setAttribute('position', new THREE.BufferAttribute(this.pos.toArray(), 3));
-    // c70 Hardware Int16 Normalized Normals (6 B/vert vs 12 B/vert Float32, 15-bit precision = 0.002 deg error -> 0.00 MAE,
-    // cuts ~45 MB VBO VRAM & -20% vertex fetch bandwidth across Main, Shadow & Mirror passes!)
+    this.pos = null;
+    // c70 Hardware Int16 Normalized Normals (6 B/vert vs 12 B/vert Float32, 15-bit precision = 0.002 deg error -> 0.00 MAE)
     const nSrc = this.norm.data;
     const nLen = this.norm.length;
     const normI16 = new Int16Array(nLen);
@@ -96,17 +102,21 @@ class StreamBucket {
       const v = nSrc[i];
       normI16[i] = v >= 1.0 ? 32767 : v <= -1.0 ? -32767 : Math.round(v * 32767);
     }
+    this.norm.data = null;
+    this.norm = null;
     geom.setAttribute('normal', new THREE.BufferAttribute(normI16, 3, true));
-    // c74 Hardware WebGL2 Float16 UVs (4 B/vert vs 8 B/vert Float32, 11-bit mantissa = sub-texel precision -> 0.00 MAE,
-    // cuts ~16-18 MB VBO VRAM & -15% vertex fetch bandwidth across Main, Shadow & Mirror passes!)
+    // c74 Hardware WebGL2 Float16 UVs (4 B/vert vs 8 B/vert Float32, 11-bit mantissa = sub-texel precision -> 0.00 MAE)
     const uSrc = this.uv.data;
     const uLen = this.uv.length;
     const uvF16 = new Uint16Array(uLen);
     for (let i = 0; i < uLen; i++) {
       uvF16[i] = THREE.DataUtils.toHalfFloat(uSrc[i]);
     }
+    this.uv.data = null;
+    this.uv = null;
     geom.setAttribute('uv', new THREE.Float16BufferAttribute(uvF16, 2));
     geom.setIndex(new THREE.BufferAttribute(this.idx.toTypedIndex(this.vertCount), 1));
+    this.idx = null;
     geom.computeBoundingSphere();
     geom.computeBoundingBox();
     return geom;

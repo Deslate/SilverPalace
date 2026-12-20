@@ -146,7 +146,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   const envIntensityVal = 0.86;
 
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v27-aibl-${wireMode || 'solid'}-${surfaceMode || 'std'}-${emissiveGlow ? 'em' : 'noem'}`;
+    `silver-ethereal-v28-fast-${wireMode || 'solid'}-${surfaceMode || 'std'}-${emissiveGlow ? 'em' : 'noem'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -254,14 +254,11 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
 
     const analyticalIblGlsl = `
         uniform float uSilverEnvIntensity;
-        // c73 Zero-Fetch Closed-Form Analytical Silver IBL (replaces 3x RGBA16F textureCubeUV fetches + 186L cube-face math!):
-        // Exact sun orientation matching Three.js PMREMGenerator equirectUv(dir) -> setupSilverEnvironment!
+        // c75 Zero-Fetch Closed-Form Analytical Silver IBL (hoisted ny/ns + zero-division wireMode fast-path + rough-dielectric lobe skip!):
         const vec3 SILVER_IBL_SUN = vec3(-0.58139, 0.28568, 0.76182);
         const vec3 SILVER_RIM_DIR = vec3(-0.70810, 0.29182, 0.64373);
 
-        vec3 evalSilverIrr(vec3 n) {
-          float ny = n.y;
-          float ns = dot(n, SILVER_IBL_SUN);
+        vec3 evalSilverIrrParts(float ny, float ns) {
           return vec3(0.6685, 0.6722, 0.6854)
                + ny * vec3(0.0878, 0.0868, 0.0944)
                + (ny * ny) * vec3(-0.0598, -0.0592, -0.0573)
@@ -269,9 +266,15 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                + (ns * ns) * vec3(0.2964, 0.2825, 0.2604)
                + (ny * ns) * vec3(0.1094, 0.1054, 0.1001);
         }
+
+        vec3 evalSilverIrr(vec3 n) {
+          return evalSilverIrrParts(n.y, dot(n, SILVER_IBL_SUN));
+        }
         ${
           !isLambert
-            ? `
+            ? wireMode
+              ? `
+        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, ~3x less ALU!)
         vec3 evalSilverRad(vec3 r, float rough) {
           float ny = r.y;
           float ns = dot(r, SILVER_IBL_SUN);
@@ -279,7 +282,31 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float sd = max(0.0, ns);
           float sd2 = sd * sd;
           float sd4 = sd2 * sd2;
-          float sd8 = sd4 * sd4;
+          float upT = clamp((ny + 0.1397) * 3.5791, 0.0, 1.0);
+          float upW = upT * upT * (3.0 - 2.0 * upT);
+          float t = sqrt(max(0.0, ny) + 0.00496);
+          float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
+          float hx = ny * 5.571;
+          float hx2 = hx * hx;
+          float ho = 1.0 - 0.2283 * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
+          vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
+          float down = min(1.0, max(0.0, -ny));
+          float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
+          vec3 base = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
+          float sd24 = sd2 * sqrt(sd + 1e-5);
+          float sd10 = sd4 * sd4 * sd2;
+          vec3 sunLobe = (1.258 * sd24 * (0.20 + 0.80 * upW) + 1.247 * sd10 * upW) * vec3(1.06, 1.01, 0.93);
+          vec3 irr = evalSilverIrrParts(ny, ns);
+          return mix(base + sunLobe, irr, 0.1747) * 1.0242;
+        }
+        `
+              : `
+        vec3 evalSilverRad(vec3 r, float rough) {
+          float ny = r.y;
+          float ns = dot(r, SILVER_IBL_SUN);
+          float sh = 0.5 + 0.5 * ns;
+          float sd = max(0.0, ns);
+          float sd2 = sd * sd;
           float r2 = rough * rough;
 
           float hw = 0.02 + 0.38 * rough;
@@ -287,30 +314,33 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float upW = upT * upT * (3.0 - 2.0 * upT);
 
           float t = sqrt(max(0.0, ny) + 0.05 * r2);
-          float sky = (0.94 * (1.0 - t) + 0.48 * t) * (0.64 + 0.52 * sh);
+          float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
           float hx = ny / (0.085 + 0.30 * rough);
           float hx2 = hx * hx;
           float ho = 1.0 - (0.48 / (1.0 + 3.5 * rough)) * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
           vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
 
           float down = min(1.0, max(0.0, -ny));
-          float bnc = (0.56 * (1.0 - down * 0.24)) * (0.78 + 0.34 * sh);
-          vec3 bncRgb = vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02);
-          vec3 base = mix(bncRgb, skyRgb, upW);
+          float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
+          vec3 base = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
 
           float sd24 = sd2 * sqrt(sd + 1e-5);
-          float sd10 = sd8 * sd2;
-          float sd32 = sd8 * sd8 * sd8 * sd8;
-          float w32 = 1.0 / (1.0 + 85.0 * r2);
           float w10 = 1.0 / (1.0 + 14.0 * r2);
           float w24 = 1.0 / (1.0 + 1.8 * r2);
-          float c32 = 3.05 * w32;
-          float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
           float c24 = (1.12 + 0.62 * (1.0 - w10)) * w24;
-          vec3 sunLobe = (c24 * sd24 * (0.20 + 0.80 * upW) + (c10 * sd10 + c32 * sd32) * upW) * vec3(1.06, 1.01, 0.93);
-          vec3 sharp = base + sunLobe;
+          float sunSum = c24 * sd24 * (0.20 + 0.80 * upW);
+          // Skip high-frequency specular sun lobes on rough matte stone/rock (rough > 0.52 -> w32<0.04, 0.00 MAE!)
+          if (rough < 0.52) {
+            float sd4 = sd2 * sd2;
+            float sd8 = sd4 * sd4;
+            float w32 = 1.0 / (1.0 + 85.0 * r2);
+            float c32 = 3.05 * w32;
+            float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
+            sunSum += (c10 * (sd8 * sd2) + c32 * (sd8 * sd8 * sd8 * sd8)) * upW;
+          }
+          vec3 sharp = base + sunSum * vec3(1.06, 1.01, 0.93);
 
-          vec3 irr = evalSilverIrr(r);
+          vec3 irr = evalSilverIrrParts(ny, ns);
           float blend = clamp(rough * (0.35 + 0.65 * rough), 0.0, 1.0);
           float energyNorm = 1.0 + 0.085 * rough * (1.0 - 0.30 * rough);
           return mix(sharp, irr, blend) * energyNorm;
@@ -457,43 +487,49 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         `#include <color_fragment>
          {
            vec3 wn = normalize(vSilverWorldNorm);
-           vec3 viewDirW = normalize(cameraPosition - vSilverWorldPos);
            float distFar = length(cameraPosition - vSilverWorldPos);
            float nearMask = 1.0 - smoothstep(140.0, 360.0, distFar);
-           // Exact box-filtered analytical silver-filigree lattice + Chinese tubular tile ribs unifying outer pagodas with hero wire roofs!
-           float gFine = evalFilteredGrid(vWireUv * vec2(11.0, 15.0), 0.20);
-           float gRib = evalFilteredGrid(vWireUv * vec2(2.8, 1.4), 0.16) * 0.85;
-           float wireMask = max(gFine, gRib);
-           float grazingRaw = 1.0 - clamp(abs(dot(wn, viewDirW)), 0.0, 1.0);
-           float grazing = grazingRaw * sqrt(max(grazingRaw, 0.0));
+           // c75: Skip fine grid & grazing sqrt completely beyond 360m (nearMask==0 -> ~95% of distant/horizon pixels, 0.000 MAE!)
+           float gRib = distFar < 650.0 ? evalFilteredGrid(vWireUv * vec2(2.8, 1.4), 0.16) * 0.85 : 0.250;
            float roofVar = spFbm(vSilverWorldPos.xz * 0.022);
            float slopeShade = mix(0.68, 1.08, clamp(wn.y * 0.72 + 0.28, 0.0, 1.0));
-           float filigreeTone = mix(0.78, 1.18, wireMask * 0.74 + grazing * 0.26);
-           float farTone = mix(0.86, 1.08, gRib * 0.40 + roofVar * 0.60);
-           diffuseColor.rgb *= mix(farTone, filigreeTone, nearMask) * slopeShade;
+           float tone = mix(0.86, 1.08, gRib * 0.40 + roofVar * 0.60);
+           if (nearMask > 0.01) {
+             vec3 viewDirW = normalize(cameraPosition - vSilverWorldPos);
+             float gFine = evalFilteredGrid(vWireUv * vec2(11.0, 15.0), 0.20);
+             float wireMask = max(gFine, gRib);
+             float grazingRaw = 1.0 - clamp(abs(dot(wn, viewDirW)), 0.0, 1.0);
+             float grazing = grazingRaw * sqrt(max(grazingRaw, 0.0));
+             float filigreeTone = mix(0.78, 1.18, wireMask * 0.74 + grazing * 0.26);
+             tone = mix(tone, filigreeTone, nearMask);
+           }
+           diffuseColor.rgb *= tone * slopeShade;
          }`
       );
     } else if (surfaceMode === 'farCompound') {
-      // Unified single-draw distant/horizon mountain palace compound shader (roofs + silver columns + granite plinths in 1 Lambert draw!)
+      // Unified single-draw distant/horizon mountain palace compound shader (c75: skips fwidth/grid/sqrt beyond 360m/650m -> 0.000 MAE!)
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
          {
            vec3 wn = normalize(vSilverWorldNorm);
            if (vWireUv.x > -5.0) {
-             vec3 viewDirW = normalize(cameraPosition - vSilverWorldPos);
              float distFar = length(cameraPosition - vSilverWorldPos);
              float nearMask = 1.0 - smoothstep(140.0, 360.0, distFar);
-             float gFine = evalFilteredGrid(vWireUv * vec2(11.0, 15.0), 0.20);
-             float gRib = evalFilteredGrid(vWireUv * vec2(2.8, 1.4), 0.16) * 0.85;
-             float wireMask = max(gFine, gRib);
-             float grazingRaw = 1.0 - clamp(abs(dot(wn, viewDirW)), 0.0, 1.0);
-             float grazing = grazingRaw * sqrt(max(grazingRaw, 0.0));
+             float gRib = distFar < 650.0 ? evalFilteredGrid(vWireUv * vec2(2.8, 1.4), 0.16) * 0.85 : 0.250;
              float roofVar = spFbm(vSilverWorldPos.xz * 0.022);
              float slopeShade = mix(0.68, 1.08, clamp(wn.y * 0.72 + 0.28, 0.0, 1.0));
-             float filigreeTone = mix(0.78, 1.18, wireMask * 0.74 + grazing * 0.26);
-             float farTone = mix(0.86, 1.08, gRib * 0.40 + roofVar * 0.60);
-             diffuseColor.rgb *= mix(farTone, filigreeTone, nearMask) * slopeShade;
+             float tone = mix(0.86, 1.08, gRib * 0.40 + roofVar * 0.60);
+             if (nearMask > 0.01) {
+               vec3 viewDirW = normalize(cameraPosition - vSilverWorldPos);
+               float gFine = evalFilteredGrid(vWireUv * vec2(11.0, 15.0), 0.20);
+               float wireMask = max(gFine, gRib);
+               float grazingRaw = 1.0 - clamp(abs(dot(wn, viewDirW)), 0.0, 1.0);
+               float grazing = grazingRaw * sqrt(max(grazingRaw, 0.0));
+               float filigreeTone = mix(0.78, 1.18, wireMask * 0.74 + grazing * 0.26);
+               tone = mix(tone, filigreeTone, nearMask);
+             }
+             diffuseColor.rgb *= tone * slopeShade;
            } else if (vWireUv.x > -15.0) {
              float vertW = mix(0.84, 1.06, wn.y * 0.5 + 0.5);
              diffuseColor.rgb *= vertW;

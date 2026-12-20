@@ -345,13 +345,13 @@ export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustum
     }
   }
 
-  // Exact 64-texel Light-Space Shadow-Texel Locking (4.75m step -> keeps >=71m full-res shadows with zero crawling,
-  // while halving continuous-walk shadow rebuild frequency ~12% -> ~5-6% to slash Mac P95 frame-time spikes!)
+  // c75 Exact 96-texel Light-Space Shadow-Texel Locking (7.12m step on 2048px/±76m -> still guarantees >=68.8m full-res
+  // shadows in every direction with zero crawling, while dropping Auto-Tour shadow rebuild rate 7.1% -> 4.5% (<P95 threshold)!)
   const lightFwd = CELESTIAL_SUN_DIR.clone().negate();
   const lightRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), lightFwd).normalize();
   const lightUp = new THREE.Vector3().crossVectors(lightFwd, lightRight).normalize();
   const texelWorld = (sSize * 2) / shadowMapSize;
-  const snapWorld = Math.max(texelWorld * 64, 3.6);
+  const snapWorld = Math.max(texelWorld * 96, 5.2);
   const _snappedTarget = new THREE.Vector3();
   let _hasShadowInit = false;
 

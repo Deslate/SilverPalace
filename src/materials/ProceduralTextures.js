@@ -60,6 +60,10 @@ function heightCanvasToNormalTexture(heightCanvas, strength = 2.0, repeatX = 1, 
   const h = scaledH.height;
   const ctx = scaledH.getContext('2d');
   const src = ctx.getImageData(0, 0, w, h).data;
+  if (scaledH !== heightCanvas) {
+    scaledH.width = 0;
+    scaledH.height = 0;
+  }
   const out = makeCanvas(w, h);
   const octx = out.getContext('2d');
   const dst = octx.createImageData(w, h);
@@ -127,16 +131,17 @@ function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45,
   const aRaw = srcAlphaCanvas.getContext('2d').getImageData(0, 0, w, h).data;
   const src = hctx.getImageData(0, 0, w, h).data;
   const occSrc = occCtx.getImageData(0, 0, w, h).data;
+  // c75: Immediately release all 3-4 transient full-res <canvas> backing stores right after pixel extraction
+  // AND allocate straight Uint8Arrays directly (eliminates 24 unused <canvas> + 24 ImageData allocations during boot!)
+  hc.width = 0; hc.height = 0;
+  occ.width = 0; occ.height = 0;
+  if (srcAlphaCanvas !== alphaCanvas) {
+    srcAlphaCanvas.width = 0; srcAlphaCanvas.height = 0;
+  }
+  alphaCanvas.width = 0; alphaCanvas.height = 0;
 
-  const outN = makeCanvas(w, h);
-  const octxN = outN.getContext('2d');
-  const dstN = octxN.createImageData(w, h);
-  const dN = dstN.data;
-
-  const outA = makeCanvas(w, h);
-  const octxA = outA.getContext('2d');
-  const dstA = octxA.createImageData(w, h);
-  const dA = dstA.data;
+  const dN = new Uint8Array(w * h * 4);
+  const dA = new Uint8Array(w * h * 4);
 
   const sample = (x, y) => {
     const xi = clamp ? Math.max(0, Math.min(w - 1, x)) : ((x % w) + w) % w;
@@ -205,8 +210,8 @@ function alphaCanvasToFiligreeMaps(alphaCanvas, { blurPx = 2.6, strength = 2.45,
     return t;
   };
   return {
-    normalMap: makeDataTex(new Uint8Array(dN.buffer, dN.byteOffset, dN.byteLength), false),
-    map: makeDataTex(new Uint8Array(dA.buffer, dA.byteOffset, dA.byteLength), true)
+    normalMap: makeDataTex(dN, false),
+    map: makeDataTex(dA, true)
   };
 }
 

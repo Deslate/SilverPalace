@@ -1255,6 +1255,8 @@ export class PlanarMirrorSystem {
         visState: sg.visState
       });
     }
+    let nearDirtyMax = 0;
+    let farDirtyMax = 0;
     for (let i = 0; i < activeGroups.length; i++) {
       const g = activeGroups[i];
       const slot = g.assignedSlot;
@@ -1262,14 +1264,21 @@ export class PlanarMirrorSystem {
       const valid = Boolean(slot && slot.renderedGroupId === g.id && slot.lastRenderedFrame > 0);
       const age = mVis && valid ? this._frame - slot.lastRenderedFrame : null;
       const dirty = mVis ? (g.dirtyFrames || 0) : null;
+      const isHeroRange = g.minDist < 45.0;
       if (!mVis) fallbackWaitingCount++;
+      else if (dirty !== null) {
+        if (isHeroRange && dirty > nearDirtyMax) nearDirtyMax = dirty;
+        if (!isHeroRange && dirty > farDirtyMax) farDirtyMax = dirty;
+      }
       g.visState = !mVis ? 'fallback_waiting' : age === 0 ? 'live_fresh' : g.lastCacheOk ? 'live_optical_cache' : 'live_dirty_lag';
       rankAges.push({
         rank: i,
         id: g.id,
         isSheen: false,
         mVis,
+        isHeroRange,
         minDist: +g.minDist.toFixed(1),
+        importance: +(-g.lastScore).toFixed(4),
         ageFrames: age,
         dirtyFrames: dirty,
         opticalValid: Boolean(g.lastCacheOk),
@@ -1295,6 +1304,8 @@ export class PlanarMirrorSystem {
     this.telemetry.fallbackPlaneGroups = fallbackGroups.length;
     this.telemetry.fallbackWaitingCount = fallbackWaitingCount;
     this.telemetry.camMoving = camMoved;
+    this.telemetry.nearDirtyMax = nearDirtyMax;
+    this.telemetry.farDirtyMax = farDirtyMax;
     this.telemetry.renderedPassesThisFrame = renderedPasses;
     this.telemetry.homographyCacheHitsThisFrame = homographyCacheHits;
     this.telemetry.sheenAge = sheenAge;

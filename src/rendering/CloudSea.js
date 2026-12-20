@@ -78,6 +78,10 @@ function bakeCloudBillowTexture(sunDir) {
   tex.magFilter = THREE.LinearFilter;
   tex.generateMipmaps = true;
   tex.needsUpdate = true;
+  tex.onUpdate = () => {
+    if (tex.image && tex.image.data) tex.image.data = null;
+    tex.onUpdate = null;
+  };
   return tex;
 }
 
@@ -90,9 +94,10 @@ export function createVolumetricCloudSea(sharedUniforms) {
   const billowTex = bakeCloudBillowTexture(sharedUniforms.uSunDir.value);
 
   // Deep misty silver-cloud under-plane cushioning beneath all retaining walls & outer valleys
+  // c75: Opaque under-plane (sits at y=-5.5 below all geometry -> enables Early-Z & eliminates full-screen 2xMSAA alpha-blend RMW!)
   const basePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(4200, 4200),
-    new THREE.MeshBasicMaterial({ color: 0xd6dde8, transparent: true, opacity: 0.94 })
+    new THREE.MeshBasicMaterial({ color: 0xd6dde8 })
   );
   basePlane.rotation.x = -Math.PI * 0.5;
   basePlane.position.y = -5.5;
@@ -200,7 +205,8 @@ export function createVolumetricCloudSea(sharedUniforms) {
 
           vec3 viewDir = camVec / max(camDist, 1e-4);
           float billowLight = clamp(0.42 + (n1 - nSun) * 4.2 + smoothstep(0.46, 0.84, raw) * 0.34, 0.0, 1.0);
-          float fwdScatter = pow(max(0.0, dot(viewDir, uSunDir)), 3.2) * 0.22;
+          float sdCloud = max(0.0, dot(viewDir, uSunDir));
+          float fwdScatter = sdCloud * sdCloud * sdCloud * 0.22;
           vec3 shadowCol = vec3(0.75, 0.79, 0.845);
           vec3 litCol = vec3(0.98, 0.986, 0.994);
           vec3 col = mix(shadowCol, litCol, clamp(billowLight + fwdScatter, 0.0, 1.0));
