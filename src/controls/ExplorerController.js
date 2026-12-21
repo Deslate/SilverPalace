@@ -253,15 +253,15 @@ export class ExplorerController {
       sprintOutRate: 5.2,            // 1/s smooth recovery on Shift release
       sprintThrustInRate: 5.2,
       sprintThrustOutRate: 3.8,
-      walkSettleRate: 10.5,          // 1/s poised, cushioned step biomechanics & smooth settle on stop
+      walkSettleRate: 11.8,          // 1/s responsive natural step rhythm & smooth settle on stop
       glideSettleRate: 10.5,         // 1/s responsive spatial ocean-current tracking
-      // Mode 1: VOR-Stabilized Dignified Walking Gait (vertical-primary calm step rhythm, ultra-restrained lateral weight, locked horizon, ZERO roll on straight walk!)
-      walkCycleDistM: 11.2,          // m per full L+R 2-step cycle (~1.88 steps/s = 112 spm calm architectural stroll at 10.5 m/s)
-      walkStepDipY: 0.036,           // -3.6 cm cushioned heel-strike settle
-      walkStepVaultY: 0.028,         // +2.8 cm poised mid-stance vault (~4.5 cm primary vertical step rhythm!)
-      walkWeightShiftX: 0.017,       // ±1.7 cm (~3.1 cm total) subtle head-stabilized L/R weight transfer (strictly < vertical, ZERO waddle!)
-      walkStrikePitchRad: 0.0010,    // -0.057 deg VOR-stabilized micro-settle (~2 px on 1080p, horizon rock-steady!)
-      walkVaultPitchRad: 0.0004,     // +0.023 deg subtle mid-stance poise
+      // Mode 1: Balanced Natural Walking Gait (sweet spot between c98 & c97: clear rhythmic steps + moderate spatial transfer, calm horizon, ZERO roll in ALL walk directions!)
+      walkCycleDistM: 10.6,          // m per full L+R 2-step cycle (~1.98 steps/s = 119 spm natural brisk palace stroll at 10.5 m/s)
+      walkStepDipY: 0.066,           // -6.6 cm distinct cushioned footfall compression
+      walkStepVaultY: 0.052,         // +5.2 cm clear mid-stance vault (~7.5-8.0 cm natural perceptible step cadence!)
+      walkWeightShiftX: 0.054,       // ±5.4 cm (~9.8 cm total) comfortable L/R spatial weight shift (clearer than c98, ~60% calmer than c97!)
+      walkStrikePitchRad: 0.0028,    // -0.16 deg light grounded footfall feel (avoids c97 strong head-nod shake!)
+      walkVaultPitchRad: 0.0012,     // +0.07 deg light push-off poise
       // Mode 2: Shift "Fish Riding an Ocean Current" Glide (stronger unmistakable periodic 3D X/Y spatial offset, ZERO roll!)
       glideWaveFreqY1: 0.74,         // Hz ocean-current vertical swell (~1.35s cycle)
       glideWaveFreqY2: 1.19,         // Hz incommensurate harmonic
@@ -281,10 +281,10 @@ export class ExplorerController {
       freeFlyWaveY: 0.19,            // ±19 cm light airy vertical float
       freeFlyWaveX: 0.26,            // ±26 cm light airy lateral spatial weave
       freeFlyPitchRad: 0.009,
-      // Longitudinal thrust / brake body inertia (ultra-steady during calm walking, expressive during Shift surge!)
-      walkAccelPitchGain: 0.00007,
+      // Longitudinal thrust / brake body inertia (calm during walking, expressive during Shift surge!)
+      walkAccelPitchGain: 0.00010,
       accelPitchGain: 0.00042,
-      walkAccelSquatGain: 0.0004,
+      walkAccelSquatGain: 0.0006,
       accelSquatGain: 0.0020,
       // Immediate first-frame Shift FOV expansion & smooth recovery (single-stage, NOT waiting for speed!)
       sprintFovBoostDeg: 7.5,        // Desktop: 48.0 -> 55.5 deg (Frame 1 responds immediately!)
@@ -1213,19 +1213,19 @@ export class ExplorerController {
       }
 
       if (baseW > 0.002) {
-        // Inverted-pendulum human gait (s in [0, 1) within each left or right step):
-        //   - s ~ 0.16: cushioned, natural heel-strike settle (broad width 0.21 -> ZERO jerky thump!)
-        //   - s ~ 0.58: poised mid-stance rise over supporting leg
-        //   - VOR-stabilized pitch (<0.09 deg) keeps horizon & fine silver filigree rock-steady!
+        // Balanced inverted-pendulum human gait (c99 sweet spot between c98 & c97):
+        //   - s ~ 0.15: distinct cushioned heel-strike settle (width 0.175 -> clear rhythm without jerky thump!)
+        //   - s ~ 0.57: poised mid-stance vault over supporting leg
+        //   - Restrained pitch (~0.25 deg) avoids c97 strong nodding while preserving grounded step cadence!
         const s = (this._walkStepPhase % Math.PI) / Math.PI;
-        const strikeDip = Math.exp(-Math.pow((s - 0.16) / 0.21, 2));
-        const stanceVault = Math.exp(-Math.pow((s - 0.58) / 0.29, 2));
+        const strikeDip = Math.exp(-Math.pow((s - 0.15) / 0.175, 2));
+        const stanceVault = Math.exp(-Math.pow((s - 0.57) / 0.265, 2));
         const lookCalm = userActivelyLooking ? 0.65 : 1.0;
-        const strafeLatCalm = hasLateralInput ? 0.45 : 1.0;
+        const strafeLatCalm = hasLateralInput ? 0.60 : 1.0;
         const walkY = (-strikeDip * cfg.walkStepDipY + stanceVault * cfg.walkStepVaultY) * lookCalm;
         const walkPitch = (-strikeDip * cfg.walkStrikePitchRad + stanceVault * cfg.walkVaultPitchRad) * lookCalm;
-        // Pure smooth head-stabilized L/R weight transfer (strictly smaller than vertical step rhythm, ZERO lateral wobble!)
-        const walkWeightX = -Math.sin(this._walkStepPhase) * cfg.walkWeightShiftX * lookCalm * strafeLatCalm;
+        // Moderate sculpted L/R weight transfer (perceptible left/right step rhythm without c97 wide waddle!)
+        const walkWeightX = -(Math.tanh(1.35 * Math.sin(this._walkStepPhase)) / Math.tanh(1.35)) * cfg.walkWeightShiftX * lookCalm * strafeLatCalm;
 
         targetVisY += walkY * baseW;
         targetVisX += walkWeightX * baseW;
@@ -1276,13 +1276,15 @@ export class ExplorerController {
       }
     }
 
-    // STRICT Lateral-Movement-Only Roll Rule (across ALL 3 modes!):
-    //   - Straight walk / Shift glide / Free 3D flight: ZERO roll (0.000 deg!)
-    //   - Pure manual mouse/touch look: ZERO roll (0.000 deg!)
-    //   - ONLY actual lateral input (ArrowLeft/ArrowRight, A/D, mobile joystick X) produces matching directional roll,
-    //     returning smoothly to exact 0.000 deg as soon as lateral input is released!
+    // STRICT Roll Rule (c99):
+    //   - Normal Walking (!flyMode && !sprint): ALWAYS ZERO roll (0.000 deg!), EVEN on lateral movement (ArrowL/R, A/D, mobile joystick)!
+    //     (Gentle strafe-assisted yaw auto-turn remains active in Walk Mode!)
+    //   - Shift Ocean-Current Glide (sprint) & Free 3D Flight (flyMode):
+    //       * Straight flight & pure manual mouse/touch look -> ZERO roll (0.000 deg!)
+    //       * Actual lateral movement input (ArrowLeft/Right, A/D, joystick X) -> smooth directional bank, returning to 0.000 deg on release!
     let targetVisRoll = 0;
-    if (hasLateralInput && (actualSpeed > 0.15 || !this.lastEdgeBlocked)) {
+    const rollAllowed = this.flyMode || sprint;
+    if (rollAllowed && hasLateralInput && (actualSpeed > 0.15 || !this.lastEdgeBlocked)) {
       const rollAmp = THREE.MathUtils.lerp(cfg.strafeRollCruiseRad, cfg.strafeRollSprintRad, this._sprintBlend);
       targetVisRoll = -moveR * rollAmp;
     }

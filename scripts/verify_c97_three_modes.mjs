@@ -483,19 +483,21 @@ async function main() {
       await tPage.keyboard.up('KeyW');
 
       await tPage.evaluate(() => { window.__silverPalace.setView('arcade'); window.__silverPalace.stepControllerFrame(0.016, true); });
+      await tPage.keyboard.down('ShiftLeft');
       await tPage.keyboard.down('ArrowRight');
       for (let i = 0; i < Math.round(1.0 * fps); i++) {
         await tPage.evaluate((d) => window.__silverPalace.stepControllerFrame(d, false), fdt);
       }
       const ms2 = await tPage.evaluate(() => window.__silverPalace.getMotionState());
       await tPage.keyboard.up('ArrowRight');
+      await tPage.keyboard.up('ShiftLeft');
 
       fpsResults[`fps_${fps}`] = {
         shift1sZ: ms1.physPos[2],
         shift1sFov: ms1.currentFov,
         shift1sRollDeg: ms1.visRollDeg,
-        arrowR1sYawDeg: +(ms2.yaw * 180 / Math.PI).toFixed(2),
-        arrowR1sRollDeg: ms2.visRollDeg
+        shiftArrowR1sYawDeg: +(ms2.yaw * 180 / Math.PI).toFixed(2),
+        shiftArrowR1sRollDeg: ms2.visRollDeg
       };
     }
 
