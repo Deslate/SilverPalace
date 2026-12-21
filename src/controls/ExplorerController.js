@@ -253,15 +253,15 @@ export class ExplorerController {
       sprintOutRate: 5.2,            // 1/s smooth recovery on Shift release
       sprintThrustInRate: 5.2,
       sprintThrustOutRate: 3.8,
-      walkSettleRate: 13.5,          // 1/s crisp step biomechanics & instant settle on stop
+      walkSettleRate: 10.5,          // 1/s poised, cushioned step biomechanics & smooth settle on stop
       glideSettleRate: 10.5,         // 1/s responsive spatial ocean-current tracking
-      // Mode 1: Crisp Distance-Driven Walking Gait (NO mushy sine float, ZERO roll on straight walk!)
-      walkCycleDistM: 10.0,          // m per full L+R 2-step cycle (~2.1 steps/s = 126 spm at 10.5 m/s; scales naturally with speed & mobile analog!)
-      walkStepDipY: 0.095,           // -9.5 cm crisp heel-strike compression per step
-      walkStepVaultY: 0.078,         // +7.8 cm confident mid-stance push-off vault (~14-16 cm crisp step cadence!)
-      walkWeightShiftX: 0.125,       // ±12.5 cm sculpted L/R center-of-mass weight transfer (clear stance plateau!)
-      walkStrikePitchRad: 0.0095,    // -0.54 deg subtle heel-strike settle nod
-      walkVaultPitchRad: 0.0050,     // +0.29 deg push-off lift pitch
+      // Mode 1: VOR-Stabilized Dignified Walking Gait (vertical-primary calm step rhythm, ultra-restrained lateral weight, locked horizon, ZERO roll on straight walk!)
+      walkCycleDistM: 11.2,          // m per full L+R 2-step cycle (~1.88 steps/s = 112 spm calm architectural stroll at 10.5 m/s)
+      walkStepDipY: 0.036,           // -3.6 cm cushioned heel-strike settle
+      walkStepVaultY: 0.028,         // +2.8 cm poised mid-stance vault (~4.5 cm primary vertical step rhythm!)
+      walkWeightShiftX: 0.017,       // ±1.7 cm (~3.1 cm total) subtle head-stabilized L/R weight transfer (strictly < vertical, ZERO waddle!)
+      walkStrikePitchRad: 0.0010,    // -0.057 deg VOR-stabilized micro-settle (~2 px on 1080p, horizon rock-steady!)
+      walkVaultPitchRad: 0.0004,     // +0.023 deg subtle mid-stance poise
       // Mode 2: Shift "Fish Riding an Ocean Current" Glide (stronger unmistakable periodic 3D X/Y spatial offset, ZERO roll!)
       glideWaveFreqY1: 0.74,         // Hz ocean-current vertical swell (~1.35s cycle)
       glideWaveFreqY2: 1.19,         // Hz incommensurate harmonic
@@ -281,8 +281,10 @@ export class ExplorerController {
       freeFlyWaveY: 0.19,            // ±19 cm light airy vertical float
       freeFlyWaveX: 0.26,            // ±26 cm light airy lateral spatial weave
       freeFlyPitchRad: 0.009,
-      // Longitudinal thrust / brake body inertia
+      // Longitudinal thrust / brake body inertia (ultra-steady during calm walking, expressive during Shift surge!)
+      walkAccelPitchGain: 0.00007,
       accelPitchGain: 0.00042,
+      walkAccelSquatGain: 0.0004,
       accelSquatGain: 0.0020,
       // Immediate first-frame Shift FOV expansion & smooth recovery (single-stage, NOT waiting for speed!)
       sprintFovBoostDeg: 7.5,        // Desktop: 48.0 -> 55.5 deg (Frame 1 responds immediately!)
@@ -1197,12 +1199,12 @@ export class ExplorerController {
 
     // --- Mode 1 (Walk) vs Mode 3 (Free Flight) non-Shift contribution ---
     if (!this.flyMode) {
-      // Crisp distance-driven step-by-step walking cadence:
+      // Poised distance-driven walking cadence:
       // Phase advances strictly with ACTUAL ground distance traveled (stops stepping immediately when movement stops!)
       if (actualDist > 1e-4 && this._sprintBlend < 0.92) {
         if (!this._wasWalking) {
-          // Start cleanly near the beginning of a left footstep so the very first step feels crisp & immediate!
-          this._walkStepPhase = 0.06;
+          // Enter smoothly from neutral step start so starting to walk never snaps downward!
+          this._walkStepPhase = 0.0;
           this._wasWalking = true;
         }
         this._walkStepPhase = (this._walkStepPhase + (actualDist / cfg.walkCycleDistM) * Math.PI * 2) % (Math.PI * 2);
@@ -1211,16 +1213,19 @@ export class ExplorerController {
       }
 
       if (baseW > 0.002) {
-        // Asymmetric single-step biomechanics (s in [0, 1) within each left or right step):
-        //   - s ~ 0.14: crisp heel-strike weight compression (-walkStepDipY, subtle downward nod)
-        //   - s ~ 0.56: confident mid-stance push-off vault (+walkStepVaultY, subtle upward lift)
+        // Inverted-pendulum human gait (s in [0, 1) within each left or right step):
+        //   - s ~ 0.16: cushioned, natural heel-strike settle (broad width 0.21 -> ZERO jerky thump!)
+        //   - s ~ 0.58: poised mid-stance rise over supporting leg
+        //   - VOR-stabilized pitch (<0.09 deg) keeps horizon & fine silver filigree rock-steady!
         const s = (this._walkStepPhase % Math.PI) / Math.PI;
-        const strikeDip = Math.exp(-Math.pow((s - 0.14) / 0.13, 2));
-        const stanceVault = Math.exp(-Math.pow((s - 0.56) / 0.25, 2));
-        const walkY = -strikeDip * cfg.walkStepDipY + stanceVault * cfg.walkStepVaultY;
-        const walkPitch = -strikeDip * cfg.walkStrikePitchRad + stanceVault * cfg.walkVaultPitchRad;
-        // Sculpted left-right weight-transfer plateau (tanh-shaped so each step holds weight clearly on left vs right foot!)
-        const walkWeightX = -(Math.tanh(1.9 * Math.sin(this._walkStepPhase)) / Math.tanh(1.9)) * cfg.walkWeightShiftX;
+        const strikeDip = Math.exp(-Math.pow((s - 0.16) / 0.21, 2));
+        const stanceVault = Math.exp(-Math.pow((s - 0.58) / 0.29, 2));
+        const lookCalm = userActivelyLooking ? 0.65 : 1.0;
+        const strafeLatCalm = hasLateralInput ? 0.45 : 1.0;
+        const walkY = (-strikeDip * cfg.walkStepDipY + stanceVault * cfg.walkStepVaultY) * lookCalm;
+        const walkPitch = (-strikeDip * cfg.walkStrikePitchRad + stanceVault * cfg.walkVaultPitchRad) * lookCalm;
+        // Pure smooth head-stabilized L/R weight transfer (strictly smaller than vertical step rhythm, ZERO lateral wobble!)
+        const walkWeightX = -Math.sin(this._walkStepPhase) * cfg.walkWeightShiftX * lookCalm * strafeLatCalm;
 
         targetVisY += walkY * baseW;
         targetVisX += walkWeightX * baseW;
@@ -1261,11 +1266,13 @@ export class ExplorerController {
       targetVisPitch += gPitch * glideW;
     }
 
-    // Coupled longitudinal thrust / brake body inertia
+    // Coupled longitudinal thrust / brake body inertia (ultra-steady in calm walk, expressive in Shift!)
     if (Math.abs(this._accelSmooth) > 0.05) {
-      targetVisPitch += THREE.MathUtils.clamp(this._accelSmooth * cfg.accelPitchGain, -0.011, 0.011);
+      const pitchGain = THREE.MathUtils.lerp(cfg.walkAccelPitchGain, cfg.accelPitchGain, this._sprintBlend);
+      const squatGain = THREE.MathUtils.lerp(cfg.walkAccelSquatGain, cfg.accelSquatGain, this._sprintBlend);
+      targetVisPitch += THREE.MathUtils.clamp(this._accelSmooth * pitchGain, -0.011, 0.011);
       if (this._accelSmooth > 0) {
-        targetVisY -= Math.min(0.04, this._accelSmooth * cfg.accelSquatGain);
+        targetVisY -= Math.min(0.04, this._accelSmooth * squatGain);
       }
     }
 
