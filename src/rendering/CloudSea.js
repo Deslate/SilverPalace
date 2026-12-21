@@ -98,6 +98,7 @@ function bakeCloudBillowTexture(sunDir) {
     if (tex.image && tex.image.data) tex.image.data = null;
     tex.onUpdate = null;
   };
+  _cloudHashTables.clear();
   return tex;
 }
 

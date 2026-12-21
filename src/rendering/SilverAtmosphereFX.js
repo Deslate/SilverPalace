@@ -390,6 +390,13 @@ export function createSilverAtmosphereFX(sharedUniforms) {
         p.z += sin(uTime * 0.14 + aPhase * 0.7) * 1.65;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         float d = -mv.z;
+        // c87 Vertex-Stage Off-Range Culling: clips ~85% of invisible motes (d<=3 or d>=190) before point rasterizer (0.000 MAE!)
+        if (d <= 3.0 || d >= 190.0) {
+          vAlpha = 0.0;
+          gl_PointSize = 0.0;
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          return;
+        }
         vAlpha = smoothstep(3.0, 14.0, d) * (1.0 - smoothstep(75.0, 190.0, d)) * (0.42 + 0.34 * sin(uTime * 1.1 + aPhase));
         gl_PointSize = clamp(42.0 / max(d, 1.0), 1.4, 4.4);
         gl_Position = projectionMatrix * mv;

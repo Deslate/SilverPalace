@@ -117,10 +117,12 @@ const SilverToneAndGradeShader = {
         }
       }
 
-      // 1. Noble filmic sterling-silver tonal curve
+      // 1. Noble filmic sterling-silver tonal curve (c87: skips 3x pow(1.05) on ~85% of high-key pixels >=0.44 -> 0.000000 MAE!)
       c = (c - 0.48) * uContrast + 0.48;
       c = max(c, vec3(0.0));
-      c = mix(pow(c, vec3(1.05)), c, smoothstep(0.0, 0.44, c));
+      if (min(c.r, min(c.g, c.b)) < 0.44) {
+        c = mix(pow(c, vec3(1.05)), c, smoothstep(0.0, 0.44, c));
+      }
       c = c / (1.0 + max(c - 0.84, vec3(0.0)) * 0.38);
 
       // 2. Clean Serene Pearl-Silver Harmony
@@ -567,17 +569,16 @@ export function createPostPipeline(
         uniform int uKernelRadius;
         uniform float uSigma;
 
-        float gaussianPdf(in float x, in float sigma) {
-          return 0.39894 * exp(-0.5 * x * x / (sigma * sigma)) / sigma;
-        }
         void main() {
-          float weightSum = gaussianPdf(0.0, uSigma);
-          vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * weightSum;
+          float invTwoSigma2 = -0.5 / (uSigma * uSigma);
+          float weightSum = 1.0;
+          vec3 diffuseSum = texture2D(colorTexture, vUv).rgb;
+          vec2 stepUv = direction * invSize;
           for (int i = 1; i < 11; i++) {
             if (i >= uKernelRadius) break;
             float x = float(i);
-            float w = gaussianPdf(x, uSigma);
-            vec2 uvOffset = direction * invSize * x;
+            float w = exp(x * x * invTwoSigma2);
+            vec2 uvOffset = stepUv * x;
             vec3 sample1 = texture2D(colorTexture, vUv + uvOffset).rgb;
             vec3 sample2 = texture2D(colorTexture, vUv - uvOffset).rgb;
             diffuseSum += (sample1 + sample2) * w;

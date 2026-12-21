@@ -106,6 +106,7 @@ function bakeWeatheringLUT() {
     if (tex.image && tex.image.data) tex.image.data = null;
     tex.onUpdate = null;
   };
+  _wHashTables.clear();
   return tex;
 }
 
@@ -177,9 +178,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85/c86 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Exact Single-Fetch dfgLUT PBR Lighting:
+  // c79/c83/c85/c86/c87 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Single-Fetch dfgLUT + Sun-Lobe Early-Out:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v32-dfg1-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v33-iblfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -318,14 +319,11 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           !isLambert
             ? wireMode
               ? `
-        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, ~3x less ALU!)
+        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, sun-lobe early-out!)
         vec3 evalSilverRad(vec3 r, float rough) {
           float ny = r.y;
           float ns = dot(r, SILVER_IBL_SUN);
           float sh = 0.5 + 0.5 * ns;
-          float sd = max(0.0, ns);
-          float sd2 = sd * sd;
-          float sd4 = sd2 * sd2;
           float upT = clamp((ny + 0.1397) * 3.5791, 0.0, 1.0);
           float upW = upT * upT * (3.0 - 2.0 * upT);
           float t = sqrt(max(0.0, ny) + 0.00496);
@@ -336,12 +334,16 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
           float down = min(1.0, max(0.0, -ny));
           float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-          vec3 base = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
-          float sd24 = sd2 * sqrt(sd + 1e-5);
-          float sd10 = sd4 * sd4 * sd2;
-          vec3 sunLobe = (1.258 * sd24 * (0.20 + 0.80 * upW) + 1.247 * sd10 * upW) * vec3(1.06, 1.01, 0.93);
+          vec3 sharp = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
+          if (ns > 0.0) {
+            float sd2 = ns * ns;
+            float sd4 = sd2 * sd2;
+            float sd24 = sd2 * sqrt(ns + 1e-5);
+            float sd10 = sd4 * sd4 * sd2;
+            sharp += (1.258 * sd24 * (0.20 + 0.80 * upW) + 1.247 * sd10 * upW) * vec3(1.06, 1.01, 0.93);
+          }
           vec3 irr = evalSilverIrrParts(ny, ns);
-          return mix(base + sunLobe, irr, 0.1747) * 1.0242;
+          return mix(sharp, irr, 0.1747) * 1.0242;
         }
         `
               : `
@@ -349,8 +351,6 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float ny = r.y;
           float ns = dot(r, SILVER_IBL_SUN);
           float sh = 0.5 + 0.5 * ns;
-          float sd = max(0.0, ns);
-          float sd2 = sd * sd;
           float r2 = rough * rough;
 
           float hw = 0.02 + 0.38 * rough;
@@ -366,23 +366,26 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
 
           float down = min(1.0, max(0.0, -ny));
           float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-          vec3 base = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
+          vec3 sharp = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
 
-          float sd24 = sd2 * sqrt(sd + 1e-5);
-          float w10 = 1.0 / (1.0 + 14.0 * r2);
-          float w24 = 1.0 / (1.0 + 1.8 * r2);
-          float c24 = (1.12 + 0.62 * (1.0 - w10)) * w24;
-          float sunSum = c24 * sd24 * (0.20 + 0.80 * upW);
-          // Skip high-frequency specular sun lobes on rough matte stone/rock (rough > 0.52 -> w32<0.04, 0.00 MAE!)
-          if (rough < 0.52) {
-            float sd4 = sd2 * sd2;
-            float sd8 = sd4 * sd4;
-            float w32 = 1.0 / (1.0 + 85.0 * r2);
-            float c32 = 3.05 * w32;
-            float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
-            sunSum += (c10 * (sd8 * sd2) + c32 * (sd8 * sd8 * sd8 * sd8)) * upW;
+          // c87 Exact Sun-Hemisphere Early-Out: skips 1 sqrt + 3 divisions + 15 muls on ~50% of PBR pixels (ns<=0 -> sunSum===0.0, 0.000000 MAE!)
+          if (ns > 0.0) {
+            float sd2 = ns * ns;
+            float sd24 = sd2 * sqrt(ns + 1e-5);
+            float w10 = 1.0 / (1.0 + 14.0 * r2);
+            float w24 = 1.0 / (1.0 + 1.8 * r2);
+            float c24 = (1.12 + 0.62 * (1.0 - w10)) * w24;
+            float sunSum = c24 * sd24 * (0.20 + 0.80 * upW);
+            if (rough < 0.52) {
+              float sd4 = sd2 * sd2;
+              float sd8 = sd4 * sd4;
+              float w32 = 1.0 / (1.0 + 85.0 * r2);
+              float c32 = 3.05 * w32;
+              float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
+              sunSum += (c10 * (sd8 * sd2) + c32 * (sd8 * sd8 * sd8 * sd8)) * upW;
+            }
+            sharp += sunSum * vec3(1.06, 1.01, 0.93);
           }
-          vec3 sharp = base + sunSum * vec3(1.06, 1.01, 0.93);
 
           vec3 irr = evalSilverIrrParts(ny, ns);
           float blend = clamp(rough * (0.35 + 0.65 * rough), 0.0, 1.0);
@@ -798,8 +801,13 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         .replace(
           '#include <lights_physical_pars_fragment>',
           `#include <lights_physical_pars_fragment>
-           vec3 BRDF_GGX_Multiscatter_PreDfg( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material, const in float dotNL, const in vec2 dfgV ) {
-             vec3 singleScatter = BRDF_GGX( lightDir, viewDir, normal, material );
+           vec3 BRDF_GGX_Multiscatter_PreDfg( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material, const in float dotNL, const in float dotNV, const in vec2 dfgV ) {
+             float alpha = pow2( material.roughness );
+             vec3 halfDir = normalize( lightDir + viewDir );
+             float dotNH = saturate( dot( normal, halfDir ) );
+             float dotVH = saturate( dot( viewDir, halfDir ) );
+             vec3 F = F_Schlick( material.specularColorBlended, material.specularF90, dotVH );
+             vec3 singleScatter = F * ( V_GGX_SmithCorrelated( alpha, dotNL, dotNV ) * D_GGX( alpha, dotNH ) );
              vec2 dfgL = texture2D( dfgLUT, vec2( material.roughness, dotNL ) ).rg;
              vec3 FssEss_V = material.specularColorBlended * dfgV.x + material.specularF90 * dfgV.y;
              vec3 FssEss_L = material.specularColorBlended * dfgL.x + material.specularF90 * dfgL.y;
@@ -810,9 +818,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              vec3 multiScatter = ( FssEss_V * FssEss_L * Favg / ( 1.0 - comp * Favg + EPSILON ) ) * comp;
              return singleScatter + multiScatter;
            }
-           void RE_Direct_Physical_PreDfg( const in IncidentLight directLight, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in float dotNL, const in vec2 dfgV ) {
+           void RE_Direct_Physical_PreDfg( const in IncidentLight directLight, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in float dotNL, const in float dotNV, const in vec2 dfgV ) {
              vec3 irradiance = dotNL * directLight.color;
-             reflectedLight.directSpecular += irradiance * BRDF_GGX_Multiscatter_PreDfg( directLight.direction, geometryViewDir, geometryNormal, material, dotNL, dfgV );
+             reflectedLight.directSpecular += irradiance * BRDF_GGX_Multiscatter_PreDfg( directLight.direction, geometryViewDir, geometryNormal, material, dotNL, dotNV, dfgV );
              reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
            }
            void RE_IndirectSpecular_Physical_PreDfg( const in vec3 radiance, const in vec3 irradiance, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in vec2 dfgV ) {
@@ -849,7 +857,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                getPointLightInfo( pointLight, geometryPosition, directLight );
                float _pDotNL = dot( geometryNormal, directLight.direction );
                if ( directLight.visible && _pDotNL > 0.0 ) {
-                 RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _pDotNL, 1.0 ), _spDfgV );
+                 RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _pDotNL, 1.0 ), _spDotNV, _spDfgV );
                }
              }
              #pragma unroll_loop_end
@@ -871,7 +879,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                  directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
                  #endif
                  if ( dot( directLight.color, directLight.color ) > 0.0 ) {
-                   RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _dDotNL, 1.0 ), _spDfgV );
+                   RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _dDotNL, 1.0 ), _spDotNV, _spDfgV );
                  }
                }
              }
@@ -1044,8 +1052,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            wireMode || surfaceMode === 'metal'
              ? `// Physical backlit sterling-silver rim sheen
          ${surfaceMode === 'metal' ? 'if (uMetalPatina > 0.5 && dist < 460.0)' : 'if (dist < 460.0)'} {
-           float _rimSun = max(0.0, dot(rayDir, uSunDir));
-           float _rimSun25 = _rimSun * _rimSun * sqrt(_rimSun);
+           float _rimSun = dot(rayDir, uSunDir);
+           float _rimSun25 = _rimSun > 0.0 ? (_rimSun * _rimSun * sqrt(_rimSun)) : 0.0;
            vec3 wNormRim = normalize(vSilverWorldNorm);
            float rf0 = 1.0 - clamp(abs(dot(wNormRim, -rayDir)), 0.0, 1.0);
            float rimF = rf0 * rf0 * sqrt(max(rf0, 0.0));

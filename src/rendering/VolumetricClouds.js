@@ -384,6 +384,7 @@ function bakeCauli2DTexture(sunDir) {
     if (tex.image && tex.image.data) tex.image.data = null;
     tex.onUpdate = null;
   };
+  _vcHash2Tables.clear();
   return tex;
 }
 
@@ -515,6 +516,7 @@ function bakeCauli3DTexture() {
     if (tex3D.image && tex3D.image.data) tex3D.image.data = null;
     tex3D.onUpdate = null;
   };
+  _vcHash3Tables.clear();
   return tex3D;
 }
 
