@@ -191,7 +191,7 @@ export class ExplorerController {
     this.joyKnobEl = joyKnobEl;
     this.onFirstTouchAction = onFirstTouchAction;
 
-    this.eyeHeight = 2.45; // c96 Low-altitude hover/skim altitude above terraces, stairs & bridges (richer floor-reflection optic flow while clearing all archways/beams!)
+    this.eyeHeight = 2.10; // c97 Grounded walking eye height above terraces/stairs (Shift lifts +0.36m into low-altitude ocean-current glide!)
     this.flyMode = false;
     this.tourActive = false;
     this.tourProgress = 0; // 0..1
@@ -225,55 +225,71 @@ export class ExplorerController {
     this.lastEdgeBlocked = false;
     this.lastObstaclePushed = 0;
 
-    // c96 Coupled Buoyant Low-Altitude Flight Physics, Shift "Fish in Current" Glide, Dynamic FOV & Strict Lateral-Only Roll
-    // Pure airy low-altitude floating/skimming (NO ground footstep bounce, ZERO periodic roll on straight flight!)
+    // c97 Three-Mode Cohesive Locomotion Architecture:
+    //   1) Walk Mode (!flyMode, !Shift): crisp distance-driven step-by-step cadence (heel-strike dip, push-off vault, L/R weight transfer, ZERO mushy sine float, stops immediately on stop!)
+    //   2) Shift Ocean-Current Glide (Shift edge triggers IMMEDIATELY on Frame 1 — FOV + sway mode — no waiting for speed buildup; strong comfortable 3D spatial X/Y swell; stationary Shift stays anchored!)
+    //   3) Free 3D Flight (flyMode): light airy buoyant suspension with periodic 3D spatial X/Y weave (NO footsteps!)
+    //   STRICT RULE across ALL 3 modes: Straight flight/walk & pure mouse/touch look -> Roll === 0.000 deg! ONLY actual lateral input (ArrowLeft/Right, A/D, joystick X) triggers directional roll!
     this.motionConfig = {
-      cruiseSpeed: 10.5,             // m/s serene low-altitude skim speed
-      sprintSpeedMult: 2.25,         // 23.6 m/s Shift airy current glide speed
+      cruiseSpeed: 10.5,             // m/s brisk grounded exploration walk speed on grand palace avenues
+      sprintSpeedMult: 2.25,         // 23.6 m/s Shift airy ocean-current glide speed
       freeFlySpeed: 24.0,            // m/s unrestricted 3D flight speed
       freeFlySprintMult: 3.0,
-      // Asymmetric physical velocity dynamics (smooth thrust & direction carve, crisp non-drifting aerodynamic stop!)
-      accelRate: 6.8,                // 1/s smooth launch acceleration from standstill
-      sprintAccelRate: 4.4,          // 1/s smooth Shift surge acceleration (coupled with FOV!)
-      turnVelRateCruise: 8.5,        // 1/s fluid velocity-vector carving on direction changes
-      turnVelRateSprint: 5.8,        // 1/s graceful ocean-current turning arc in Shift glide
-      stopBrakeRate: 30.0,           // 1/s crisp aerodynamic check-brake on full input release (NO prolonged drift!)
-      // Second-order buoyant altitude spring (smoothly crests stairs & arched bridges without rigid elevator feel!)
-      altSpringK: 38.0,
-      altSpringC: 11.8,              // damping ratio ~0.96 (buoyant, zero oscillation nausea)
-      // Smooth blend & settle rates
-      moveInRate: 6.5,
-      moveOutRate: 6.0,
-      sprintInRate: 3.4,
-      sprintOutRate: 2.8,
-      offsetSettleRate: 7.0,
-      // Real 3D spatial dual-harmonic current undulation (position X/Y offset, ZERO periodic roll!)
-      cruiseWaveFreqY1: 0.52,        // Hz primary vertical buoyant float (~1.92s cycle)
-      cruiseWaveFreqY2: 0.84,        // Hz incommensurate harmonic (organic, non-metronomic)
-      cruiseWaveFreqX1: 0.43,        // Hz primary lateral current weave (~2.33s left-right cycle)
-      cruiseWaveFreqX2: 0.69,        // Hz secondary lateral harmonic
-      cruiseLiftY: 0.065,            // +6.5 cm gentle cruise lift
-      cruiseWaveY: 0.095,            // ±9.5 cm smooth vertical spatial float
-      cruiseWaveX: 0.135,            // ±13.5 cm real horizontal left-right spatial drift
-      cruisePitchRad: 0.0055,        // ±0.32 deg gentle wave-slope pitch
-      // Shift-held buoyant "fish riding an ocean current" glide (expansive 3D spatial swell)
-      glideWaveFreqY1: 0.62,         // Hz ocean-current vertical swell (~1.61s cycle)
-      glideWaveFreqY2: 1.00,
-      glideWaveFreqX1: 0.52,         // Hz fluid lateral current sweep (~1.92s left-right cycle)
-      glideWaveFreqX2: 0.84,
-      glideLiftY: 0.165,             // +16.5 cm buoyant planing lift
-      glideWaveY: 0.165,             // ±16.5 cm graceful vertical spatial swell
-      glideWaveX: 0.22,              // ±22 cm fluid lateral spatial current weave (collision-probed!)
-      glidePitchRad: 0.0135,         // ±0.77 deg smooth pitch riding current slope
+      // Asymmetric physical velocity dynamics (smooth launch & carving, crisp non-drifting stop!)
+      accelRate: 8.5,                // 1/s responsive grounded walking start
+      sprintAccelRate: 5.2,          // 1/s smooth Shift surge acceleration
+      turnVelRateCruise: 10.5,       // 1/s crisp walking direction response
+      turnVelRateSprint: 6.2,        // 1/s graceful ocean-current turning arc in Shift glide
+      stopBrakeRate: 30.0,           // 1/s crisp stop on full input release (NO prolonged drift!)
+      // Terrain altitude spring: crisp grounded stair tracking in walk, buoyant ocean-current follow in Shift!
+      walkAltSpringK: 52.0,
+      walkAltSpringC: 14.0,
+      glideAltSpringK: 32.0,
+      glideAltSpringC: 10.8,
+      // Instant single-stage Shift edge transition & smooth settle rates
+      moveInRate: 8.5,
+      moveOutRate: 7.5,
+      sprintInRate: 8.0,             // 1/s IMMEDIATE Frame-1 Shift sway mode switch!
+      sprintOutRate: 5.2,            // 1/s smooth recovery on Shift release
+      sprintThrustInRate: 5.2,
+      sprintThrustOutRate: 3.8,
+      walkSettleRate: 13.5,          // 1/s crisp step biomechanics & instant settle on stop
+      glideSettleRate: 10.5,         // 1/s responsive spatial ocean-current tracking
+      // Mode 1: Crisp Distance-Driven Walking Gait (NO mushy sine float, ZERO roll on straight walk!)
+      walkCycleDistM: 10.0,          // m per full L+R 2-step cycle (~2.1 steps/s = 126 spm at 10.5 m/s; scales naturally with speed & mobile analog!)
+      walkStepDipY: 0.095,           // -9.5 cm crisp heel-strike compression per step
+      walkStepVaultY: 0.078,         // +7.8 cm confident mid-stance push-off vault (~14-16 cm crisp step cadence!)
+      walkWeightShiftX: 0.125,       // ±12.5 cm sculpted L/R center-of-mass weight transfer (clear stance plateau!)
+      walkStrikePitchRad: 0.0095,    // -0.54 deg subtle heel-strike settle nod
+      walkVaultPitchRad: 0.0050,     // +0.29 deg push-off lift pitch
+      // Mode 2: Shift "Fish Riding an Ocean Current" Glide (stronger unmistakable periodic 3D X/Y spatial offset, ZERO roll!)
+      glideWaveFreqY1: 0.74,         // Hz ocean-current vertical swell (~1.35s cycle)
+      glideWaveFreqY2: 1.19,         // Hz incommensurate harmonic
+      glideWaveFreqX1: 0.62,         // Hz fluid lateral current sweep (~1.61s left-right cycle)
+      glideWaveFreqX2: 1.00,
+      glideLiftY: 0.34,              // +34 cm buoyant lift off walking eye height into low-altitude glide!
+      glideWaveY: 0.28,              // ±28 cm (~54 cm peak-to-peak) unmistakable ocean-current vertical swell
+      glideWaveX: 0.42,              // ±42 cm (~80 cm peak-to-peak) unmistakable lateral spatial current weave (collision-probed!)
+      glidePitchRad: 0.017,          // ±0.97 deg smooth pitch riding current crest
+      stationaryShiftWaveScale: 0.42,// gentle in-place hover-ready float when holding Shift stationary (ZERO physical drift!)
+      // Mode 3: Free 3D Flight (light airy buoyant suspension, NO footsteps, ZERO roll on straight flight!)
+      freeFlyWaveFreqY1: 0.56,
+      freeFlyWaveFreqY2: 0.91,
+      freeFlyWaveFreqX1: 0.46,
+      freeFlyWaveFreqX2: 0.74,
+      freeFlyLiftY: 0.08,
+      freeFlyWaveY: 0.19,            // ±19 cm light airy vertical float
+      freeFlyWaveX: 0.26,            // ±26 cm light airy lateral spatial weave
+      freeFlyPitchRad: 0.009,
       // Longitudinal thrust / brake body inertia
-      accelPitchGain: 0.00045,       // subtle inertial pitch on surge/braking
-      accelSquatGain: 0.0022,        // brief buoyant compression on initial Shift thrust
-      // Smooth acceleration FOV boost & recovery (coupled to actual speed & surge)
-      sprintFovBoostDeg: 7.5,        // Desktop: 48.0 -> 55.5 deg
+      accelPitchGain: 0.00042,
+      accelSquatGain: 0.0020,
+      // Immediate first-frame Shift FOV expansion & smooth recovery (single-stage, NOT waiting for speed!)
+      sprintFovBoostDeg: 7.5,        // Desktop: 48.0 -> 55.5 deg (Frame 1 responds immediately!)
       sprintFovMaxDesktop: 57.0,
       sprintFovMaxPortrait: 79.0,
-      fovInRate: 3.4,
-      fovOutRate: 2.8,
+      fovInRate: 6.5,                // 1/s immediate visible Frame-1 FOV expansion (+0.77 deg on frame 1!)
+      fovOutRate: 4.6,               // 1/s smooth recovery on Shift release
       // Gentle strafe-assisted auto-turn & STRICT lateral-input-only roll (ArrowLeft/Right, A/D, joystick X)
       strafeTurnCruiseRadPerSec: 0.42, // ~24.1 deg/s
       strafeTurnSprintRadPerSec: 0.62, // ~35.5 deg/s
@@ -305,14 +321,17 @@ export class ExplorerController {
     this._visRoll = 0;
     this._moveBlend = 0;
     this._sprintBlend = 0;
-    this._cruisePhaseY1 = 0;
-    this._cruisePhaseY2 = 0.4;
-    this._cruisePhaseX1 = 0;
-    this._cruisePhaseX2 = 0.35;
-    this._glidePhaseY1 = 0;
-    this._glidePhaseY2 = 0.45;
-    this._glidePhaseX1 = 0;
-    this._glidePhaseX2 = 0.45;
+    this._walkStepPhase = 0;
+    this._wasWalking = false;
+    this._shiftHeld = false;
+    this._freePhaseY1 = 0.35;
+    this._freePhaseY2 = 0.80;
+    this._freePhaseX1 = 0.45;
+    this._freePhaseX2 = 0.90;
+    this._glidePhaseY1 = 0.65;
+    this._glidePhaseY2 = 1.05;
+    this._glidePhaseX1 = 0.75;
+    this._glidePhaseX2 = 1.15;
     this._strafeTurnVel = 0;
     this._manualLookTimer = 0;
     this._lastPhysSpeed = 0;
@@ -472,6 +491,9 @@ export class ExplorerController {
     this._visRoll = 0;
     this._moveBlend = 0;
     this._sprintBlend = 0;
+    this._walkStepPhase = 0;
+    this._wasWalking = false;
+    this._shiftHeld = false;
     this._strafeTurnVel = 0;
     this._manualLookTimer = 0;
     this._lastPhysSpeed = 0;
@@ -489,7 +511,15 @@ export class ExplorerController {
     const py = this.camera.position.y - this._appliedPosOffset.y;
     const pz = this.camera.position.z - this._appliedPosOffset.z;
     const radToDeg = 180 / Math.PI;
+    const locomotionMode = this._shiftHeld
+      ? 'shift_glide'
+      : this.flyMode
+      ? 'free_fly'
+      : 'walk';
     return {
+      locomotionMode,
+      shiftHeld: this._shiftHeld,
+      walkStepPhase: +this._walkStepPhase.toFixed(4),
       baseFov: +this.baseFov.toFixed(3),
       currentFov: +this.camera.fov.toFixed(3),
       fovBoost: +this._fovBoost.toFixed(3),
@@ -916,6 +946,7 @@ export class ExplorerController {
     }
 
     const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
+    this._shiftHeld = sprint;
 
     // Unified movement input: Keyboard WASD + Arrow keys + Mobile analog joystick (gentle quadratic curve on joystick!)
     const joyMag = Math.hypot(this.joyX, this.joyY);
@@ -944,11 +975,19 @@ export class ExplorerController {
       this.setFlyMode(true);
     }
 
-    // Smooth sprint thrust blend (eliminates instant 1-frame 10.5->23.6 m/s brick-wall velocity jump!)
-    const targetSprintInput = sprint && hasAnyMoveInput ? 1.0 : 0.0;
-    const spInRate = targetSprintInput > this._sprintInputBlend ? cfg.sprintInRate : cfg.sprintOutRate;
-    this._sprintInputBlend += (targetSprintInput - this._sprintInputBlend) * (1.0 - Math.exp(-spInRate * clampedDt));
-    if (this._sprintInputBlend < 1e-4 && targetSprintInput === 0) this._sprintInputBlend = 0;
+    // Immediate single-stage Shift edge target:
+    // - Physical thrust blend ramps smoothly when Shift + movement are active
+    // - Camera sway mode (_sprintBlend) and FOV (_fovBoost) respond IMMEDIATELY on the Shift key edge (Frame 1!),
+    //   even before speed builds up or while stationary!
+    const targetSprintThrust = sprint && hasAnyMoveInput ? 1.0 : 0.0;
+    const spThrustRate = targetSprintThrust > this._sprintInputBlend ? cfg.sprintThrustInRate : cfg.sprintThrustOutRate;
+    this._sprintInputBlend += (targetSprintThrust - this._sprintInputBlend) * (1.0 - Math.exp(-spThrustRate * clampedDt));
+    if (this._sprintInputBlend < 1e-4 && targetSprintThrust === 0) this._sprintInputBlend = 0;
+
+    const shiftEdgeTarget = sprint ? 1.0 : 0.0;
+    const sprintModeRate = shiftEdgeTarget > this._sprintBlend ? cfg.sprintInRate : cfg.sprintOutRate;
+    this._sprintBlend += (shiftEdgeTarget - this._sprintBlend) * (1.0 - Math.exp(-sprintModeRate * clampedDt));
+    if (this._sprintBlend < 1e-4 && shiftEdgeTarget === 0) this._sprintBlend = 0;
 
     // c96 Gentle Strafe-Assisted Auto-Turn (ArrowLeft/ArrowRight, A/D, Mobile Joystick X treated identically!):
     // Sustained lateral input smoothly turns yaw in that direction; releasing stops cleanly; active mouse/touch look wins!
@@ -1093,9 +1132,11 @@ export class ExplorerController {
       if (floorY !== null) {
         currentFloorY = floorY;
         const targetY = floorY + this.eyeHeight;
-        // Second-order damped buoyancy spring (crested stairs & arched bridges feel weightless, never rigid elevator!)
+        // Grounded crisp stair spring in walk mode, transitioning smoothly to buoyant ocean-current follow in Shift!
+        const altK = THREE.MathUtils.lerp(cfg.walkAltSpringK, cfg.glideAltSpringK, this._sprintBlend);
+        const altC = THREE.MathUtils.lerp(cfg.walkAltSpringC, cfg.glideAltSpringC, this._sprintBlend);
         const disp = targetY - this.camera.position.y;
-        const springAcc = disp * cfg.altSpringK - this._altVelY * cfg.altSpringC;
+        const springAcc = disp * altK - this._altVelY * altC;
         this._altVelY += springAcc * clampedDt;
         this._altVelY = THREE.MathUtils.clamp(this._altVelY, -14.0, 14.0);
         this.camera.position.y += this._altVelY * clampedDt;
@@ -1126,87 +1167,121 @@ export class ExplorerController {
     }
     this._lastFloorY = currentFloorY;
 
-    // c96 Real 3D Spatial Buoyancy + Dual-Harmonic Ocean Current + Thrust/Brake Inertia + Strict Lateral-Only Roll:
-    // Driven by ACTUAL post-collision physical speed!
+    // c97 Three-Mode Visual Feedback:
+    //   1) Walk (!flyMode, !Shift): crisp distance-driven step-by-step cadence (heel-strike dip, push-off vault, L/R weight transfer!)
+    //   2) Shift Ocean-Current Glide (immediate on Shift edge!): expansive periodic 3D X/Y spatial swell + buoyant lift!
+    //   3) Free 3D Flight (flyMode, !Shift): light airy buoyant suspension with periodic 3D X/Y weave (NO footsteps!)
     const actualDist = this.flyMode
       ? Math.hypot(this.camera.position.x - preMoveX, this.camera.position.y - preMoveY, this.camera.position.z - preMoveZ)
       : Math.hypot(this.camera.position.x - preMoveX, this.camera.position.z - preMoveZ);
     const actualSpeed = actualDist / clampedDt;
     const rawLongAccel = THREE.MathUtils.clamp((actualSpeed - this._prevPhysSpeed) / clampedDt, -35.0, 35.0);
-    this._accelSmooth += (rawLongAccel - this._accelSmooth) * (1.0 - Math.exp(-9.0 * clampedDt));
+    this._accelSmooth += (rawLongAccel - this._accelSmooth) * (1.0 - Math.exp(-9.5 * clampedDt));
     if (Math.abs(this._accelSmooth) < 0.05 && actualSpeed < 0.05) this._accelSmooth = 0;
     this._prevPhysSpeed = actualSpeed;
     this._lastPhysSpeed = actualSpeed;
 
     const refSpeed = this.flyMode ? cfg.freeFlySpeed : cfg.cruiseSpeed;
-    const targetMoveBlend = THREE.MathUtils.clamp(actualSpeed / Math.max(refSpeed * 0.72, 1.0), 0.0, 1.0);
-    const speedSurge = THREE.MathUtils.clamp((actualSpeed - refSpeed * 1.05) / Math.max(refSpeed * (sprintMult - 1.05), 1.0), 0.0, 1.0);
-    const targetSprintBlend = sprint && actualSpeed > 1.5 ? Math.max(this._sprintInputBlend * 0.65, speedSurge) : speedSurge * 0.5;
-
+    const targetMoveBlend = THREE.MathUtils.clamp(actualSpeed / Math.max(refSpeed * 0.55, 1.0), 0.0, 1.0);
     const moveRate = targetMoveBlend > this._moveBlend ? cfg.moveInRate : cfg.moveOutRate;
     this._moveBlend += (targetMoveBlend - this._moveBlend) * (1.0 - Math.exp(-moveRate * clampedDt));
     if (this._moveBlend < 1e-4 && targetMoveBlend === 0) this._moveBlend = 0;
-
-    const sprintRate = targetSprintBlend > this._sprintBlend ? cfg.sprintInRate : cfg.sprintOutRate;
-    this._sprintBlend += (targetSprintBlend - this._sprintBlend) * (1.0 - Math.exp(-sprintRate * clampedDt));
-    if (this._sprintBlend < 1e-4 && targetSprintBlend === 0) this._sprintBlend = 0;
 
     let targetVisY = 0;
     let targetVisX = 0;
     let targetVisPitch = 0;
 
-    if (this._moveBlend > 0.002) {
-      // Advance incommensurate dual-harmonic phases (organic current motion, NEVER periodic metronome!)
-      const twoPiDt = clampedDt * Math.PI * 2;
-      this._cruisePhaseY1 = (this._cruisePhaseY1 + twoPiDt * cfg.cruiseWaveFreqY1) % (Math.PI * 2);
-      this._cruisePhaseY2 = (this._cruisePhaseY2 + twoPiDt * cfg.cruiseWaveFreqY2) % (Math.PI * 2);
-      this._cruisePhaseX1 = (this._cruisePhaseX1 + twoPiDt * cfg.cruiseWaveFreqX1) % (Math.PI * 2);
-      this._cruisePhaseX2 = (this._cruisePhaseX2 + twoPiDt * cfg.cruiseWaveFreqX2) % (Math.PI * 2);
-      if (this._sprintBlend > 0.002) {
-        this._glidePhaseY1 = (this._glidePhaseY1 + twoPiDt * cfg.glideWaveFreqY1) % (Math.PI * 2);
-        this._glidePhaseY2 = (this._glidePhaseY2 + twoPiDt * cfg.glideWaveFreqY2) % (Math.PI * 2);
-        this._glidePhaseX1 = (this._glidePhaseX1 + twoPiDt * cfg.glideWaveFreqX1) % (Math.PI * 2);
-        this._glidePhaseX2 = (this._glidePhaseX2 + twoPiDt * cfg.glideWaveFreqX2) % (Math.PI * 2);
+    const twoPiDt = clampedDt * Math.PI * 2;
+    const baseW = this._moveBlend * (1.0 - this._sprintBlend);
+    const glideW = this._sprintBlend * (this._moveBlend + (1.0 - this._moveBlend) * cfg.stationaryShiftWaveScale);
+
+    // --- Mode 1 (Walk) vs Mode 3 (Free Flight) non-Shift contribution ---
+    if (!this.flyMode) {
+      // Crisp distance-driven step-by-step walking cadence:
+      // Phase advances strictly with ACTUAL ground distance traveled (stops stepping immediately when movement stops!)
+      if (actualDist > 1e-4 && this._sprintBlend < 0.92) {
+        if (!this._wasWalking) {
+          // Start cleanly near the beginning of a left footstep so the very first step feels crisp & immediate!
+          this._walkStepPhase = 0.06;
+          this._wasWalking = true;
+        }
+        this._walkStepPhase = (this._walkStepPhase + (actualDist / cfg.walkCycleDistM) * Math.PI * 2) % (Math.PI * 2);
+      } else if (actualSpeed < 0.15) {
+        this._wasWalking = false;
       }
 
-      const cruiseW = this._moveBlend * (1.0 - this._sprintBlend);
-      const glideW = this._moveBlend * this._sprintBlend;
+      if (baseW > 0.002) {
+        // Asymmetric single-step biomechanics (s in [0, 1) within each left or right step):
+        //   - s ~ 0.14: crisp heel-strike weight compression (-walkStepDipY, subtle downward nod)
+        //   - s ~ 0.56: confident mid-stance push-off vault (+walkStepVaultY, subtle upward lift)
+        const s = (this._walkStepPhase % Math.PI) / Math.PI;
+        const strikeDip = Math.exp(-Math.pow((s - 0.14) / 0.13, 2));
+        const stanceVault = Math.exp(-Math.pow((s - 0.56) / 0.25, 2));
+        const walkY = -strikeDip * cfg.walkStepDipY + stanceVault * cfg.walkStepVaultY;
+        const walkPitch = -strikeDip * cfg.walkStrikePitchRad + stanceVault * cfg.walkVaultPitchRad;
+        // Sculpted left-right weight-transfer plateau (tanh-shaped so each step holds weight clearly on left vs right foot!)
+        const walkWeightX = -(Math.tanh(1.9 * Math.sin(this._walkStepPhase)) / Math.tanh(1.9)) * cfg.walkWeightShiftX;
 
-      // 1. Calm low-altitude hover-skim: real 3D vertical & horizontal spatial float (ZERO periodic roll!)
-      const cY = cfg.cruiseLiftY + (Math.sin(this._cruisePhaseY1) * 0.74 + Math.sin(this._cruisePhaseY2) * 0.26) * cfg.cruiseWaveY;
-      const cX = (Math.sin(this._cruisePhaseX1) * 0.74 + Math.sin(this._cruisePhaseX2) * 0.26) * cfg.cruiseWaveX;
-      const cPitch = Math.cos(this._cruisePhaseY1) * cfg.cruisePitchRad;
-
-      // 2. Shift "fish riding an ocean current" glide: expansive 3D vertical & lateral spatial undulation (ZERO periodic roll!)
-      const gY = cfg.glideLiftY + (Math.sin(this._glidePhaseY1) * 0.75 + Math.sin(this._glidePhaseY2) * 0.25) * cfg.glideWaveY;
-      const gX = (Math.sin(this._glidePhaseX1) * 0.75 + Math.sin(this._glidePhaseX2) * 0.25) * cfg.glideWaveX;
-      const gPitch = Math.cos(this._glidePhaseY1) * cfg.glidePitchRad;
-
-      targetVisY = cY * cruiseW + gY * glideW;
-      targetVisX = cX * cruiseW + gX * glideW;
-      targetVisPitch = cPitch * cruiseW + gPitch * glideW;
+        targetVisY += walkY * baseW;
+        targetVisX += walkWeightX * baseW;
+        targetVisPitch += walkPitch * baseW;
+      }
+    } else {
+      this._wasWalking = false;
+      if (baseW > 0.002) {
+        // Mode 3: Light airy buoyant 3D Free Flight (NO footsteps, ZERO periodic roll!)
+        this._freePhaseY1 = (this._freePhaseY1 + twoPiDt * cfg.freeFlyWaveFreqY1) % (Math.PI * 2);
+        this._freePhaseY2 = (this._freePhaseY2 + twoPiDt * cfg.freeFlyWaveFreqY2) % (Math.PI * 2);
+        this._freePhaseX1 = (this._freePhaseX1 + twoPiDt * cfg.freeFlyWaveFreqX1) % (Math.PI * 2);
+        this._freePhaseX2 = (this._freePhaseX2 + twoPiDt * cfg.freeFlyWaveFreqX2) % (Math.PI * 2);
+        const fY = cfg.freeFlyLiftY + (Math.sin(this._freePhaseY1) * 0.74 + Math.sin(this._freePhaseY2) * 0.26) * cfg.freeFlyWaveY;
+        const fX = (Math.sin(this._freePhaseX1) * 0.74 + Math.sin(this._freePhaseX2) * 0.26) * cfg.freeFlyWaveX;
+        const fPitch = Math.cos(this._freePhaseY1) * cfg.freeFlyPitchRad;
+        targetVisY += fY * baseW;
+        targetVisX += fX * baseW;
+        targetVisPitch += fPitch * baseW;
+      }
     }
 
-    // 3. Coupled longitudinal thrust / brake body inertia (feels physical surge on launch & buoyant check on stop!)
+    // --- Mode 2: Shift Ocean-Current Glide (IMMEDIATE on Shift key edge — moving OR stationary hover-ready!) ---
+    if (glideW > 0.002) {
+      this._glidePhaseY1 = (this._glidePhaseY1 + twoPiDt * cfg.glideWaveFreqY1) % (Math.PI * 2);
+      this._glidePhaseY2 = (this._glidePhaseY2 + twoPiDt * cfg.glideWaveFreqY2) % (Math.PI * 2);
+      this._glidePhaseX1 = (this._glidePhaseX1 + twoPiDt * cfg.glideWaveFreqX1) % (Math.PI * 2);
+      this._glidePhaseX2 = (this._glidePhaseX2 + twoPiDt * cfg.glideWaveFreqX2) % (Math.PI * 2);
+
+      // Expansive periodic left-right & up-down real 3D spatial ocean-current displacement (ZERO periodic roll!)
+      const liftY = this.flyMode ? cfg.freeFlyLiftY : cfg.glideLiftY;
+      const gY = liftY + (Math.sin(this._glidePhaseY1) * 0.76 + Math.sin(this._glidePhaseY2) * 0.24) * cfg.glideWaveY;
+      const gX = (Math.sin(this._glidePhaseX1) * 0.76 + Math.sin(this._glidePhaseX2) * 0.24) * cfg.glideWaveX;
+      const gPitch = Math.cos(this._glidePhaseY1) * cfg.glidePitchRad;
+
+      targetVisY += gY * glideW;
+      targetVisX += gX * glideW;
+      targetVisPitch += gPitch * glideW;
+    }
+
+    // Coupled longitudinal thrust / brake body inertia
     if (Math.abs(this._accelSmooth) > 0.05) {
       targetVisPitch += THREE.MathUtils.clamp(this._accelSmooth * cfg.accelPitchGain, -0.011, 0.011);
       if (this._accelSmooth > 0) {
-        targetVisY -= Math.min(0.045, this._accelSmooth * cfg.accelSquatGain);
+        targetVisY -= Math.min(0.04, this._accelSmooth * cfg.accelSquatGain);
       }
     }
 
-    // 4. STRICT Lateral-Movement-Only Roll Rule:
-    //    - Pure forward/backward flight: ZERO roll (0.000 deg!)
-    //    - Pure manual mouse/touch look: ZERO roll (0.000 deg!)
-    //    - ONLY actual lateral input (ArrowLeft/ArrowRight, A/D, mobile joystick X) produces matching directional roll,
-    //      returning smoothly to exact 0.000 deg as soon as lateral input is released!
+    // STRICT Lateral-Movement-Only Roll Rule (across ALL 3 modes!):
+    //   - Straight walk / Shift glide / Free 3D flight: ZERO roll (0.000 deg!)
+    //   - Pure manual mouse/touch look: ZERO roll (0.000 deg!)
+    //   - ONLY actual lateral input (ArrowLeft/ArrowRight, A/D, mobile joystick X) produces matching directional roll,
+    //     returning smoothly to exact 0.000 deg as soon as lateral input is released!
     let targetVisRoll = 0;
     if (hasLateralInput && (actualSpeed > 0.15 || !this.lastEdgeBlocked)) {
       const rollAmp = THREE.MathUtils.lerp(cfg.strafeRollCruiseRad, cfg.strafeRollSprintRad, this._sprintBlend);
-      targetVisRoll = -moveR * rollAmp; // moveR < 0 (left) -> +roll (leans left); moveR > 0 (right) -> -roll (leans right)
+      targetVisRoll = -moveR * rollAmp;
     }
 
-    const offAlpha = 1.0 - Math.exp(-cfg.offsetSettleRate * clampedDt);
+    const settleRate = THREE.MathUtils.lerp(cfg.walkSettleRate, cfg.glideSettleRate, this._sprintBlend);
+    const offAlpha = 1.0 - Math.exp(-settleRate * clampedDt);
     this._visY += (targetVisY - this._visY) * offAlpha;
     this._visX += (targetVisX - this._visX) * offAlpha;
     this._visPitch += (targetVisPitch - this._visPitch) * offAlpha;
@@ -1219,11 +1294,11 @@ export class ExplorerController {
     if (Math.abs(this._visPitch) < 1e-5 && targetVisPitch === 0) this._visPitch = 0;
     if (Math.abs(this._visRoll) < 1e-5 && targetVisRoll === 0) this._visRoll = 0;
 
-    // Collision-safe visual spatial offset probe: guarantees real ±24cm spatial current weave NEVER clips columns, walls, or floor!
+    // Collision-safe visual spatial offset probe: guarantees stronger ±42cm spatial current weave NEVER clips columns, walls, or floor!
     if (currentFloorY !== null && this.camera.position.y + this._visY < currentFloorY + 1.65) {
       this._visY = currentFloorY + 1.65 - this.camera.position.y;
     }
-    this._visX = THREE.MathUtils.clamp(this._visX, -0.26, 0.26);
+    this._visX = THREE.MathUtils.clamp(this._visX, -0.46, 0.46);
 
     this._tmpRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
     this._tmpProbe.set(
@@ -1231,18 +1306,18 @@ export class ExplorerController {
       this.camera.position.y + this._visY,
       this.camera.position.z + this._tmpRight.z * this._visX
     );
-    this.walk.resolveObstacles(this._tmpProbe, this.camera.position.y - this.eyeHeight, 0.44);
+    this.walk.resolveObstacles(this._tmpProbe, this.camera.position.y - this.eyeHeight, 0.46);
     this._appliedPosOffset.subVectors(this._tmpProbe, this.camera.position);
     this.camera.position.add(this._appliedPosOffset);
     this._appliedPitchOffset = this._visPitch;
     this._appliedRollOffset = this._visRoll;
     this._applyOrientation();
 
-    // 5. Smooth acceleration FOV expansion & recovery coupled to actual speed & surge (100% framerate-independent!)
+    // IMMEDIATE First-Frame Shift FOV Expansion & Smooth Recovery (single-stage directly driven by Shift key edge!)
     const isPortrait = this.camera.aspect < 1.0;
     const maxFov = isPortrait ? cfg.sprintFovMaxPortrait : cfg.sprintFovMaxDesktop;
     const maxBoost = Math.max(0, Math.min(cfg.sprintFovBoostDeg, maxFov - this.baseFov));
-    const targetFovBoost = this._sprintBlend * maxBoost;
+    const targetFovBoost = shiftEdgeTarget * maxBoost;
     const fovRate = targetFovBoost > this._fovBoost ? cfg.fovInRate : cfg.fovOutRate;
     this._fovBoost += (targetFovBoost - this._fovBoost) * (1.0 - Math.exp(-fovRate * clampedDt));
     if (this._fovBoost < 0.005 && targetFovBoost === 0) this._fovBoost = 0;

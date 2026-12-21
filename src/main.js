@@ -78,7 +78,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c96 默认移动端 (耦合浮力低空掠行+洋流空间起伏+横移滚转微转向 / 逐帧同步地面水池反射)',
+        label: 'c97 默认移动端 (分明逐步步态+轻盈自由飞+逐帧同步地面水池反射)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -116,7 +116,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c96 默认桌面/Mac Retina (耦合浮力低空掠行+Shift洋流空间起伏+动态FOV+横移滚转微转向)',
+        label: 'c97 默认桌面/Mac Retina (分明步行步态+Shift瞬响洋流遨游FOV+轻盈自由飞+横移滚转)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -700,8 +700,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c96',
-    perfProfile: `c96_${activePerfProfile.id}`,
+    version: 'c97',
+    perfProfile: `c97_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
