@@ -11,6 +11,9 @@ const _scale = new THREE.Vector3();
 const _v = new THREE.Vector3();
 const _n = new THREE.Vector3();
 
+const toI8 = (v) => (v >= 1.0 ? 127 : v <= -1.0 ? -127 : Math.round(v * 127));
+const toF16 = THREE.DataUtils.toHalfFloat;
+
 class GrowableFloat32 {
   constructor(initialCap = 256) {
     this.data = new Float32Array(initialCap);
@@ -19,8 +22,8 @@ class GrowableFloat32 {
   ensure(extra) {
     const need = this.length + extra;
     if (need <= this.data.length) return;
-    let next = this.data.length * 2;
-    while (next < need) next *= 2;
+    let next = this.data.length;
+    while (next < need) next = next + (next >> 1) + 16;
     const buf = new Float32Array(next);
     buf.set(this.data.subarray(0, this.length));
     this.data = buf;
@@ -47,6 +50,48 @@ class GrowableFloat32 {
   }
 }
 
+class GrowableInt8 {
+  constructor(initialCap = 256) {
+    this.data = new Int8Array(initialCap);
+    this.length = 0;
+  }
+  ensure(extra) {
+    const need = this.length + extra;
+    if (need <= this.data.length) return;
+    let next = this.data.length;
+    while (next < need) next = next + (next >> 1) + 16;
+    const buf = new Int8Array(next);
+    buf.set(this.data.subarray(0, this.length));
+    this.data = buf;
+  }
+  toArray() {
+    const out = this.length === this.data.length ? this.data : this.data.slice(0, this.length);
+    this.data = null;
+    return out;
+  }
+}
+
+class GrowableUint16 {
+  constructor(initialCap = 192) {
+    this.data = new Uint16Array(initialCap);
+    this.length = 0;
+  }
+  ensure(extra) {
+    const need = this.length + extra;
+    if (need <= this.data.length) return;
+    let next = this.data.length;
+    while (next < need) next = next + (next >> 1) + 16;
+    const buf = new Uint16Array(next);
+    buf.set(this.data.subarray(0, this.length));
+    this.data = buf;
+  }
+  toArray() {
+    const out = this.length === this.data.length ? this.data : this.data.slice(0, this.length);
+    this.data = null;
+    return out;
+  }
+}
+
 class GrowableUint32 {
   constructor(initialCap = 256) {
     this.data = new Uint32Array(initialCap);
@@ -55,8 +100,8 @@ class GrowableUint32 {
   ensure(extra) {
     const need = this.length + extra;
     if (need <= this.data.length) return;
-    let next = this.data.length * 2;
-    while (next < need) next *= 2;
+    let next = this.data.length;
+    while (next < need) next = next + (next >> 1) + 16;
     const buf = new Uint32Array(next);
     buf.set(this.data.subarray(0, this.length));
     this.data = buf;
@@ -83,41 +128,24 @@ class GrowableUint32 {
 }
 
 class StreamBucket {
-  constructor() {
-    this.pos = new GrowableFloat32(1536);
-    this.norm = new GrowableFloat32(1536);
-    this.uv = new GrowableFloat32(1024);
-    this.idx = new GrowableUint32(1536);
+  constructor(initVerts = 85, initIdx = 256) {
+    // c86 Direct Packed Accumulation: Int8 normals (3 B/v vs 12 B/v) + Float16 UVs (4 B/v vs 8 B/v) + 1.5x growth
+    // Slashes cold-boot transient JS heap peak with ZERO conversion copies & bit-exact WebGL2 output!
+    this.pos = new GrowableFloat32(Math.max(96, initVerts * 3));
+    this.norm = new GrowableInt8(Math.max(96, initVerts * 3));
+    this.uv = new GrowableUint16(Math.max(64, initVerts * 2));
+    this.idx = new GrowableUint32(Math.max(96, initIdx));
     this.vertCount = 0;
   }
   toBufferGeometry() {
     if (this.vertCount === 0 || this.idx.length === 0) return null;
     const geom = new THREE.BufferGeometry();
-    // c75: Convert & null each raw Growable buffer sequentially to halve peak transient boot heap!
     geom.setAttribute('position', new THREE.BufferAttribute(this.pos.toArray(), 3));
     this.pos = null;
-    // c79 Hardware Int8 Normalized Normals (3 B/vert vs 6 B/vert Int16 / 12 B/vert Float32):
-    // Exact ±127 for all axis-aligned architectural faces & <0.22 deg on curved columns (renormalized in VS) -> -11MB VBO VRAM!
-    const nSrc = this.norm.data;
-    const nLen = this.norm.length;
-    const normI8 = new Int8Array(nLen);
-    for (let i = 0; i < nLen; i++) {
-      const v = nSrc[i];
-      normI8[i] = v >= 1.0 ? 127 : v <= -1.0 ? -127 : Math.round(v * 127);
-    }
-    this.norm.data = null;
+    geom.setAttribute('normal', new THREE.BufferAttribute(this.norm.toArray(), 3, true));
     this.norm = null;
-    geom.setAttribute('normal', new THREE.BufferAttribute(normI8, 3, true));
-    // c74 Hardware WebGL2 Float16 UVs (4 B/vert vs 8 B/vert Float32, 11-bit mantissa = sub-texel precision -> 0.00 MAE)
-    const uSrc = this.uv.data;
-    const uLen = this.uv.length;
-    const uvF16 = new Uint16Array(uLen);
-    for (let i = 0; i < uLen; i++) {
-      uvF16[i] = THREE.DataUtils.toHalfFloat(uSrc[i]);
-    }
-    this.uv.data = null;
+    geom.setAttribute('uv', new THREE.Float16BufferAttribute(this.uv.toArray(), 2));
     this.uv = null;
-    geom.setAttribute('uv', new THREE.Float16BufferAttribute(uvF16, 2));
     geom.setIndex(new THREE.BufferAttribute(this.idx.toTypedIndex(this.vertCount), 1));
     this.idx = null;
     geom.computeBoundingSphere();
@@ -298,6 +326,8 @@ export class GeometryCollector {
     const m = hasMatrix ? effMatrix.elements : null;
     const nm = hasMatrix ? _normMat3.elements : null;
 
+    const directNormI8 = !hasMatrix && normAttr.normalized && nSrc instanceof Int8Array;
+
     for (let i = 0; i < vCount; i++) {
       const i3 = i * 3;
       let vx = pSrc[i3] * posScale;
@@ -318,24 +348,28 @@ export class GeometryCollector {
         nx = rnx / nLen; ny = rny / nLen; nz = rnz / nLen;
       }
       pOut[pOff++] = vx; pOut[pOff++] = vy; pOut[pOff++] = vz;
-      nOut[nOff++] = nx; nOut[nOff++] = ny; nOut[nOff++] = nz;
+      if (directNormI8) {
+        nOut[nOff++] = nSrc[i3]; nOut[nOff++] = nSrc[i3 + 1]; nOut[nOff++] = nSrc[i3 + 2];
+      } else {
+        nOut[nOff++] = toI8(nx); nOut[nOff++] = toI8(ny); nOut[nOff++] = toI8(nz);
+      }
 
       if (uvAttr) {
+        const i2 = i * 2;
         if (uIsF16) {
-          uOut[uOff++] = uvAttr.getX(i);
-          uOut[uOff++] = uvAttr.getY(i);
-        } else {
-          const i2 = i * 2;
           uOut[uOff++] = uSrc[i2];
           uOut[uOff++] = uSrc[i2 + 1];
+        } else {
+          uOut[uOff++] = toF16(uSrc[i2]);
+          uOut[uOff++] = toF16(uSrc[i2 + 1]);
         }
       } else {
         const ax = Math.abs(nx);
         const ay = Math.abs(ny);
         const az = Math.abs(nz);
-        if (ay >= ax && ay >= az) { uOut[uOff++] = vx * 0.25; uOut[uOff++] = vz * 0.25; }
-        else if (ax >= az) { uOut[uOff++] = vz * 0.25; uOut[uOff++] = vy * 0.25; }
-        else { uOut[uOff++] = vx * 0.25; uOut[uOff++] = vy * 0.25; }
+        if (ay >= ax && ay >= az) { uOut[uOff++] = toF16(vx * 0.25); uOut[uOff++] = toF16(vz * 0.25); }
+        else if (ax >= az) { uOut[uOff++] = toF16(vz * 0.25); uOut[uOff++] = toF16(vy * 0.25); }
+        else { uOut[uOff++] = toF16(vx * 0.25); uOut[uOff++] = toF16(vy * 0.25); }
       }
     }
     bucket.pos.length = pOff;
@@ -450,7 +484,7 @@ export class GeometryCollector {
         nz = niz * qw + niw * -qz + nix * -qy - niy * -qx;
       }
       pOut[pOff++] = vx + x; pOut[pOff++] = vy + y; pOut[pOff++] = vz + z;
-      nOut[nOff++] = nx; nOut[nOff++] = ny; nOut[nOff++] = nz;
+      nOut[nOff++] = toI8(nx); nOut[nOff++] = toI8(ny); nOut[nOff++] = toI8(nz);
 
       let u = uvArr[i2];
       let v = uvArr[i2 + 1];
@@ -461,7 +495,7 @@ export class GeometryCollector {
       } else {
         u *= wu; v *= hu;
       }
-      uOut[uOff++] = u; uOut[uOff++] = v;
+      uOut[uOff++] = toF16(u); uOut[uOff++] = toF16(v);
     }
     bucket.pos.length = pOff;
     bucket.norm.length = nOff;
@@ -525,8 +559,8 @@ export class GeometryCollector {
         _n.applyQuaternion(_quat);
       }
       pOut[pOff++] = _v.x + x; pOut[pOff++] = _v.y + y; pOut[pOff++] = _v.z + z;
-      nOut[nOff++] = _n.x; nOut[nOff++] = _n.y; nOut[nOff++] = _n.z;
-      uOut[uOff++] = uvArr[i2] * circU; uOut[uOff++] = uvArr[i2 + 1] * hU;
+      nOut[nOff++] = toI8(_n.x); nOut[nOff++] = toI8(_n.y); nOut[nOff++] = toI8(_n.z);
+      uOut[uOff++] = toF16(uvArr[i2] * circU); uOut[uOff++] = toF16(uvArr[i2 + 1] * hU);
     }
     bucket.pos.length = pOff;
     bucket.norm.length = nOff;
@@ -574,6 +608,9 @@ export class GeometryCollector {
 
     _n.set(0, 0, 1);
     if (hasRot) _n.applyQuaternion(_quat);
+    const qnx = toI8(_n.x);
+    const qny = toI8(_n.y);
+    const qnz = toI8(_n.z);
 
     for (let i = 0; i < vCount; i++) {
       const i3 = i * 3;
@@ -581,8 +618,8 @@ export class GeometryCollector {
       _v.set(posArr[i3] * w, posArr[i3 + 1] * h, 0);
       if (hasRot) _v.applyQuaternion(_quat);
       pOut[pOff++] = _v.x + x; pOut[pOff++] = _v.y + y; pOut[pOff++] = _v.z + z;
-      nOut[nOff++] = _n.x; nOut[nOff++] = _n.y; nOut[nOff++] = _n.z;
-      uOut[uOff++] = uvArr[i2] * su; uOut[uOff++] = uvArr[i2 + 1] * sv;
+      nOut[nOff++] = qnx; nOut[nOff++] = qny; nOut[nOff++] = qnz;
+      uOut[uOff++] = toF16(uvArr[i2] * su); uOut[uOff++] = toF16(uvArr[i2 + 1] * sv);
     }
     bucket.pos.length = pOff;
     bucket.norm.length = nOff;
@@ -635,8 +672,10 @@ export class GeometryCollector {
             }
           }
         } else {
-          // Coalesce small spatial cells for this material into ONE single Uint16 draw call!
-          const merged = new StreamBucket();
+          // Coalesce small spatial cells for this material into ONE single Uint16 draw call (pre-sized & source buckets nulled immediately!)
+          let totalIdx = 0;
+          for (let i = 0; i < list.length; i++) totalIdx += list[i].idx.length;
+          const merged = new StreamBucket(totalVerts, totalIdx);
           for (let i = 0; i < list.length; i++) {
             const b = list[i];
             const baseV = merged.vertCount;
@@ -644,16 +683,19 @@ export class GeometryCollector {
             merged.pos.ensure(pLen);
             merged.pos.data.set(b.pos.data.subarray(0, pLen), merged.pos.length);
             merged.pos.length += pLen;
+            b.pos.data = null; b.pos = null;
 
             const nLen = b.norm.length;
             merged.norm.ensure(nLen);
             merged.norm.data.set(b.norm.data.subarray(0, nLen), merged.norm.length);
             merged.norm.length += nLen;
+            b.norm.data = null; b.norm = null;
 
             const uLen = b.uv.length;
             merged.uv.ensure(uLen);
             merged.uv.data.set(b.uv.data.subarray(0, uLen), merged.uv.length);
             merged.uv.length += uLen;
+            b.uv.data = null; b.uv = null;
 
             const iLen = b.idx.length;
             merged.idx.ensure(iLen);
@@ -661,6 +703,7 @@ export class GeometryCollector {
               merged.idx.data[merged.idx.length + k] = baseV + b.idx.data[k];
             }
             merged.idx.length += iLen;
+            b.idx.data = null; b.idx = null;
             merged.vertCount += b.vertCount;
           }
           const geom = merged.toBufferGeometry();

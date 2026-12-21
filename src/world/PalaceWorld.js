@@ -3053,6 +3053,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     return mg;
   };
 
+  // c86 Early Macro Static Flush: uploads & frees all macro terrain/mountain/water/bridge CPU VBO arrays
+  // BEFORE compiling the 10 hero districts (slashes Phase-1 cold-boot JS heap peak on Mac & Mobile!)
+  if (onFlushPhase) {
+    await onFlushPhase([worldGroup], null);
+  }
+
   const heroDistricts = [];
   for (let di = 0; di < DISTRICT_NAMES.length; di++) {
     const dLod0Entries = [];
@@ -3103,6 +3109,10 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     if (detailShadowGroup) worldGroup.add(detailShadowGroup);
     worldGroup.add(lod1Group);
     heroDistricts.push({ name: DISTRICT_NAMES[di], box, macroGroup, lod0Group, lod0SmallGroup, detailShadowGroup, lod1Group });
+    // c86 Mid-District Static Flush: uploads & frees districts 0..4 static CPU VBO arrays before compiling 5..9!
+    if (di === 4 && onFlushPhase) {
+      await onFlushPhase([worldGroup], heroDistricts);
+    }
   }
   if (heroGlobalSmallGroup) heroGlobalSmallGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
   customMacroGlobalGroup.traverse((o) => { if (o.isMesh && !o.material?.transparent) o.renderOrder = 2; });
@@ -3223,7 +3233,15 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   // BEFORE allocating Phase 2 (outer/distant/horizon) -> slashes boot transient memory peak!
   if (onFlushPhase) {
     await onFlushPhase([worldGroup, midRingGroup], heroDistricts);
+    // Guarantee CPU arrays of shared InstancedMesh geometries already uploaded during mid-district flush are also nulled!
+    for (const g of usedSharedGeoms) {
+      for (const attr of Object.values(g.attributes)) {
+        if (attr && attr.isBufferAttribute && !attr.isInterleavedBufferAttribute) attr.array = null;
+      }
+      if (g.index && g.index.isBufferAttribute) g.index.array = null;
+    }
   }
+  usedSharedGeoms.clear();
 
   stats.curatedHeroStructures =
     arcadeTransforms.length +

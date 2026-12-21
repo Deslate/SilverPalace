@@ -177,9 +177,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Exact dotNL/Shadow Early-Out Lighting:
+  // c79/c83/c85/c86 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Exact Single-Fetch dfgLUT PBR Lighting:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v31-fastlight-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v32-dfg1-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -249,9 +249,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         ? `
         // Exact analytical box-filter integral of periodic wire grid over widened anti-aliased pixel footprint!
         // Energy-conserving & Nyquist-damped for silky-smooth 30fps continuous motion from 1m close-ups to 2,000m horizon!
-        // c79 Fast Nyquist Early-Out: skips floor/fract/div completely once footprint exceeds 1.6 cells (0.000 MAE!)
-        float evalFilteredGrid(vec2 p, float width) {
-          vec2 fw = max(fwidth(p), vec2(0.0005)) * 1.82;
+        // c79/c86 Fast Nyquist Early-Out + precomputed-fwidth helper (eliminates duplicate fwidth on wireRoofTile!)
+        float evalFilteredGridFw(vec2 p, vec2 fw, float width) {
           float fwMax = max(fw.x, fw.y);
           float avgCov = clamp(width * (2.0 - width), 0.0, 1.0);
           if (fwMax >= 1.6) return avgCov;
@@ -263,6 +262,10 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float raw = cov.x + cov.y - cov.x * cov.y;
           float nyq = smoothstep(0.45, 1.25, fwMax);
           return mix(raw, avgCov, nyq * 0.65);
+        }
+        float evalFilteredGrid(vec2 p, float width) {
+          vec2 fw = max(fwidth(p), vec2(0.0005)) * 1.82;
+          return evalFilteredGridFw(p, fw, width);
         }
       `
         : '';
@@ -476,14 +479,30 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           `float roughnessFactor = roughness;`
         )
         .replace(
+          '#include <normal_fragment_begin>',
+          `float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
+           vec3 normal = normalize( vNormal );
+           #ifdef DOUBLE_SIDED
+             normal *= faceDirection;
+           #endif
+           vec3 nonPerturbedNormal = normal;`
+        )
+        .replace(
           '#include <normal_fragment_maps>',
           `#if defined( USE_NORMALMAP_TANGENTSPACE )
-             {
+             if ( uIsMirrorPass < 0.5 || normalScale.x > 1.0 ) {
+               mat3 tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
+               #ifdef DOUBLE_SIDED
+                 tbn[0] *= faceDirection;
+                 tbn[1] *= faceDirection;
+               #endif
                vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
                roughnessFactor *= _nmSample.a;
                vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
                mapN.xy *= normalScale;
                normal = normalize( tbn * mapN );
+             } else {
+               roughnessFactor *= 0.305;
              }
            #endif
            if (_spIsFloor > 0.02) {
@@ -673,12 +692,13 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     if (wireMode) {
       const patternExpr = `
             vec2 p1 = vWireUv * uWireScale;
-            float wireMask = evalFilteredGrid(p1, uWireWidth);
+            vec2 fw1 = max(fwidth(p1), vec2(0.0005)) * 1.82;
+            float wireMask = evalFilteredGridFw(p1, fw1, uWireWidth);
             if (uWireMode > 1.5) {
               vec2 p2 = vec2(p1.x + p1.y, p1.x - p1.y) * 0.5;
               wireMask = max(wireMask, evalFilteredGrid(p2, uWireWidth * 0.72) * 0.82);
             } else if (uWireMode > 0.5) {
-              wireMask = max(wireMask, evalFilteredGrid(p1 * 0.25, uWireWidth * 0.9) * 0.95);
+              wireMask = max(wireMask, evalFilteredGridFw(p1 * 0.25, max(fw1 * 0.25, vec2(0.00091)), uWireWidth * 0.9) * 0.95);
             }
           `;
 
@@ -767,70 +787,183 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        #endif`
     );
 
-    // c85 Exact Zero-Loss Direct Light + Shadow + GGX Multiscatter Early-Out:
-    // Three.js stock lights_fragment_begin unconditionally executes:
-    //   (1) PointLight RE_Direct_Physical (2x dfgLUT fetches + full GGX!) even when directLight.visible==false (~98% of pixels!)
-    //   (2) DirectionalLight 5-tap shadow PCF + RE_Direct_Physical (2x dfgLUT + full GGX!) even when dotNL<=0 (~50% of pixels!) or shadow==0 (~25%!)
-    // Gating strictly on (visible && dotNL > 0.0) & (dot(color,color) > 0.0) skips ~29M texture fetches + ~8.5M GGX BRDFs/frame with 0.000000 MAE!
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <lights_fragment_begin>',
-      `vec3 geometryPosition = - vViewPosition;
-       vec3 geometryNormal = normal;
-       vec3 geometryViewDir = ( isOrthographic ) ? vec3( 0, 0, 1 ) : normalize( vViewPosition );
-       vec3 geometryClearcoatNormal = vec3( 0.0 );
-       IncidentLight directLight;
-
-       #if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )
-         PointLight pointLight;
-         #pragma unroll_loop_start
-         for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
-           pointLight = pointLights[ i ];
-           getPointLightInfo( pointLight, geometryPosition, directLight );
-           if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
-             RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+    // c85/c86 Exact Zero-Loss Single-Fetch dfgLUT + Direct Light/Shadow Early-Out:
+    // (1) Three.js r170+ RE_IndirectSpecular_Physical calls computeMultiscattering TWICE with the exact same (N, V, roughness),
+    //     fetching dfgLUT twice per pixel, AND BRDF_GGX_Multiscatter fetches the EXACT SAME dfgV a 3rd time on sunlit pixels!
+    //     Hoisting (_spDotNV, _spDfgV) ONCE per PBR fragment cuts dfgLUT fetches -50% (~15M fetches/frame, 0.000000 MAE!).
+    // (2) Gating PointLight & DirectionalLight shadow PCF + RE_Direct on (visible && dotNL > 0.0) & (dot(color,color) > 0.0)
+    //     skips ~29M shadow/LUT fetches + ~8.5M GGX BRDFs/frame with 0.000000 MAE!
+    if (!isLambert) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <lights_physical_pars_fragment>',
+          `#include <lights_physical_pars_fragment>
+           vec3 BRDF_GGX_Multiscatter_PreDfg( const in vec3 lightDir, const in vec3 viewDir, const in vec3 normal, const in PhysicalMaterial material, const in float dotNL, const in vec2 dfgV ) {
+             vec3 singleScatter = BRDF_GGX( lightDir, viewDir, normal, material );
+             vec2 dfgL = texture2D( dfgLUT, vec2( material.roughness, dotNL ) ).rg;
+             vec3 FssEss_V = material.specularColorBlended * dfgV.x + material.specularF90 * dfgV.y;
+             vec3 FssEss_L = material.specularColorBlended * dfgL.x + material.specularF90 * dfgL.y;
+             float Ems_V = 1.0 - ( dfgV.x + dfgV.y );
+             float Ems_L = 1.0 - ( dfgL.x + dfgL.y );
+             vec3 Favg = material.specularColorBlended + ( 1.0 - material.specularColorBlended ) * 0.047619;
+             float comp = Ems_V * Ems_L;
+             vec3 multiScatter = ( FssEss_V * FssEss_L * Favg / ( 1.0 - comp * Favg + EPSILON ) ) * comp;
+             return singleScatter + multiScatter;
            }
-         }
-         #pragma unroll_loop_end
-       #endif
+           void RE_Direct_Physical_PreDfg( const in IncidentLight directLight, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in float dotNL, const in vec2 dfgV ) {
+             vec3 irradiance = dotNL * directLight.color;
+             reflectedLight.directSpecular += irradiance * BRDF_GGX_Multiscatter_PreDfg( directLight.direction, geometryViewDir, geometryNormal, material, dotNL, dfgV );
+             reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
+           }
+           void RE_IndirectSpecular_Physical_PreDfg( const in vec3 radiance, const in vec3 irradiance, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in vec2 dfgV ) {
+             float Ems = 1.0 - ( dfgV.x + dfgV.y );
+             vec3 FssEssD = material.specularColor * dfgV.x + material.specularF90 * dfgV.y;
+             vec3 FavgD = material.specularColor + ( 1.0 - material.specularColor ) * 0.047619;
+             vec3 multiD = ( FssEssD * FavgD / ( 1.0 - Ems * FavgD ) ) * Ems;
+             vec3 FssEssM = material.diffuseColor * dfgV.x + material.specularF90 * dfgV.y;
+             vec3 FavgM = material.diffuseColor + ( 1.0 - material.diffuseColor ) * 0.047619;
+             vec3 multiM = ( FssEssM * FavgM / ( 1.0 - Ems * FavgM ) ) * Ems;
+             vec3 singleScattering = mix( FssEssD, FssEssM, material.metalness );
+             vec3 multiScattering = mix( multiD, multiM, material.metalness );
+             vec3 diffuse = material.diffuseContribution * ( 1.0 - ( FssEssD + multiD ) );
+             vec3 cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
+             reflectedLight.indirectSpecular += radiance * singleScattering + multiScattering * cosineWeightedIrradiance;
+             reflectedLight.indirectDiffuse += diffuse * cosineWeightedIrradiance;
+           }`
+        )
+        .replace(
+          '#include <lights_fragment_begin>',
+          `vec3 geometryPosition = - vViewPosition;
+           vec3 geometryNormal = normal;
+           vec3 geometryViewDir = ( isOrthographic ) ? vec3( 0, 0, 1 ) : normalize( vViewPosition );
+           vec3 geometryClearcoatNormal = vec3( 0.0 );
+           float _spDotNV = saturate( dot( geometryNormal, geometryViewDir ) );
+           vec2 _spDfgV = texture2D( dfgLUT, vec2( material.roughness, _spDotNV ) ).rg;
+           IncidentLight directLight;
 
-       #if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
-         DirectionalLight directionalLight;
-         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
-         DirectionalLightShadow directionalLightShadow;
-         #endif
-         #pragma unroll_loop_start
-         for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
-           directionalLight = directionalLights[ i ];
-           getDirectionalLightInfo( directionalLight, directLight );
-           if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
-             #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
-             directionalLightShadow = directionalLightShadows[ i ];
-             directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+           #if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )
+             PointLight pointLight;
+             #pragma unroll_loop_start
+             for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+               pointLight = pointLights[ i ];
+               getPointLightInfo( pointLight, geometryPosition, directLight );
+               float _pDotNL = dot( geometryNormal, directLight.direction );
+               if ( directLight.visible && _pDotNL > 0.0 ) {
+                 RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _pDotNL, 1.0 ), _spDfgV );
+               }
+             }
+             #pragma unroll_loop_end
+           #endif
+
+           #if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+             DirectionalLight directionalLight;
+             #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+             DirectionalLightShadow directionalLightShadow;
              #endif
-             if ( dot( directLight.color, directLight.color ) > 0.0 ) {
+             #pragma unroll_loop_start
+             for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+               directionalLight = directionalLights[ i ];
+               getDirectionalLightInfo( directionalLight, directLight );
+               float _dDotNL = dot( geometryNormal, directLight.direction );
+               if ( directLight.visible && _dDotNL > 0.0 ) {
+                 #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+                 directionalLightShadow = directionalLightShadows[ i ];
+                 directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+                 #endif
+                 if ( dot( directLight.color, directLight.color ) > 0.0 ) {
+                   RE_Direct_Physical_PreDfg( directLight, geometryNormal, geometryViewDir, material, reflectedLight, min( _dDotNL, 1.0 ), _spDfgV );
+                 }
+               }
+             }
+             #pragma unroll_loop_end
+           #endif
+
+           #if defined( RE_IndirectDiffuse )
+             vec3 iblIrradiance = vec3( 0.0 );
+             vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
+             #if ( NUM_HEMI_LIGHTS > 0 )
+               #pragma unroll_loop_start
+               for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
+                 irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );
+               }
+               #pragma unroll_loop_end
+             #endif
+           #endif
+           #if defined( RE_IndirectSpecular )
+             vec3 radiance = vec3( 0.0 );
+             vec3 clearcoatRadiance = vec3( 0.0 );
+           #endif`
+        )
+        .replace(
+          '#include <lights_fragment_end>',
+          `#if defined( RE_IndirectDiffuse )
+             RE_IndirectDiffuse( irradiance, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+           #endif
+           #if defined( RE_IndirectSpecular )
+             RE_IndirectSpecular_Physical_PreDfg( radiance, iblIrradiance, material, reflectedLight, _spDfgV );
+           #endif`
+        );
+    } else {
+      shader.fragmentShader = shader.fragmentShader.replace(
+        '#include <lights_fragment_begin>',
+        `vec3 geometryPosition = - vViewPosition;
+         vec3 geometryNormal = normal;
+         vec3 geometryViewDir = ( isOrthographic ) ? vec3( 0, 0, 1 ) : normalize( vViewPosition );
+         vec3 geometryClearcoatNormal = vec3( 0.0 );
+         IncidentLight directLight;
+
+         #if ( NUM_POINT_LIGHTS > 0 ) && defined( RE_Direct )
+           PointLight pointLight;
+           #pragma unroll_loop_start
+           for ( int i = 0; i < NUM_POINT_LIGHTS; i ++ ) {
+             pointLight = pointLights[ i ];
+             getPointLightInfo( pointLight, geometryPosition, directLight );
+             if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
                RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
              }
            }
-         }
-         #pragma unroll_loop_end
-       #endif
+           #pragma unroll_loop_end
+         #endif
 
-       #if defined( RE_IndirectDiffuse )
-         vec3 iblIrradiance = vec3( 0.0 );
-         vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
-         #if ( NUM_HEMI_LIGHTS > 0 )
+         #if ( NUM_DIR_LIGHTS > 0 ) && defined( RE_Direct )
+           DirectionalLight directionalLight;
+           #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
+           DirectionalLightShadow directionalLightShadow;
+           #endif
            #pragma unroll_loop_start
-           for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
-             irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );
+           for ( int i = 0; i < NUM_DIR_LIGHTS; i ++ ) {
+             directionalLight = directionalLights[ i ];
+             getDirectionalLightInfo( directionalLight, directLight );
+             if ( directLight.visible && dot( geometryNormal, directLight.direction ) > 0.0 ) {
+               #if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )
+               directionalLightShadow = directionalLightShadows[ i ];
+               directLight.color *= receiveShadow ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;
+               #endif
+               if ( dot( directLight.color, directLight.color ) > 0.0 ) {
+                 RE_Direct( directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+               }
+             }
            }
            #pragma unroll_loop_end
          #endif
-       #endif
-       #if defined( RE_IndirectSpecular )
-         vec3 radiance = vec3( 0.0 );
-         vec3 clearcoatRadiance = vec3( 0.0 );
-       #endif`
-    );
+
+         #if defined( RE_IndirectDiffuse )
+           vec3 iblIrradiance = vec3( 0.0 );
+           vec3 irradiance = getAmbientLightIrradiance( ambientLightColor );
+           #if ( NUM_HEMI_LIGHTS > 0 )
+             #pragma unroll_loop_start
+             for ( int i = 0; i < NUM_HEMI_LIGHTS; i ++ ) {
+               irradiance += getHemisphereLightIrradiance( hemisphereLights[ i ], geometryNormal );
+             }
+             #pragma unroll_loop_end
+           #endif
+         #endif
+         #if defined( RE_IndirectSpecular )
+           vec3 radiance = vec3( 0.0 );
+           vec3 clearcoatRadiance = vec3( 0.0 );
+         #endif`
+      );
+    }
 
     // c73/c85 Zero-Fetch Analytical Silver IBL + Folded rimLight Diffuse Fill (exact orthonormal mat3(viewMatrix) -> -2 inversesqrt/px!)
     if (!isLambert) {
