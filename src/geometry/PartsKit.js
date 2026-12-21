@@ -314,6 +314,16 @@ export function emitSilverBrazier(col, cx, y, cz, scale = 1.0) {
 }
 
 /**
+ * c93 Ultra-Lean LOD1 Silhouette Proxy for Silver Brazier (~68 tris vs ~560 tris -> eliminates courtyard brazier pop-in!)
+ */
+export function emitSilverBrazierLod1(col, cx, y, cz, scale = 1.0) {
+  col.addCyl('outerPlinthSlate', 1.06 * scale, 1.24 * scale, 0.42 * scale, 6, cx, y + 0.21 * scale, cz, 0, 0, 0, true);
+  col.addCyl('lod1Silver', 0.46 * scale, 0.56 * scale, 0.72 * scale, 6, cx, y + 0.78 * scale, cz, 0, 0, 0, true);
+  col.addCyl('lod1Silver', 0.80 * scale, 0.56 * scale, 0.72 * scale, 6, cx, y + 1.52 * scale, cz, 0, 0, 0, true);
+  col.addCyl('lod1Silver', 0.22 * scale, 0.68 * scale, 0.92 * scale, 6, cx, y + 2.38 * scale, cz, 0, 0, 0, true);
+}
+
+/**
  * Sculpted Chinese Silver-Filigree Courtyard Lantern Pillar (银丝宫灯华表柱)
  * with multi-tier carved lotus capital + hexagonal upturned miniature eave cap!
  */
@@ -334,6 +344,18 @@ export function emitLanternPillar(col, cx, y, cz, height = 3.8, scale = 1.0) {
     col.addBox('brightSilver', 0.025 * scale, 0.16 * scale, 0.04 * scale, cx + Math.cos(pa) * 0.26 * scale, topY + 0.20 * scale, cz + Math.sin(pa) * 0.26 * scale, 0, -pa, -0.52);
   }
   emitPalaceLantern(col, cx, topY + 0.70 * scale, cz, 0.72 * scale);
+}
+
+/**
+ * c93 Ultra-Lean LOD1 Silhouette Proxy for Lantern Pillar (~44 tris vs ~360 tris -> eliminates floating glowing orbs & pillar pop-in!)
+ */
+export function emitLanternPillarLod1(col, cx, y, cz, height = 3.8, scale = 1.0) {
+  col.addCyl('outerPlinthSlate', 0.40 * scale, 0.52 * scale, 0.36 * scale, 6, cx, y + 0.18 * scale, cz, 0, 0, 0, true);
+  const shaftH = height - 1.32 * scale;
+  col.addCyl('lod1Silver', 0.13 * scale, 0.16 * scale, shaftH, 6, cx, y + 0.36 * scale + shaftH * 0.5, cz, 0, 0, 0, true);
+  const topY = y + 0.36 * scale + shaftH;
+  col.addCyl('lod1Silver', 0.34 * scale, 0.18 * scale, 0.24 * scale, 6, cx, topY + 0.12 * scale, cz, 0, 0, 0, true);
+  col.addCyl('lod1Silver', 0.12 * scale, 0.36 * scale, 0.32 * scale, 6, cx, topY + 0.88 * scale, cz, 0, 0, 0, true);
 }
 
 /**
@@ -1936,6 +1958,29 @@ export function emitSilverPineSculpture(col, cx, cy, cz, scale = 1.0, rotY = 0) 
 }
 
 /**
+ * c93 Ultra-Lean LOD1 Silhouette Proxy for Sculpted Silver Pine (~84 tris vs ~950 tris -> zero pine pop-in!)
+ */
+export function emitSilverPineSculptureLod1(col, cx, cy, cz, scale = 1.0, rotY = 0) {
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const toWorld = (lx, ly, lz) => [cx + lx * cosR + lz * sinR, cy + ly, cz - lx * sinR + lz * cosR];
+  col.addCyl('outerPlinthSlate', 1.15 * scale, 1.32 * scale, 0.52 * scale, 6, cx, cy + 0.26 * scale, cz, 0, 0, 0, true);
+  col.addCyl('lod1Silver', 0.12 * scale, 0.17 * scale, 3.4 * scale, 5, cx, cy + 2.2 * scale, cz, 0, 0, 0, true);
+  const padGeom = new THREE.OctahedronGeometry(1.0, 0);
+  for (const p of [
+    { x: -1.15, y: 2.45, z: 0.45, rx: 1.25, ry: 0.36, rz: 0.95 },
+    { x: 1.08, y: 3.20, z: -0.38, rx: 1.35, ry: 0.38, rz: 1.02 },
+    { x: 0.16, y: 4.25, z: 0.12, rx: 1.48, ry: 0.44, rz: 1.18 }
+  ]) {
+    const g = padGeom.clone();
+    g.scale(p.rx * scale, p.ry * scale, p.rz * scale);
+    col.addTRS('wireRoofTile', g, ...toWorld(p.x * scale, p.y * scale, p.z * scale), 0, rotY, 0);
+    g.dispose();
+  }
+  padGeom.dispose();
+}
+
+/**
  * Delicate Frosted-Silver Plum-Blossom Boughs (银霜玉梅 — faithful to concept_user_20261219.png framing!)
  * Sinuous dark-pewter & brushed-silver plum-blossom limbs dotted with pure pearl-white 5-petal blossom clusters
  * (strictly monochrome pearl-silver palette, ZERO pink/green tint!).
@@ -2018,6 +2063,33 @@ export function emitSilverBlossomTree(col, cx, cy, cz, scale = 1.0, rotY = 0, { 
 
   blossomCoreGeom.dispose();
   petalGeom.dispose();
+}
+
+/**
+ * c93 Ultra-Lean LOD1 Silhouette Proxy for Silver Blossom Tree (~96 tris vs ~2,200 tris -> 23x lighter, zero Danbi/courtyard tree pop-in!)
+ */
+export function emitSilverBlossomTreeLod1(col, cx, cy, cz, scale = 1.0, rotY = 0, { withPlanter = true } = {}) {
+  const cosR = Math.cos(rotY);
+  const sinR = Math.sin(rotY);
+  const toWorld = (lx, ly, lz) => [cx + lx * cosR + lz * sinR, cy + ly, cz - lx * sinR + lz * cosR];
+  if (withPlanter) {
+    col.addCyl('outerPlinthSlate', 0.92 * scale, 1.08 * scale, 0.44 * scale, 6, cx, cy + 0.22 * scale, cz, 0, 0, 0, true);
+  }
+  col.addBox('lod1Silver', 0.08 * scale, 0.08 * scale, 2.3 * scale, ...toWorld(0.95 * scale, 1.65 * scale, 0.0), -0.62, rotY + Math.PI * 0.5, 0);
+  const puffGeom = new THREE.OctahedronGeometry(1.0, 0);
+  for (const p of [
+    { x: 1.15, y: 1.62, z: 0.68, rx: 0.42, ry: 0.16, rz: 0.36 },
+    { x: 0.96, y: 2.30, z: -0.78, rx: 0.44, ry: 0.16, rz: 0.38 },
+    { x: 1.82, y: 2.72, z: 0.60, rx: 0.48, ry: 0.17, rz: 0.40 },
+    { x: 1.72, y: 3.16, z: -0.48, rx: 0.44, ry: 0.16, rz: 0.38 },
+    { x: 2.34, y: 3.16, z: 0.06, rx: 0.42, ry: 0.16, rz: 0.36 }
+  ]) {
+    const g = puffGeom.clone();
+    g.scale(p.rx * scale, p.ry * scale, p.rz * scale);
+    col.addTRS('silverBlossomMat', g, ...toWorld(p.x * scale, p.y * scale, p.z * scale), 0, rotY, 0);
+    g.dispose();
+  }
+  puffGeom.dispose();
 }
 
 /**

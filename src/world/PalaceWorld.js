@@ -8,13 +8,17 @@ import {
   emitSilverLotusSculpture,
   emitArmillarySculpture,
   emitSilverBrazier as _emitSilverBrazier,
+  emitSilverBrazierLod1 as _emitSilverBrazierLod1,
   emitLanternPillar as _emitLanternPillar,
+  emitLanternPillarLod1 as _emitLanternPillarLod1,
   emitArchedFootbridge as _emitArchedFootbridge,
   emitScreenWallFrame,
   emitMeshColumn,
   emitStraightCorridorRoof,
   emitSilverPineSculpture as _emitSilverPineSculpture,
+  emitSilverPineSculptureLod1 as _emitSilverPineSculptureLod1,
   emitSilverBlossomTree as _emitSilverBlossomTree,
+  emitSilverBlossomTreeLod1 as _emitSilverBlossomTreeLod1,
   emitOverhangingBlossomBough,
   emitFloorMedallion as _emitFloorMedallion,
   emitCelestialCloudRibbon,
@@ -392,7 +396,7 @@ function testBoxVisibleStatic(box, frustum, clipPlane) {
 }
 
 function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCulledCells) {
-  return function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false, shadowDetailDist = -1) {
+  return function updateDistrictLOD(refPos, lod0Dist = 48, frustum = null, keepShadowRadius = 0, clipPlane = null, hideTinyDetail = false, shadowDetailDist = -1, hysteresis = 0) {
     if (heroGlobalSmallGroup) heroGlobalSmallGroup.visible = !hideTinyDetail;
     for (let i = 0; i < heroDistricts.length; i++) {
       const d = heroDistricts[i];
@@ -407,13 +411,16 @@ function createDistrictLodUpdater(heroGlobalSmallGroup, heroDistricts, spatialCu
         continue;
       }
       d.macroGroup.visible = true;
-      const useLod0 = dist <= lod0Dist;
+      let useLod0;
+      if (hysteresis > 0 && !hideTinyDetail) {
+        useLod0 = d._mainLod0 ? (dist <= lod0Dist + hysteresis) : (dist <= lod0Dist);
+        d._mainLod0 = useLod0;
+      } else {
+        useLod0 = dist <= lod0Dist;
+      }
       d.lod0Group.visible = useLod0;
       if (d.lod0SmallGroup) d.lod0SmallGroup.visible = useLod0 && !hideTinyDetail;
       d.lod1Group.visible = !useLod0;
-      // c76 Hybrid Shadow Detail Restoration: in Shadow Pass (lod0Dist=-1, shadowDetailDist>=0), enables ONLY
-      // the closest district's carved balustrade lattice & ornamental props (+4-6 draws, ~70K tris) so close-up
-      // diagonal balustrade/brazier/pine shadows are 100% restored while keeping Mac Auto-Tour P95 at 33.4ms!
       if (d.detailShadowGroup) {
         d.detailShadowGroup.visible = useLod0 || (shadowDetailDist >= 0 && dist <= shadowDetailDist);
       }
@@ -2845,11 +2852,12 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     return c.compile();
   };
   const heroBatchEntries = [];
-  if (instBraziers.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBrazier(c, 0, 0, 0, 1.0)), transforms: instBraziers });
-  if (instLanterns.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitLanternPillar(c, 0, 0, 0, 3.8, 1.0)), transforms: instLanterns });
-  if (instPines.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverPineSculpture(c, 0, 0, 0, 1.0, 0)), transforms: instPines });
-  if (instBlossomsPlanter.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBlossomTree(c, 0, 0, 0, 1.0, 0, { withPlanter: true })), transforms: instBlossomsPlanter });
-  if (instBlossomsBare.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBlossomTree(c, 0, 0, 0, 1.0, 0, { withPlanter: false })), transforms: instBlossomsBare });
+  // c93 Ultra-Lean Prop LOD1 Proxies (10-23x lighter than LOD0, baked into static district LOD1 -> ZERO teleporting trees/braziers/lantern pillars!)
+  if (instBraziers.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBrazier(c, 0, 0, 0, 1.0)), lod1Map: buildPropArch((c) => _emitSilverBrazierLod1(c, 0, 0, 0, 1.0)), transforms: instBraziers });
+  if (instLanterns.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitLanternPillar(c, 0, 0, 0, 3.8, 1.0)), lod1Map: buildPropArch((c) => _emitLanternPillarLod1(c, 0, 0, 0, 3.8, 1.0)), transforms: instLanterns });
+  if (instPines.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverPineSculpture(c, 0, 0, 0, 1.0, 0)), lod1Map: buildPropArch((c) => _emitSilverPineSculptureLod1(c, 0, 0, 0, 1.0, 0)), transforms: instPines });
+  if (instBlossomsPlanter.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBlossomTree(c, 0, 0, 0, 1.0, 0, { withPlanter: true })), lod1Map: buildPropArch((c) => _emitSilverBlossomTreeLod1(c, 0, 0, 0, 1.0, 0, { withPlanter: true })), transforms: instBlossomsPlanter });
+  if (instBlossomsBare.length) heroBatchEntries.push({ compiledMap: buildPropArch((c) => _emitSilverBlossomTree(c, 0, 0, 0, 1.0, 0, { withPlanter: false })), lod1Map: buildPropArch((c) => _emitSilverBlossomTreeLod1(c, 0, 0, 0, 1.0, 0, { withPlanter: false })), transforms: instBlossomsBare });
 
   // Add Dense Mid-Ring Organic Terraced Courtyard Clusters hugging RIGHT UP to exact walkable zone edges!
   // Uses exact per-footprint clearance (isClearOfWalkableComplex) so ZERO empty mist gap band remains!
@@ -2905,7 +2913,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     (t.z <= -420 && Math.abs(t.x) >= 95);
 
   const heroLodPairs = [
-    ...heroBatchEntries.map((e) => ({ lod0: e.compiledMap, lod1: null, isShadowProp: true, transforms: e.transforms })),
+    ...heroBatchEntries.map((e) => ({ lod0: e.compiledMap, lod1: e.lod1Map || null, isShadowProp: true, transforms: e.transforms })),
     { lod0: archArcadeBayOpen, lod1: archArcadeBayOpenLod1, transforms: arcadeOpenTransforms },
     { lod0: archPaifang, lod1: archPaifangLod1, transforms: paifangTransforms },
     { lod0: archPaifangLotus, lod1: archPaifangLod1, transforms: paifangLotusTransforms },
@@ -3079,7 +3087,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
           let mk = k;
           if (mk === 'terraceStone' || mk === 'plinthSlate') mk = 'outerPlinthSlate';
           else if (mk === 'wireEaveSoffit') mk = 'wireRoofTile';
-          else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate') mk = 'lod1Silver';
+          else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate' && mk !== 'silverBlossomMat') mk = 'lod1Silver';
           if (materials[mk]) col.add(mk, g, dummy.matrix);
         }
       }

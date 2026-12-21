@@ -78,12 +78,13 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c71 默认移动端 (原生清晰度 / 6+1 动态镜 / 1536 ±64m阴影 / 0.75×CSS云海 / 半尺寸程序纹理+融合TAA+精简LOD1)',
+        label: 'c93 默认移动端 (原生清晰度 / 2xMSAA+2xAniso稳态地面镜 / 前瞻无突现LOD1 / c90原生光晕)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
-        mainLod0Dist: 26,
-        mirrorSheenLodDist: 6,
-        mirrorHeroLodDist: 4,
+        mainLod0Dist: 28,
+        mainLodLookAhead: 12,
+        mirrorSheenLodDist: 10,
+        mirrorHeroLodDist: 6,
         textureScale: 0.5,
         mirrorOptions: {
           maxPlanarSlots: 6,
@@ -91,7 +92,7 @@ const buildDefaultProfile = (isMob) =>
           sheenSize: 512,
           heroSize: 512,
           subSize: 384,
-          sheenSamples: 0,
+          sheenSamples: 2,
           heroSamples: 2,
           subSamples: 0,
           distantReflectMaxRank: 0,
@@ -108,15 +109,16 @@ const buildDefaultProfile = (isMob) =>
           cloudCssScale: 0.75,
           bloomEnabled: true
         },
-        horizonMinCamY: 26
+        horizonMinCamY: 22
       }
     : {
         id: 'default_desktop',
-        label: 'c71 默认桌面/Mac Retina (原生Retina / 10+1 动态镜 / 2048 ±76m阴影 / 0.85×CSS云海 / 融合云+AO+TAA+精简LOD1)',
+        label: 'c93 默认桌面/Mac Retina (原生Retina / 2xMSAA+2xAniso稳态地面镜 / 前瞻无突现LOD1 / c90原生光晕)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
-        mainLod0Dist: 36,
-        mirrorSheenLodDist: 8,
+        mainLod0Dist: 38,
+        mainLodLookAhead: 16,
+        mirrorSheenLodDist: 10,
         mirrorHeroLodDist: 6,
         textureScale: 1.0,
         mirrorOptions: {
@@ -125,7 +127,7 @@ const buildDefaultProfile = (isMob) =>
           sheenSize: 768,
           heroSize: 768,
           subSize: 512,
-          sheenSamples: 0,
+          sheenSamples: 2,
           heroSamples: 2,
           subSamples: 0,
           distantReflectMaxRank: 1,
@@ -142,7 +144,7 @@ const buildDefaultProfile = (isMob) =>
           cloudCssScale: 0.85,
           bloomEnabled: true
         },
-        horizonMinCamY: 28
+        horizonMinCamY: 22
       };
 
 const PERF_PROFILES = {
@@ -408,16 +410,24 @@ async function boot() {
   shadowTriggerCam.layers.set(0);
   shadowTriggerCam.updateMatrixWorld();
   shadowTriggerCam.updateProjectionMatrix();
-  const mainLod0Dist = activePerfProfile?.mainLod0Dist ?? 36;
+  const mainLod0Dist = activePerfProfile?.mainLod0Dist ?? 48;
+  const mainLodLookAhead = activePerfProfile?.mainLodLookAhead ?? 20;
   const mirrorSheenLodDist = activePerfProfile?.mirrorSheenLodDist ?? 34;
   const mirrorHeroLodDist = activePerfProfile?.mirrorHeroLodDist ?? 14;
-  // c71 Mirror-Aware Spatial District HLOD:
+  const mainLodRefPos = new THREE.Vector3();
+  const mainLodCamFwd = new THREE.Vector3();
+  const updateMainLodRef = () => {
+    camera.getWorldDirection(mainLodCamFwd);
+    mainLodRefPos.copy(camera.position).addScaledVector(mainLodCamFwd, mainLodLookAhead);
+  };
+  // c71/c93 Mirror-Aware Spatial District HLOD + Forward-Biased Ahead-of-Camera LOD Promotion + 10m Hysteresis:
   world.mirrorSystem.onBeforeMirrorRender = (planePos, group, rank, reflFrustum, mirrorPlane) => {
     const mirrorLodDist = group.isSheenGlaze ? mirrorSheenLodDist : rank === 0 ? mirrorHeroLodDist : -1;
     world.updateDistrictLOD(planePos, mirrorLodDist, reflFrustum, 0, mirrorPlane, true);
   };
   world.mirrorSystem.onAfterMirrorsRender = () => {
-    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false);
+    updateMainLodRef();
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false, -1, 10);
   };
   markStage('buildPalaceWorldMs');
 
@@ -670,10 +680,11 @@ async function boot() {
     }
 
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, 0, null, false);
+    updateMainLodRef();
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(camera.position, mainLod0Dist, mainFrustum, 0, null, false);
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
     post.composer.render();
   }
 
@@ -681,8 +692,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c92',
-    perfProfile: `c92_${activePerfProfile.id}`,
+    version: 'c93',
+    perfProfile: `c93_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

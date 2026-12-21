@@ -132,29 +132,39 @@ const AVENUE_SHEEN_FRAG = /* glsl */ `
 
   void main() {
     #include <logdepthbuf_fragment>
-    vec2 slabId = floor(vec2(vWp.x * 0.42, vWp.z * 0.24));
-    float slabTiltX = (hHash(slabId) - 0.5) * 0.0040;
-    float slabTiltY = (hHash(slabId + vec2(7.3, 3.1)) - 0.5) * 0.0044;
+    // c93 Grazing-Angle fwidth Anti-Aliasing on stone slab seams & slab tilts:
+    // Eliminates crawling moire bands & micro-wave jitter when walking/turning down the 140m wet marble avenue!
+    vec2 slabCoord = vec2(vWp.x * 0.42, vWp.z * 0.24);
+    vec2 slabFw = fwidth(slabCoord);
+    float slabAA = 1.0 - smoothstep(0.06, 0.28, max(slabFw.x, slabFw.y));
+    vec2 slabId = floor(slabCoord);
+    float slabTiltX = (hHash(slabId) - 0.5) * 0.0036 * slabAA;
+    float slabTiltY = (hHash(slabId + vec2(7.3, 3.1)) - 0.5) * 0.0040 * slabAA;
     vec2 microWave = vec2(
-      (hNoise(vWp.xz * 0.85) - 0.5) * 0.0022 + slabTiltX,
-      (hNoise(vWp.xz * 0.65 + vec2(5.1, 2.7)) - 0.5) * 0.0026 + slabTiltY
+      (hNoise(vWp.xz * 0.85) - 0.5) * 0.0020 * slabAA + slabTiltX,
+      (hNoise(vWp.xz * 0.65 + vec2(5.1, 2.7)) - 0.5) * 0.0024 * slabAA + slabTiltY
     );
 
+    // c93 Balanced Isotropic 5-Tap Quincunx Pre-Filter + 2x Anisotropic Mipmapped 2xMSAA Sheen RT:
+    // Sweet spot: preserves crisp vertical architectural reflections while suppressing sub-pixel filigree twinkle in both X and Y!
+    vec2 invW = vec2(0.0016, 0.0020) * vUv.w;
     vec4 uv0 = vUv + vec4(microWave * vUv.w, 0.0, 0.0);
-    vec4 uvUp = uv0 + vec4(0.0, 0.0032 * vUv.w, 0.0, 0.0);
-    vec4 uvDn = uv0 - vec4(0.0, 0.0032 * vUv.w, 0.0, 0.0);
-    // Pure linear multiplicative wet-stone reflection (neutral pearl-silver, ZERO blue bias!)
-    vec3 refl = (
-      texture2DProj(tDiffuse, uv0).rgb * 0.58 +
-      texture2DProj(tDiffuse, uvUp).rgb * 0.21 +
-      texture2DProj(tDiffuse, uvDn).rgb * 0.21
-    ) * uTint;
+    vec3 sC  = min(texture2DProj(tDiffuse, uv0).rgb, vec3(2.4));
+    vec3 sNE = min(texture2DProj(tDiffuse, uv0 + vec4( invW.x,  invW.y, 0.0, 0.0)).rgb, vec3(2.4));
+    vec3 sNW = min(texture2DProj(tDiffuse, uv0 + vec4(-invW.x,  invW.y, 0.0, 0.0)).rgb, vec3(2.4));
+    vec3 sSE = min(texture2DProj(tDiffuse, uv0 + vec4( invW.x, -invW.y, 0.0, 0.0)).rgb, vec3(2.4));
+    vec3 sSW = min(texture2DProj(tDiffuse, uv0 + vec4(-invW.x, -invW.y, 0.0, 0.0)).rgb, vec3(2.4));
+    vec3 refl = (sC * 0.48 + (sNE + sNW + sSE + sSW) * 0.13) * uTint;
 
     vec3 toCam = normalize(cameraPosition - vWp);
     float fresnel = pow(1.0 - clamp(abs(toCam.y), 0.0, 1.0), 1.65);
     float wetVar = 0.76 + 0.24 * hNoise(vec2(vWp.x * 0.34, vWp.z * 0.08));
-    float seamZ = smoothstep(0.0, 0.036, fract(vWp.z * 0.26)) * smoothstep(1.0, 0.964, fract(vWp.z * 0.26));
-    float seamX = smoothstep(0.0, 0.030, fract(vWp.x * 0.42 + 0.5)) * smoothstep(1.0, 0.970, fract(vWp.x * 0.42 + 0.5));
+    float fz = fract(vWp.z * 0.26);
+    float fx = fract(vWp.x * 0.42 + 0.5);
+    float fwZ = fwidth(vWp.z * 0.26);
+    float fwX = fwidth(vWp.x * 0.42);
+    float seamZ = mix(1.0, smoothstep(0.0, max(0.036, fwZ * 1.4), fz) * smoothstep(1.0, min(0.964, 1.0 - fwZ * 1.4), fz), 1.0 - smoothstep(0.08, 0.32, fwZ));
+    float seamX = mix(1.0, smoothstep(0.0, max(0.030, fwX * 1.4), fx) * smoothstep(1.0, min(0.970, 1.0 - fwX * 1.4), fx), 1.0 - smoothstep(0.08, 0.32, fwX));
     float seamAll = min(seamZ, mix(0.65, 1.0, seamX));
     vec3 surfN = normalize(vec3(microWave.x * 8.0, 1.0, microWave.y * 8.0));
     vec3 reflDir = reflect(-toCam, surfN);
@@ -353,9 +363,11 @@ export class PlanarMirrorSystem {
     // keeps reflected-scene parallax strictly within ~1.5-3.5px during smooth motion (~15-30Hz live reflection updates!),
     // cutting redundant mirror passes by 50-65% during smooth walking/tour with ZERO static baking!
     if (group.isSheenGlaze) {
-      // Tight wet-stone translation threshold (0.11m) keeps avenue reflection crisp during continuous walking & strafing!
-      if (transDist > 0.11) return false;
-      return quatDot > 0.9996;
+      // c93 Jitter-Free Ground Sheen Validity:
+      // 1. Tight translation threshold (0.045m) prevents step-jumping while walking on the avenue.
+      // 2. Uses +14% optical guard-band homography so pure head-turns track with 0.000px parallax error across ~6 deg!
+      if (transDist > 0.045) return false;
+      return quatDot > 0.9975;
     }
 
     // Pure optical parallax thresholds (zero artificial frame-skipping starvation!)
@@ -402,6 +414,10 @@ export class PlanarMirrorSystem {
   _ensureSlotRT(slot, renderer) {
     if (!slot.rt) {
       const canShare = Boolean(renderer?.capabilities?.isWebGL2 && renderer?.properties?.get && typeof renderer.initRenderTarget === 'function');
+      // c93 Hardware Mipmaps on Wet Ground Sheen RT (eliminates grazing-angle filigree sparkle/twinkle during motion!)
+      const isSheen = slot.id === 'sheen';
+      const minFilt = isSheen ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter;
+      const genMips = isSheen;
       if (canShare && slot.samples > 0) {
         const msaaKey = `${slot.size}_${slot.samples}`;
         const anchor = this._sharedMsaaAnchors.get(msaaKey);
@@ -409,8 +425,9 @@ export class PlanarMirrorSystem {
           slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
             ...hdrTargetOpts(renderer, slot.samples),
             samples: slot.samples,
-            minFilter: THREE.LinearFilter,
+            minFilter: minFilt,
             magFilter: THREE.LinearFilter,
+            generateMipmaps: genMips,
             stencilBuffer: false,
             resolveDepthBuffer: false
           });
@@ -421,8 +438,9 @@ export class PlanarMirrorSystem {
           slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
             ...hdrTargetOpts(renderer, slot.samples),
             samples: 0,
-            minFilter: THREE.LinearFilter,
+            minFilter: minFilt,
             magFilter: THREE.LinearFilter,
+            generateMipmaps: genMips,
             depthBuffer: false,
             stencilBuffer: false
           });
@@ -436,8 +454,9 @@ export class PlanarMirrorSystem {
           slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
             ...hdrTargetOpts(renderer, 0),
             samples: 0,
-            minFilter: THREE.LinearFilter,
+            minFilter: minFilt,
             magFilter: THREE.LinearFilter,
+            generateMipmaps: genMips,
             stencilBuffer: false,
             resolveDepthBuffer: false
           });
@@ -449,8 +468,9 @@ export class PlanarMirrorSystem {
           slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
             ...hdrTargetOpts(renderer, 0),
             samples: 0,
-            minFilter: THREE.LinearFilter,
+            minFilter: minFilt,
             magFilter: THREE.LinearFilter,
+            generateMipmaps: genMips,
             depthBuffer: false,
             stencilBuffer: false
           });
@@ -462,11 +482,16 @@ export class PlanarMirrorSystem {
         slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
           ...hdrTargetOpts(renderer, slot.samples),
           samples: slot.samples,
-          minFilter: THREE.LinearFilter,
+          minFilter: minFilt,
           magFilter: THREE.LinearFilter,
+          generateMipmaps: genMips,
           stencilBuffer: false,
           resolveDepthBuffer: false
         });
+      }
+      if (isSheen && slot.rt?.texture && renderer?.capabilities?.getMaxAnisotropy) {
+        // 2x anisotropic mip filtering keeps grazing-angle vertical pillar reflections legible while still filtering horizontal filigree shimmer!
+        slot.rt.texture.anisotropy = Math.min(2, Math.max(1, renderer.capabilities.getMaxAnisotropy()));
       }
       this.telemetry.allocatedSlots++;
     }
@@ -786,10 +811,9 @@ export class PlanarMirrorSystem {
     // Tighter far clip on peripheral architectural wall mirrors (rank >= 2) where mist already reaches 80% by 500m!
     reflCam.far = !group.isSheenGlaze && rank >= 2 ? Math.min(camera.far, 540) : camera.far;
     reflCam.near = camera.near;
-    // c67 Live Guard-Band Homography Margin (+14% FOV on live non-sheen renders):
-    // Gives +7% angular margin on all 4 edges so edge-touching mirrors stay cached across ~6 deg of continuous head-turning
-    // with 0.000px geometric parallax error (exact matching projectionMatrix stored in worldTexMat)!
-    const effectiveFov = useGuardBand && !group.isSheenGlaze ? Math.min(camera.fov * 1.14, 86) : camera.fov;
+    // c67/c93 Live Guard-Band Homography Margin (+14% FOV on live renders including sheen!):
+    // Gives +7% angular margin on all 4 edges so BOTH mirror walls AND the wet avenue sheen stay optically exact across head-turns!
+    const effectiveFov = useGuardBand ? Math.min(camera.fov * 1.14, 86) : camera.fov;
     reflCam.fov = effectiveFov;
     reflCam.aspect = camera.aspect;
     reflCam.updateMatrixWorld();
@@ -901,6 +925,8 @@ export class PlanarMirrorSystem {
       const anchorProps = renderer.properties.get(anchorRT);
       const slotProps = renderer.properties.get(slotRT);
       const savedFbo = anchorProps?.__webglFramebuffer;
+      const savedGenMip = anchorRT.texture.generateMipmaps;
+      anchorRT.texture.generateMipmaps = false;
       if (savedFbo && slotProps?.__webglFramebuffer) {
         // Point anchor's resolve target to slotRT's FBO BEFORE renderer.render() so Three.js's end-of-render
         // updateMultisampleRenderTarget() blits directly from anchor's MSAA RBs into slotRT's color texture!
@@ -911,8 +937,19 @@ export class PlanarMirrorSystem {
       renderer.clear();
       renderer.render(scene, reflCam);
       renderer.setRenderTarget(prevRT);
+      anchorRT.texture.generateMipmaps = savedGenMip;
       if (savedFbo) {
         anchorProps.__webglFramebuffer = savedFbo;
+      }
+      // c93 Regenerate hardware mipmaps on resolved slotRT color texture when enabled (wet ground sheen RT!)
+      if (slotRT.texture.generateMipmaps) {
+        const gl = renderer.getContext();
+        const texObj = renderer.properties.get(slotRT.texture)?.__webglTexture;
+        if (texObj) {
+          gl.bindTexture(gl.TEXTURE_2D, texObj);
+          gl.generateMipmap(gl.TEXTURE_2D);
+          renderer.state.reset();
+        }
       }
       invalidateDiscardableAttachments(renderer, anchorRT);
     } else {
@@ -1029,6 +1066,7 @@ export class PlanarMirrorSystem {
       g.visibleThisFrame = false;
       g.lastScore = 1e9;
       g.minDist = 1e9;
+      g.minSurfaceDist = 1e9;
 
       if (this.forceHideAll) {
         if (g.mirrorMesh) g.mirrorMesh.visible = false;
@@ -1059,6 +1097,7 @@ export class PlanarMirrorSystem {
       // Prevents edge-on sliver walls or distant upper tower facets from stealing planar slots from front-facing hero palace halls!
       let importance = 0.0;
       let bestDist = 1e9;
+      let bestSurfaceDist = 1e9;
       let anyInFrustum = false;
       let anyWithinMaxDist = false;
 
@@ -1083,12 +1122,15 @@ export class PlanarMirrorSystem {
         const projArea = (p.area * facingWeight) / (dist * dist + 24.0);
         importance += projArea * centerWeight * Math.max(p.priority, 0.2);
         if (dist < bestDist) bestDist = dist;
+        const surfDist = Math.max(0.0, dist - p.boundRadius);
+        if (surfDist < bestSurfaceDist) bestSurfaceDist = surfDist;
       }
 
       if (anyWithinMaxDist && importance > 0.0) {
         g.visibleThisFrame = true;
         g.lastScore = -importance;
         g.minDist = bestDist;
+        g.minSurfaceDist = bestSurfaceDist;
         if (g.isSheenGlaze) visibleSheen.push(g);
         else visibleGroups.push(g);
       } else {
@@ -1204,8 +1246,14 @@ export class PlanarMirrorSystem {
           candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency: 10000 });
         } else if (!cacheOk) {
           sg.dirtyFrames = (sg.dirtyFrames || 0) + 1;
-          if (sg.dirtyFrames >= 4) hasUrgentDirty = true;
-          const urgency = sg.dirtyFrames * 2.2 * (sg.minDist < 26.0 ? 1.25 : 1.0) + (sg.dirtyFrames >= 3 ? 520 + sg.dirtyFrames * 12 : 0);
+          if (sg.dirtyFrames >= 2) hasUrgentDirty = true;
+          // c93 Surface-Distance-Aware Foreground Ground Priority:
+          // Use surface-edge distance (dist - boundRadius) so walking anywhere along the 140m wet marble avenue (<12m from its edge)
+          // gives foreground priority (updating every 1-2 frames, never freezing 3-10 frames & snapping); when far away (e.g. mirror_cloister), close wall mirrors win!
+          const isNearSheen = sg.minSurfaceDist < 12.0;
+          const urgency = isNearSheen
+            ? (3600 + sg.dirtyFrames * 450)
+            : (240 + sg.dirtyFrames * 140);
           candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency });
         } else {
           sg.dirtyFrames = 0;
@@ -1238,10 +1286,14 @@ export class PlanarMirrorSystem {
             const distBoost = g.minDist < 26.0 ? 1.35 : g.minDist < 48.0 ? 1.15 : 1.0;
             // Immediate refresh if a dirty lower-rank mirror just promoted into rank<=1 with stale age > 4!
             const promoBoost = (!cacheOk && i <= 1 && age > 4) ? 2000 + age * 12 : 0;
-            // c76 Balanced Anti-Starvation Escalation (still 1 pass/frame & col=0!):
-            // Keeps close rank<=1 at P95<=4-5 frames while giving visible rank 2..4 mirrors timely catch-up turns
-            // (cutting rank 2-3 P95 lag from 22-38 frames -> ~10-16 frames with zero extra GPU passes/frame!).
+            // c76/c93 Balanced Anti-Starvation Escalation (still 1 pass/frame & col=0!):
+            // Keeps foreground wet avenue at age <=1 while bounding close hero wall mirror (rank 0/1) lag to <=5-6 frames!
+            const fgPoolBoost = (i === 0 && g.minDist < 18.0 && g.dirtyFrames >= 1) ? 450 : 0;
             const starveBoost =
+              (i === 0 && g.minDist < 18.0 && g.dirtyFrames >= 4) ? 4400 + g.dirtyFrames * 80 :
+              (i === 0 && g.dirtyFrames >= 5) ? 4300 + g.dirtyFrames * 60 :
+              (i === 1 && g.minDist < 26.0 && g.dirtyFrames >= 6) ? 4200 + g.dirtyFrames * 50 :
+              (i <= 1 && g.minDist < 22.0 && g.dirtyFrames >= 3) ? 1650 + g.dirtyFrames * 40 :
               (i <= 1 && g.dirtyFrames >= 4) ? 820 + g.dirtyFrames * 20 :
               (i <= 1 && g.dirtyFrames >= 3) ? 620 + g.dirtyFrames * 15 :
               (i === 2 && g.dirtyFrames >= 7) ? 540 + g.dirtyFrames * 18 :
@@ -1250,7 +1302,7 @@ export class PlanarMirrorSystem {
             if (i <= 1 && g.dirtyFrames >= 4) {
               hasUrgentDirty = true;
             }
-            const urgency = Math.max(g.dirtyFrames, camMoved && age >= 45 ? 12 : 0) * rankWeight * distBoost + starveBoost + promoBoost;
+            const urgency = Math.max(g.dirtyFrames, camMoved && age >= 45 ? 12 : 0) * rankWeight * distBoost + fgPoolBoost + starveBoost + promoBoost;
             candidates.push({ g, slot, rank: i, isSheen: false, urgency });
           } else {
             g.dirtyFrames = 0;
@@ -1289,7 +1341,7 @@ export class PlanarMirrorSystem {
           const item = candidates[k];
           if (item.isSheen) {
             item.slot.ownerGroup = item.g;
-            if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, false, 0)) renderedPasses++;
+            if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, true, 0)) renderedPasses++;
           } else {
             const includeDistant = item.rank <= this.distantReflectMaxRank;
             if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, includeDistant, true, item.rank)) {

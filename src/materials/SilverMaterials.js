@@ -180,9 +180,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85-c92 Shader Consolidation + Zero-Diff Mirror/NormalScale TBN Skip + Single-Fetch dfgLUT + Scalar Dielectric Multiscatter:
+  // c79/c83/c85-c93 Shader Consolidation + Grazing-Angle Anti-Aliased Courtyard Stone Seams & BlockVar:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v37-mirrortbn-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v38-stoneaa-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -473,10 +473,13 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              float floorShade = 1.0;
              if (_spIsFloor > 0.02) {
                float midPat = spFbm(vSilverWorldPos.xz * 0.16 + vec2(vSilverWorldPos.y * 0.11));
-               vec2 slabUv = fract(vSilverWorldPos.xz * 0.52);
+               vec2 slabPos = vSilverWorldPos.xz * 0.52;
+               vec2 slabFw = fwidth(slabPos);
+               float slabAA = 1.0 - smoothstep(0.08, 0.36, max(slabFw.x, slabFw.y));
+               vec2 slabUv = fract(slabPos);
                float seamDist = min(min(slabUv.x, 1.0 - slabUv.x), min(slabUv.y, 1.0 - slabUv.y));
-               float slabSeam = mix(0.85, 1.0, smoothstep(0.008, 0.026, seamDist));
-               float blockVar = mix(0.935, 1.065, spHash(floor(vSilverWorldPos.xz * 0.52)));
+               float slabSeam = mix(1.0, mix(0.85, 1.0, smoothstep(0.008, 0.026, seamDist)), slabAA);
+               float blockVar = mix(1.0, mix(0.935, 1.065, spHash(floor(slabPos))), slabAA);
                float patina = mix(0.85, 1.07, _spMacro * 0.65 + midPat * 0.35) * blockVar * slabSeam;
                float puddle = smoothstep(0.50, 0.78, _spMacro);
                floorShade = patina * mix(1.0, 0.80, puddle);
