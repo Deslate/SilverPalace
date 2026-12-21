@@ -191,7 +191,7 @@ export class ExplorerController {
     this.joyKnobEl = joyKnobEl;
     this.onFirstTouchAction = onFirstTouchAction;
 
-    this.eyeHeight = 2.60; // c95 Low-altitude hover/skim altitude above terraces, stairs & bridges (clears all archways/beams & avoids ground stomping!)
+    this.eyeHeight = 2.45; // c96 Low-altitude hover/skim altitude above terraces, stairs & bridges (richer floor-reflection optic flow while clearing all archways/beams!)
     this.flyMode = false;
     this.tourActive = false;
     this.tourProgress = 0; // 0..1
@@ -225,54 +225,77 @@ export class ExplorerController {
     this.lastEdgeBlocked = false;
     this.lastObstaclePushed = 0;
 
-    // c95 Tunable Low-Altitude Hover-Skim, Shift "Fish in Current" Glide, Dynamic FOV & Strafe Auto-Turn Config
-    // Pure airy low-altitude floating/skimming (NO ground footstep bounce!)
+    // c96 Coupled Buoyant Low-Altitude Flight Physics, Shift "Fish in Current" Glide, Dynamic FOV & Strict Lateral-Only Roll
+    // Pure airy low-altitude floating/skimming (NO ground footstep bounce, ZERO periodic roll on straight flight!)
     this.motionConfig = {
       cruiseSpeed: 10.5,             // m/s serene low-altitude skim speed
-      sprintSpeedMult: 2.2,          // 23.1 m/s Shift airy current glide speed
+      sprintSpeedMult: 2.25,         // 23.6 m/s Shift airy current glide speed
       freeFlySpeed: 24.0,            // m/s unrestricted 3D flight speed
       freeFlySprintMult: 3.0,
-      moveInRate: 7.0,
-      moveOutRate: 5.8,
-      sprintInRate: 3.2,
-      sprintOutRate: 2.5,
-      heightFollowRate: 6.5,         // smooth buoyant altitude following over stairs/bridges (not rigid ground-lock!)
-      offsetSettleRate: 6.5,         // smooth neutral return to 0 on stop
-      // Normal low-altitude airy hover-skim (slow weightless wave, ZERO footstep stomp)
-      cruiseWaveFreqHz: 0.42,        // ~2.38 s calm buoyant float wave
-      cruiseDriftFreqHz: 0.29,       // ~3.45 s subtle lateral air drift
-      cruiseLiftY: 0.055,            // +5.5 cm gentle lift on cruise motion
-      cruiseWaveY: 0.055,            // ±5.5 cm soft vertical float
-      cruiseSwayX: 0.022,            // ±2.2 cm soft lateral sway
-      cruisePitchRad: 0.0052,        // ±0.30 deg gentle nose float
-      cruiseRollRad: 0.0065,         // ±0.37 deg gentle wing/body roll
-      // Shift-held buoyant "fish riding an ocean current" glide (more expansive, fluid swell)
-      glideWaveFreqHz: 0.54,         // ~1.85 s ocean-current swell
-      glideDriftFreqHz: 0.36,        // ~2.78 s lateral current drift
-      glideLiftY: 0.165,             // +16.5 cm buoyant lift-off when accelerating
-      glideWaveY: 0.115,             // ±11.5 cm graceful vertical undulation
-      glideSwayX: 0.040,             // ±4.0 cm fluid lateral current sweep (safely inside 0.58m collider)
+      // Asymmetric physical velocity dynamics (smooth thrust & direction carve, crisp non-drifting aerodynamic stop!)
+      accelRate: 6.8,                // 1/s smooth launch acceleration from standstill
+      sprintAccelRate: 4.4,          // 1/s smooth Shift surge acceleration (coupled with FOV!)
+      turnVelRateCruise: 8.5,        // 1/s fluid velocity-vector carving on direction changes
+      turnVelRateSprint: 5.8,        // 1/s graceful ocean-current turning arc in Shift glide
+      stopBrakeRate: 30.0,           // 1/s crisp aerodynamic check-brake on full input release (NO prolonged drift!)
+      // Second-order buoyant altitude spring (smoothly crests stairs & arched bridges without rigid elevator feel!)
+      altSpringK: 38.0,
+      altSpringC: 11.8,              // damping ratio ~0.96 (buoyant, zero oscillation nausea)
+      // Smooth blend & settle rates
+      moveInRate: 6.5,
+      moveOutRate: 6.0,
+      sprintInRate: 3.4,
+      sprintOutRate: 2.8,
+      offsetSettleRate: 7.0,
+      // Real 3D spatial dual-harmonic current undulation (position X/Y offset, ZERO periodic roll!)
+      cruiseWaveFreqY1: 0.52,        // Hz primary vertical buoyant float (~1.92s cycle)
+      cruiseWaveFreqY2: 0.84,        // Hz incommensurate harmonic (organic, non-metronomic)
+      cruiseWaveFreqX1: 0.43,        // Hz primary lateral current weave (~2.33s left-right cycle)
+      cruiseWaveFreqX2: 0.69,        // Hz secondary lateral harmonic
+      cruiseLiftY: 0.065,            // +6.5 cm gentle cruise lift
+      cruiseWaveY: 0.095,            // ±9.5 cm smooth vertical spatial float
+      cruiseWaveX: 0.135,            // ±13.5 cm real horizontal left-right spatial drift
+      cruisePitchRad: 0.0055,        // ±0.32 deg gentle wave-slope pitch
+      // Shift-held buoyant "fish riding an ocean current" glide (expansive 3D spatial swell)
+      glideWaveFreqY1: 0.62,         // Hz ocean-current vertical swell (~1.61s cycle)
+      glideWaveFreqY2: 1.00,
+      glideWaveFreqX1: 0.52,         // Hz fluid lateral current sweep (~1.92s left-right cycle)
+      glideWaveFreqX2: 0.84,
+      glideLiftY: 0.165,             // +16.5 cm buoyant planing lift
+      glideWaveY: 0.165,             // ±16.5 cm graceful vertical spatial swell
+      glideWaveX: 0.22,              // ±22 cm fluid lateral spatial current weave (collision-probed!)
       glidePitchRad: 0.0135,         // ±0.77 deg smooth pitch riding current slope
-      glideRollRad: 0.0165,          // ±0.95 deg graceful current roll
-      // Smooth acceleration FOV boost & recovery
-      sprintFovBoostDeg: 6.5,        // Desktop: 48.0 -> 54.5 deg
-      sprintFovMaxDesktop: 56.0,
+      // Longitudinal thrust / brake body inertia
+      accelPitchGain: 0.00045,       // subtle inertial pitch on surge/braking
+      accelSquatGain: 0.0022,        // brief buoyant compression on initial Shift thrust
+      // Smooth acceleration FOV boost & recovery (coupled to actual speed & surge)
+      sprintFovBoostDeg: 7.5,        // Desktop: 48.0 -> 55.5 deg
+      sprintFovMaxDesktop: 57.0,
       sprintFovMaxPortrait: 79.0,
-      fovInRate: 3.2,
-      fovOutRate: 2.4,
-      // Gentle strafe-assisted auto-turn (yields immediately to mouse/touch look!)
-      strafeTurnCruiseRadPerSec: 0.42, // ~24.1 deg/s at full A/D or full joystick X
-      strafeTurnSprintRadPerSec: 0.60, // ~34.4 deg/s in Shift glide
+      fovInRate: 3.4,
+      fovOutRate: 2.8,
+      // Gentle strafe-assisted auto-turn & STRICT lateral-input-only roll (ArrowLeft/Right, A/D, joystick X)
+      strafeTurnCruiseRadPerSec: 0.42, // ~24.1 deg/s
+      strafeTurnSprintRadPerSec: 0.62, // ~35.5 deg/s
       strafeTurnAccelRate: 5.5,
-      strafeTurnStopRate: 8.5,
-      strafeBankCruiseRad: 0.008,      // ±0.46 deg subtle lean into turn
-      strafeBankSprintRad: 0.018,      // ±1.03 deg fluid current bank into turn
+      strafeTurnStopRate: 10.5,
+      strafeRollCruiseRad: 0.026,      // ±1.49 deg smooth lateral lean ONLY on lateral movement input
+      strafeRollSprintRad: 0.042,      // ±2.41 deg fluid lateral bank ONLY on lateral movement input in Shift
+      rollInRate: 6.5,
+      rollOutRate: 7.5,
       manualLookSuppressSec: 0.35
     };
 
-    // Separated visual camera offsets (NEVER pollute physical collision/altitude position or user yaw/pitch!)
+    // Physical velocity & separated visual camera offsets (NEVER pollute collision/ground height or user yaw/pitch!)
     this.baseFov = camera.fov || 48;
     this._fovBoost = 0;
+    this._velX = 0;
+    this._velY = 0;
+    this._velZ = 0;
+    this._altVelY = 0;
+    this._prevPhysSpeed = 0;
+    this._accelSmooth = 0;
+    this._sprintInputBlend = 0;
     this._appliedPosOffset = new THREE.Vector3();
     this._appliedPitchOffset = 0;
     this._appliedRollOffset = 0;
@@ -282,14 +305,19 @@ export class ExplorerController {
     this._visRoll = 0;
     this._moveBlend = 0;
     this._sprintBlend = 0;
-    this._cruisePhase = 0;
-    this._cruiseDriftPhase = 0;
-    this._glidePhase = 0;
-    this._glideDriftPhase = 0;
+    this._cruisePhaseY1 = 0;
+    this._cruisePhaseY2 = 0.4;
+    this._cruisePhaseX1 = 0;
+    this._cruisePhaseX2 = 0.35;
+    this._glidePhaseY1 = 0;
+    this._glidePhaseY2 = 0.45;
+    this._glidePhaseX1 = 0;
+    this._glidePhaseX2 = 0.45;
     this._strafeTurnVel = 0;
     this._manualLookTimer = 0;
     this._lastPhysSpeed = 0;
     this._lastFloorY = null;
+    this._tmpProbe = new THREE.Vector3();
 
     // Smooth camera jump transition
     this.transition = null;
@@ -429,6 +457,13 @@ export class ExplorerController {
 
   _resetMotionFeel(resetFov = true) {
     this._stripVisualOffset();
+    this._velX = 0;
+    this._velY = 0;
+    this._velZ = 0;
+    this._altVelY = 0;
+    this._prevPhysSpeed = 0;
+    this._accelSmooth = 0;
+    this._sprintInputBlend = 0;
     this._appliedPitchOffset = 0;
     this._appliedRollOffset = 0;
     this._visY = 0;
@@ -881,11 +916,12 @@ export class ExplorerController {
     }
 
     const sprint = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight');
-    const baseSpeed = this.flyMode ? cfg.freeFlySpeed : cfg.cruiseSpeed;
-    const speed = baseSpeed * (sprint ? (this.flyMode ? cfg.freeFlySprintMult : cfg.sprintSpeedMult) : 1.0);
 
-    let moveF = this.joyY;
-    let moveR = this.joyX;
+    // Unified movement input: Keyboard WASD + Arrow keys + Mobile analog joystick (gentle quadratic curve on joystick!)
+    const joyMag = Math.hypot(this.joyX, this.joyY);
+    const joyCurved = joyMag > 1e-4 ? (0.55 + 0.45 * Math.min(1.0, joyMag)) : 0;
+    let moveF = this.joyY * joyCurved;
+    let moveR = this.joyX * joyCurved;
     let moveY = 0;
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
@@ -900,18 +936,26 @@ export class ExplorerController {
       moveF /= horizLen;
       moveR /= horizLen;
     }
+    const clampedHoriz = Math.min(1.0, horizLen);
+    const hasLateralInput = Math.abs(moveR) > 0.04;
+    const hasAnyMoveInput = clampedHoriz > 0.02 || Math.abs(moveY) > 0.02;
 
     if (moveY !== 0 && !this.flyMode) {
       this.setFlyMode(true);
     }
 
-    // c95 Gentle Strafe-Assisted Auto-Turn (works seamlessly in BOTH low-altitude hover & free 3D flight!):
-    // Sustained left/right movement smoothly eases yaw in that direction; releasing A/D or centering joystick
-    // decays auto-turn cleanly to 0; active mouse/pointer-lock/touch look ALWAYS takes immediate priority!
+    // Smooth sprint thrust blend (eliminates instant 1-frame 10.5->23.6 m/s brick-wall velocity jump!)
+    const targetSprintInput = sprint && hasAnyMoveInput ? 1.0 : 0.0;
+    const spInRate = targetSprintInput > this._sprintInputBlend ? cfg.sprintInRate : cfg.sprintOutRate;
+    this._sprintInputBlend += (targetSprintInput - this._sprintInputBlend) * (1.0 - Math.exp(-spInRate * clampedDt));
+    if (this._sprintInputBlend < 1e-4 && targetSprintInput === 0) this._sprintInputBlend = 0;
+
+    // c96 Gentle Strafe-Assisted Auto-Turn (ArrowLeft/ArrowRight, A/D, Mobile Joystick X treated identically!):
+    // Sustained lateral input smoothly turns yaw in that direction; releasing stops cleanly; active mouse/touch look wins!
     const userActivelyLooking = this._manualLookTimer > 0 || this.isMouseDragging || this.lookTouchId !== null;
     let targetTurnVel = 0;
-    if (!userActivelyLooking && Math.abs(moveR) > 0.04) {
-      const turnRate = THREE.MathUtils.lerp(cfg.strafeTurnCruiseRadPerSec, cfg.strafeTurnSprintRadPerSec, this._sprintBlend);
+    if (!userActivelyLooking && hasLateralInput) {
+      const turnRate = THREE.MathUtils.lerp(cfg.strafeTurnCruiseRadPerSec, cfg.strafeTurnSprintRadPerSec, this._sprintInputBlend);
       targetTurnVel = -moveR * turnRate; // moveR > 0 (right) -> turn right (-yaw); moveR < 0 (left) -> turn left (+yaw)
     }
     const turnBlendRate = Math.abs(targetTurnVel) > Math.abs(this._strafeTurnVel) ? cfg.strafeTurnAccelRate : cfg.strafeTurnStopRate;
@@ -922,29 +966,74 @@ export class ExplorerController {
       this.yaw += this._strafeTurnVel * clampedDt;
     }
 
+    // c96 Asymmetric Physical Velocity Kinematics:
+    // - Smooth thrust acceleration & fluid direction-change carving while input is held
+    // - Crisp aerodynamic check-braking on full input release (NO prolonged drifting!)
+    this._tmpFwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    this._tmpRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
+
+    const baseSpeed = this.flyMode ? cfg.freeFlySpeed : cfg.cruiseSpeed;
+    const sprintMult = this.flyMode ? cfg.freeFlySprintMult : cfg.sprintSpeedMult;
+    const effSpeed = baseSpeed * THREE.MathUtils.lerp(1.0, sprintMult, this._sprintInputBlend);
+
+    let targetVx = 0;
+    let targetVy = 0;
+    let targetVz = 0;
+    if (hasAnyMoveInput) {
+      if (this.flyMode) {
+        const lookDir = this._tmpLook.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        targetVx = (lookDir.x * moveF + this._tmpRight.x * moveR) * effSpeed;
+        targetVy = (lookDir.y * moveF + moveY) * effSpeed;
+        targetVz = (lookDir.z * moveF + this._tmpRight.z * moveR) * effSpeed;
+      } else {
+        targetVx = (this._tmpFwd.x * moveF + this._tmpRight.x * moveR) * effSpeed;
+        targetVz = (this._tmpFwd.z * moveF + this._tmpRight.z * moveR) * effSpeed;
+      }
+    }
+
+    if (hasAnyMoveInput) {
+      const curSpd = Math.hypot(this._velX, this._velZ);
+      const tgtSpd = Math.hypot(targetVx, targetVz);
+      const isSurging = tgtSpd > curSpd + 0.5;
+      const rate = isSurging
+        ? THREE.MathUtils.lerp(cfg.accelRate, cfg.sprintAccelRate, this._sprintInputBlend)
+        : THREE.MathUtils.lerp(cfg.turnVelRateCruise, cfg.turnVelRateSprint, this._sprintInputBlend);
+      const vAlpha = 1.0 - Math.exp(-rate * clampedDt);
+      this._velX += (targetVx - this._velX) * vAlpha;
+      this._velY += (targetVy - this._velY) * vAlpha;
+      this._velZ += (targetVz - this._velZ) * vAlpha;
+    } else {
+      // Crisp aerodynamic stop when all movement inputs are released (ZERO prolonged drift!)
+      const bAlpha = 1.0 - Math.exp(-cfg.stopBrakeRate * clampedDt);
+      this._velX *= 1.0 - bAlpha;
+      this._velY *= 1.0 - bAlpha;
+      this._velZ *= 1.0 - bAlpha;
+      if (Math.hypot(this._velX, this._velZ) < 0.18) {
+        this._velX = 0;
+        this._velZ = 0;
+      }
+      if (Math.abs(this._velY) < 0.12) this._velY = 0;
+    }
+
     this.lastEdgeBlocked = false;
     this.lastObstaclePushed = 0;
     const preMoveX = this.camera.position.x;
     const preMoveY = this.camera.position.y;
     const preMoveZ = this.camera.position.z;
 
-    if (Math.abs(moveF) > 1e-3 || Math.abs(moveR) > 1e-3 || moveY !== 0) {
-      this._tmpFwd.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
-      this._tmpRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).normalize();
-
-      const step = speed * clampedDt;
+    if (this._velX !== 0 || this._velY !== 0 || this._velZ !== 0) {
+      const dx = this._velX * clampedDt;
+      const dy = this._velY * clampedDt;
+      const dz = this._velZ * clampedDt;
       if (this.flyMode) {
-        const lookDir = this._tmpLook.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
-        this.camera.position.addScaledVector(lookDir, moveF * step);
-        this.camera.position.addScaledVector(this._tmpRight, moveR * step);
-        this.camera.position.y += moveY * step;
+        this.camera.position.x += dx;
+        this.camera.position.y += dy;
+        this.camera.position.z += dz;
       } else {
-        // Low-altitude buoyant hover-skim corridor & terrace safety (prevents dropping into chasms while skimming effortlessly!)
+        // Low-altitude buoyant hover-skim corridor & terrace safety (prevents dropping into chasms!)
         const footY = this.camera.position.y - this.eyeHeight;
         const curX = this.camera.position.x;
         const curZ = this.camera.position.z;
-        const dx = (this._tmpFwd.x * moveF + this._tmpRight.x * moveR) * step;
-        const dz = (this._tmpFwd.z * moveF + this._tmpRight.z * moveR) * step;
         const nextX = curX + dx;
         const nextZ = curZ + dz;
         const maxUp = 2.6;
@@ -954,11 +1043,15 @@ export class ExplorerController {
           this.camera.position.z = nextZ;
         } else if (this.walk.sampleFloorY(nextX, curZ, footY, maxUp, maxDown) !== null) {
           this.camera.position.x = nextX;
+          this._velZ = 0;
           this.lastEdgeBlocked = true;
         } else if (this.walk.sampleFloorY(curX, nextZ, footY, maxUp, maxDown) !== null) {
           this.camera.position.z = nextZ;
+          this._velX = 0;
           this.lastEdgeBlocked = true;
         } else {
+          this._velX = 0;
+          this._velZ = 0;
           this.lastEdgeBlocked = true;
         }
       }
@@ -969,27 +1062,51 @@ export class ExplorerController {
       this.camera.position.y = THREE.MathUtils.clamp(this.camera.position.y, 2.0, 240);
     }
 
-    // Solid column/mirror collision & low-altitude hover clearance in BOTH low-altitude hover & low free-flight!
+    // Solid column/mirror collision & second-order buoyant terrain-following spring!
     let currentFloorY = null;
     if (!this.flyMode) {
       const footY = this.camera.position.y - this.eyeHeight;
       const preX = this.camera.position.x;
       const preZ = this.camera.position.z;
       this.walk.resolveObstacles(this.camera.position, footY, 0.58);
-      this.lastObstaclePushed = Math.hypot(this.camera.position.x - preX, this.camera.position.z - preZ);
+      const pushX = this.camera.position.x - preX;
+      const pushZ = this.camera.position.z - preZ;
+      this.lastObstaclePushed = Math.hypot(pushX, pushZ);
+      if (this.lastObstaclePushed > 1e-4) {
+        // Cancel inward velocity component into solid obstacle so body slides cleanly without phantom momentum!
+        const nx = pushX / this.lastObstaclePushed;
+        const nz = pushZ / this.lastObstaclePushed;
+        const vn = this._velX * nx + this._velZ * nz;
+        if (vn < 0) {
+          this._velX -= vn * nx;
+          this._velZ -= vn * nz;
+        }
+      }
       let floorY = this.walk.sampleFloorY(this.camera.position.x, this.camera.position.z, footY, 2.6, 2.2);
       if (floorY === null) {
-        // Obstacle push grazed a terrace edge -> revert to last safe hover XZ!
         this.camera.position.x = this.lastSafePos.x;
         this.camera.position.z = this.lastSafePos.z;
+        this._velX = 0;
+        this._velZ = 0;
         floorY = this.walk.sampleFloorY(this.camera.position.x, this.camera.position.z, footY, 2.8, 3.4);
       }
       if (floorY !== null) {
         currentFloorY = floorY;
         const targetY = floorY + this.eyeHeight;
-        // Buoyant terrain-following glide (smoothly crests stairs/bridges without rigid ground stomping!)
-        const heightAlpha = 1.0 - Math.exp(-cfg.heightFollowRate * clampedDt);
-        this.camera.position.y += (targetY - this.camera.position.y) * heightAlpha;
+        // Second-order damped buoyancy spring (crested stairs & arched bridges feel weightless, never rigid elevator!)
+        const disp = targetY - this.camera.position.y;
+        const springAcc = disp * cfg.altSpringK - this._altVelY * cfg.altSpringC;
+        this._altVelY += springAcc * clampedDt;
+        this._altVelY = THREE.MathUtils.clamp(this._altVelY, -14.0, 14.0);
+        this.camera.position.y += this._altVelY * clampedDt;
+        if (this.camera.position.y < floorY + 1.65) {
+          this.camera.position.y = floorY + 1.65;
+          if (this._altVelY < 0) this._altVelY = 0;
+        }
+        if (Math.abs(disp) < 1e-4 && Math.abs(this._altVelY) < 1e-3) {
+          this.camera.position.y = targetY;
+          this._altVelY = 0;
+        }
         this.lastSafePos.copy(this.camera.position);
       }
     } else {
@@ -1003,23 +1120,28 @@ export class ExplorerController {
         currentFloorY = belowFloor;
         if (this.camera.position.y < belowFloor + 1.65) {
           this.camera.position.y = belowFloor + 1.65;
+          if (this._velY < 0) this._velY = 0;
         }
       }
     }
     this._lastFloorY = currentFloorY;
 
-    // c95 Framerate-Independent Low-Altitude Airy Hover-Skim + Shift "Fish in Current" Glide + Dynamic FOV:
-    // Driven by ACTUAL post-collision physical velocity so pressing against a wall/ledge never bobs or boosts FOV!
+    // c96 Real 3D Spatial Buoyancy + Dual-Harmonic Ocean Current + Thrust/Brake Inertia + Strict Lateral-Only Roll:
+    // Driven by ACTUAL post-collision physical speed!
     const actualDist = this.flyMode
       ? Math.hypot(this.camera.position.x - preMoveX, this.camera.position.y - preMoveY, this.camera.position.z - preMoveZ)
       : Math.hypot(this.camera.position.x - preMoveX, this.camera.position.z - preMoveZ);
     const actualSpeed = actualDist / clampedDt;
+    const rawLongAccel = THREE.MathUtils.clamp((actualSpeed - this._prevPhysSpeed) / clampedDt, -35.0, 35.0);
+    this._accelSmooth += (rawLongAccel - this._accelSmooth) * (1.0 - Math.exp(-9.0 * clampedDt));
+    if (Math.abs(this._accelSmooth) < 0.05 && actualSpeed < 0.05) this._accelSmooth = 0;
+    this._prevPhysSpeed = actualSpeed;
     this._lastPhysSpeed = actualSpeed;
 
     const refSpeed = this.flyMode ? cfg.freeFlySpeed : cfg.cruiseSpeed;
-    const targetMoveBlend = THREE.MathUtils.clamp(actualSpeed / Math.max(refSpeed * 0.75, 1.0), 0.0, 1.0);
-    const wantSprint = sprint && actualSpeed > 1.5;
-    const targetSprintBlend = wantSprint ? 1.0 : 0.0;
+    const targetMoveBlend = THREE.MathUtils.clamp(actualSpeed / Math.max(refSpeed * 0.72, 1.0), 0.0, 1.0);
+    const speedSurge = THREE.MathUtils.clamp((actualSpeed - refSpeed * 1.05) / Math.max(refSpeed * (sprintMult - 1.05), 1.0), 0.0, 1.0);
+    const targetSprintBlend = sprint && actualSpeed > 1.5 ? Math.max(this._sprintInputBlend * 0.65, speedSurge) : speedSurge * 0.5;
 
     const moveRate = targetMoveBlend > this._moveBlend ? cfg.moveInRate : cfg.moveOutRate;
     this._moveBlend += (targetMoveBlend - this._moveBlend) * (1.0 - Math.exp(-moveRate * clampedDt));
@@ -1032,70 +1154,91 @@ export class ExplorerController {
     let targetVisY = 0;
     let targetVisX = 0;
     let targetVisPitch = 0;
-    let targetVisRoll = 0;
 
     if (this._moveBlend > 0.002) {
-      // Smooth continuous low-frequency phases (NO footstep double-frequency stomp!)
-      this._cruisePhase = (this._cruisePhase + clampedDt * Math.PI * 2 * cfg.cruiseWaveFreqHz) % (Math.PI * 2);
-      this._cruiseDriftPhase = (this._cruiseDriftPhase + clampedDt * Math.PI * 2 * cfg.cruiseDriftFreqHz) % (Math.PI * 2);
+      // Advance incommensurate dual-harmonic phases (organic current motion, NEVER periodic metronome!)
+      const twoPiDt = clampedDt * Math.PI * 2;
+      this._cruisePhaseY1 = (this._cruisePhaseY1 + twoPiDt * cfg.cruiseWaveFreqY1) % (Math.PI * 2);
+      this._cruisePhaseY2 = (this._cruisePhaseY2 + twoPiDt * cfg.cruiseWaveFreqY2) % (Math.PI * 2);
+      this._cruisePhaseX1 = (this._cruisePhaseX1 + twoPiDt * cfg.cruiseWaveFreqX1) % (Math.PI * 2);
+      this._cruisePhaseX2 = (this._cruisePhaseX2 + twoPiDt * cfg.cruiseWaveFreqX2) % (Math.PI * 2);
       if (this._sprintBlend > 0.002) {
-        this._glidePhase = (this._glidePhase + clampedDt * Math.PI * 2 * cfg.glideWaveFreqHz) % (Math.PI * 2);
-        this._glideDriftPhase = (this._glideDriftPhase + clampedDt * Math.PI * 2 * cfg.glideDriftFreqHz) % (Math.PI * 2);
+        this._glidePhaseY1 = (this._glidePhaseY1 + twoPiDt * cfg.glideWaveFreqY1) % (Math.PI * 2);
+        this._glidePhaseY2 = (this._glidePhaseY2 + twoPiDt * cfg.glideWaveFreqY2) % (Math.PI * 2);
+        this._glidePhaseX1 = (this._glidePhaseX1 + twoPiDt * cfg.glideWaveFreqX1) % (Math.PI * 2);
+        this._glidePhaseX2 = (this._glidePhaseX2 + twoPiDt * cfg.glideWaveFreqX2) % (Math.PI * 2);
       }
 
       const cruiseW = this._moveBlend * (1.0 - this._sprintBlend);
       const glideW = this._moveBlend * this._sprintBlend;
 
-      // 1. Calm low-altitude hover-skim (buoyant float off the floor)
-      const cY = cfg.cruiseLiftY + Math.sin(this._cruisePhase) * cfg.cruiseWaveY;
-      const cX = Math.sin(this._cruiseDriftPhase) * cfg.cruiseSwayX;
-      const cPitch = Math.cos(this._cruisePhase) * cfg.cruisePitchRad;
-      const cRoll = Math.sin(this._cruiseDriftPhase) * cfg.cruiseRollRad;
+      // 1. Calm low-altitude hover-skim: real 3D vertical & horizontal spatial float (ZERO periodic roll!)
+      const cY = cfg.cruiseLiftY + (Math.sin(this._cruisePhaseY1) * 0.74 + Math.sin(this._cruisePhaseY2) * 0.26) * cfg.cruiseWaveY;
+      const cX = (Math.sin(this._cruisePhaseX1) * 0.74 + Math.sin(this._cruisePhaseX2) * 0.26) * cfg.cruiseWaveX;
+      const cPitch = Math.cos(this._cruisePhaseY1) * cfg.cruisePitchRad;
 
-      // 2. Shift "fish riding an ocean current" glide (higher buoyant lift + expansive sinusoidal swell + slope pitch)
-      const gY = cfg.glideLiftY + Math.sin(this._glidePhase) * cfg.glideWaveY;
-      const gX = Math.sin(this._glideDriftPhase) * cfg.glideSwayX;
-      const gPitch = Math.cos(this._glidePhase) * cfg.glidePitchRad;
-      const gRoll = Math.sin(this._glideDriftPhase) * cfg.glideRollRad;
+      // 2. Shift "fish riding an ocean current" glide: expansive 3D vertical & lateral spatial undulation (ZERO periodic roll!)
+      const gY = cfg.glideLiftY + (Math.sin(this._glidePhaseY1) * 0.75 + Math.sin(this._glidePhaseY2) * 0.25) * cfg.glideWaveY;
+      const gX = (Math.sin(this._glidePhaseX1) * 0.75 + Math.sin(this._glidePhaseX2) * 0.25) * cfg.glideWaveX;
+      const gPitch = Math.cos(this._glidePhaseY1) * cfg.glidePitchRad;
 
       targetVisY = cY * cruiseW + gY * glideW;
       targetVisX = cX * cruiseW + gX * glideW;
       targetVisPitch = cPitch * cruiseW + gPitch * glideW;
-      targetVisRoll = cRoll * cruiseW + gRoll * glideW;
     }
 
-    // 3. Graceful turn-bank roll synced with strafe auto-turn (decays smoothly to 0 on release)
-    if (Math.abs(this._strafeTurnVel) > 1e-4) {
-      const normTurn = THREE.MathUtils.clamp(this._strafeTurnVel / Math.max(cfg.strafeTurnSprintRadPerSec, 0.01), -1, 1);
-      const bankAmp = THREE.MathUtils.lerp(cfg.strafeBankCruiseRad, cfg.strafeBankSprintRad, this._sprintBlend);
-      targetVisRoll += normTurn * bankAmp;
+    // 3. Coupled longitudinal thrust / brake body inertia (feels physical surge on launch & buoyant check on stop!)
+    if (Math.abs(this._accelSmooth) > 0.05) {
+      targetVisPitch += THREE.MathUtils.clamp(this._accelSmooth * cfg.accelPitchGain, -0.011, 0.011);
+      if (this._accelSmooth > 0) {
+        targetVisY -= Math.min(0.045, this._accelSmooth * cfg.accelSquatGain);
+      }
+    }
+
+    // 4. STRICT Lateral-Movement-Only Roll Rule:
+    //    - Pure forward/backward flight: ZERO roll (0.000 deg!)
+    //    - Pure manual mouse/touch look: ZERO roll (0.000 deg!)
+    //    - ONLY actual lateral input (ArrowLeft/ArrowRight, A/D, mobile joystick X) produces matching directional roll,
+    //      returning smoothly to exact 0.000 deg as soon as lateral input is released!
+    let targetVisRoll = 0;
+    if (hasLateralInput && (actualSpeed > 0.15 || !this.lastEdgeBlocked)) {
+      const rollAmp = THREE.MathUtils.lerp(cfg.strafeRollCruiseRad, cfg.strafeRollSprintRad, this._sprintBlend);
+      targetVisRoll = -moveR * rollAmp; // moveR < 0 (left) -> +roll (leans left); moveR > 0 (right) -> -roll (leans right)
     }
 
     const offAlpha = 1.0 - Math.exp(-cfg.offsetSettleRate * clampedDt);
     this._visY += (targetVisY - this._visY) * offAlpha;
     this._visX += (targetVisX - this._visX) * offAlpha;
     this._visPitch += (targetVisPitch - this._visPitch) * offAlpha;
-    this._visRoll += (targetVisRoll - this._visRoll) * offAlpha;
+
+    const rollRate = Math.abs(targetVisRoll) > Math.abs(this._visRoll) ? cfg.rollInRate : cfg.rollOutRate;
+    this._visRoll += (targetVisRoll - this._visRoll) * (1.0 - Math.exp(-rollRate * clampedDt));
 
     if (Math.abs(this._visY) < 1e-4 && targetVisY === 0) this._visY = 0;
     if (Math.abs(this._visX) < 1e-4 && targetVisX === 0) this._visX = 0;
     if (Math.abs(this._visPitch) < 1e-5 && targetVisPitch === 0) this._visPitch = 0;
     if (Math.abs(this._visRoll) < 1e-5 && targetVisRoll === 0) this._visRoll = 0;
 
-    // Guarantee visual offset NEVER dips close to floor/stairs or clips columns!
+    // Collision-safe visual spatial offset probe: guarantees real ±24cm spatial current weave NEVER clips columns, walls, or floor!
     if (currentFloorY !== null && this.camera.position.y + this._visY < currentFloorY + 1.65) {
       this._visY = currentFloorY + 1.65 - this.camera.position.y;
     }
-    this._visX = THREE.MathUtils.clamp(this._visX, -0.05, 0.05);
+    this._visX = THREE.MathUtils.clamp(this._visX, -0.26, 0.26);
 
     this._tmpRight.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-    this._appliedPosOffset.set(this._tmpRight.x * this._visX, this._visY, this._tmpRight.z * this._visX);
+    this._tmpProbe.set(
+      this.camera.position.x + this._tmpRight.x * this._visX,
+      this.camera.position.y + this._visY,
+      this.camera.position.z + this._tmpRight.z * this._visX
+    );
+    this.walk.resolveObstacles(this._tmpProbe, this.camera.position.y - this.eyeHeight, 0.44);
+    this._appliedPosOffset.subVectors(this._tmpProbe, this.camera.position);
     this.camera.position.add(this._appliedPosOffset);
     this._appliedPitchOffset = this._visPitch;
     this._appliedRollOffset = this._visRoll;
     this._applyOrientation();
 
-    // 4. Smooth acceleration FOV expansion & smooth recovery on release/stop (100% framerate-independent!)
+    // 5. Smooth acceleration FOV expansion & recovery coupled to actual speed & surge (100% framerate-independent!)
     const isPortrait = this.camera.aspect < 1.0;
     const maxFov = isPortrait ? cfg.sprintFovMaxPortrait : cfg.sprintFovMaxDesktop;
     const maxBoost = Math.max(0, Math.min(cfg.sprintFovBoostDeg, maxFov - this.baseFov));
