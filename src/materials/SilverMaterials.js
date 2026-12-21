@@ -137,7 +137,9 @@ export function createSharedAtmosphereUniforms() {
     uIsMirrorPass: { value: 0.0 },
     // Precomputed per-pass camera-elevation fog constants: (fogCamY, startDensity, aerialAtten, highVantage)
     // Eliminates exp() + 3x smoothstep() across ~30M fragments/frame with 0.000 visual difference!
-    uFogCamParams: { value: new THREE.Vector4(6.0, 2.13, 1.0, 0.0) }
+    uFogCamParams: { value: new THREE.Vector4(6.0, 2.13, 1.0, 0.0) },
+    // c91 Physical-pixel reciprocal viewport size for instanced screen-space billboard motes
+    uInvViewport: { value: new THREE.Vector2(1 / 2880, 1 / 1720) }
   };
 }
 

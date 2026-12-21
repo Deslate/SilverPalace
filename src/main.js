@@ -284,6 +284,10 @@ async function boot() {
   camera.layers.enable(3);
 
   const sharedUniforms = createSharedAtmosphereUniforms();
+  {
+    const pr = renderer.getPixelRatio();
+    sharedUniforms.uInvViewport.value.set(1 / Math.max(1, Math.floor(window.innerWidth * pr)), 1 / Math.max(1, Math.floor(window.innerHeight * pr)));
+  }
 
   setProgress(0.12, '正在加载银白天光环境与程序化金属贴图…');
   await setupSilverEnvironment(renderer, scene);
@@ -574,8 +578,10 @@ async function boot() {
     camera.fov = computeAdaptiveFov(asp);
     camera.updateProjectionMatrix();
     const dprCap = resolveMaxDpr(isMob);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
+    const pr = Math.min(window.devicePixelRatio || 1, dprCap);
+    renderer.setPixelRatio(pr);
     renderer.setSize(window.innerWidth, window.innerHeight);
+    sharedUniforms.uInvViewport.value.set(1 / Math.max(1, Math.floor(window.innerWidth * pr)), 1 / Math.max(1, Math.floor(window.innerHeight * pr)));
     post.resize(window.innerWidth, window.innerHeight);
   });
 
@@ -675,8 +681,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c90',
-    perfProfile: `c90_${activePerfProfile.id}`,
+    version: 'c91',
+    perfProfile: `c91_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

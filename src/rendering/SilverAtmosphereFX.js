@@ -352,6 +352,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
   if (courtyardMistMesh) mirrorSkipObjects.push(courtyardMistMesh);
 
   // 2. Slow Drifting Ethereal Silver-Pearl Dust Motes & Floating Mist-Light across walkable realms
+  // c91 Hardware Instanced Screen-Space Billboard Quads (replaces gl.POINTS ANGLE geometry-shader emulation stall!)
   const moteCount = 1600;
   const motePos = new Float32Array(moteCount * 3);
   const motePhase = new Float32Array(moteCount);
@@ -366,9 +367,14 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     motePos[i * 3 + 2] = 168 - rand() * 860;
     motePhase[i] = rand() * Math.PI * 2;
   }
-  const moteGeom = new THREE.BufferGeometry();
-  moteGeom.setAttribute('position', new THREE.BufferAttribute(motePos, 3));
-  moteGeom.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
+  const moteGeom = new THREE.InstancedBufferGeometry();
+  const qBase = new THREE.PlaneGeometry(1, 1);
+  moteGeom.index = qBase.index;
+  moteGeom.attributes.position = qBase.attributes.position;
+  moteGeom.attributes.uv = qBase.attributes.uv;
+  moteGeom.setAttribute('aBasePos', new THREE.InstancedBufferAttribute(motePos, 3));
+  moteGeom.setAttribute('aPhase', new THREE.InstancedBufferAttribute(motePhase, 1));
+  moteGeom.instanceCount = moteCount;
   GeometryCollector.releaseGeometryCpuArrays(moteGeom, { releaseIndex: false });
 
   const moteMat = new THREE.ShaderMaterial({
@@ -377,35 +383,42 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     blending: THREE.AdditiveBlending,
     uniforms: {
       uTime: sharedUniforms.uTime,
-      uSunDir: sharedUniforms.uSunDir
+      uSunDir: sharedUniforms.uSunDir,
+      uInvViewport: sharedUniforms.uInvViewport
     },
     vertexShader: `
+      attribute vec3 aBasePos;
       attribute float aPhase;
       uniform float uTime;
+      uniform vec2 uInvViewport;
       varying float vAlpha;
+      varying vec2 vUv;
       void main() {
-        vec3 p = position;
+        vec3 p = aBasePos;
         p.x += sin(uTime * 0.20 + aPhase) * 1.65;
         p.y += cos(uTime * 0.15 + aPhase * 1.3) * 1.15 + mod(uTime * 0.18 + aPhase * 3.0, 8.0) * 0.15;
         p.z += sin(uTime * 0.14 + aPhase * 0.7) * 1.65;
         vec4 mv = modelViewMatrix * vec4(p, 1.0);
         float d = -mv.z;
-        // c87 Vertex-Stage Off-Range Culling: clips ~85% of invisible motes (d<=3 or d>=190) before point rasterizer (0.000 MAE!)
+        // c87/c91 Vertex-Stage Off-Range Culling: collapses ~85% of invisible motes (d<=3 or d>=190) to zero-area clip point!
         if (d <= 3.0 || d >= 190.0) {
           vAlpha = 0.0;
-          gl_PointSize = 0.0;
+          vUv = vec2(0.0);
           gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
           return;
         }
         vAlpha = smoothstep(3.0, 14.0, d) * (1.0 - smoothstep(75.0, 190.0, d)) * (0.42 + 0.34 * sin(uTime * 1.1 + aPhase));
-        gl_PointSize = clamp(42.0 / max(d, 1.0), 1.4, 4.4);
-        gl_Position = projectionMatrix * mv;
+        vUv = uv;
+        float ptPx = clamp(42.0 / max(d, 1.0), 1.4, 4.4);
+        vec4 clip = projectionMatrix * mv;
+        gl_Position = vec4(clip.xy + position.xy * (ptPx * 2.0 * uInvViewport) * clip.w, clip.z, clip.w);
       }
     `,
     fragmentShader: `
       varying float vAlpha;
+      varying vec2 vUv;
       void main() {
-        float r = length(gl_PointCoord - 0.5);
+        float r = length(vUv - 0.5);
         float soft = smoothstep(0.5, 0.06, r);
         float core = smoothstep(0.22, 0.0, r) * 0.45;
         float a = (soft * 0.65 + core) * vAlpha * 0.56;
@@ -415,7 +428,7 @@ export function createSilverAtmosphereFX(sharedUniforms) {
     `
   });
 
-  const motes = new THREE.Points(moteGeom, moteMat);
+  const motes = new THREE.Mesh(moteGeom, moteMat);
   motes.frustumCulled = false;
   motes.renderOrder = 4;
   group.add(motes);

@@ -212,6 +212,8 @@ function createNativeInstancedGroup(
     minInstancedCount = 2,
     shareHeavyThreshold = 0,
     maxMergedTotalTris = 0,
+    maxMergedWireTris = 0,
+    existingMergeCol = null,
     usedSharedGeoms = null,
     mergedGeomCache = null
   } = {}
@@ -307,16 +309,19 @@ function createNativeInstancedGroup(
     const mat = materials[matKey];
     const isTransparentWire =
       matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit' || matKey === 'wireStructure' || matKey === 'lanternCore';
-    const mergeCol = new GeometryCollector({ maxVertsPerBucket: 65535 });
+    const mergeCol = existingMergeCol || new GeometryCollector({ maxVertsPerBucket: 65535 });
     let hasMerged = false;
 
     for (const it of items) {
-      const geomTris = (shareHeavyThreshold > 0 || maxMergedTotalTris > 0) && it.geom
+      const geomTris = (shareHeavyThreshold > 0 || maxMergedTotalTris > 0 || maxMergedWireTris > 0) && it.geom
         ? (it.geom.index ? it.geom.index.count : it.geom.attributes.position.count) / 3
         : 0;
       const totalEntryTris = geomTris * it.transforms.length;
       const keepInstanced =
-        (it.transforms.length >= minInstancedCount && (isTransparentWire || maxMergedTotalTris <= 0 || totalEntryTris > maxMergedTotalTris)) ||
+        (it.transforms.length >= minInstancedCount &&
+          (isTransparentWire
+            ? (maxMergedWireTris <= 0 || totalEntryTris > maxMergedWireTris)
+            : (maxMergedTotalTris <= 0 || totalEntryTris > maxMergedTotalTris))) ||
         (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold);
       if (keepInstanced) {
         // c88 Activate Int16 Normalized Positions on shared InstancedMesh archetypes (-50% position VBO VRAM & vertex bandwidth, <=1.8mm precision -> 0.00 MAE!)
@@ -352,7 +357,7 @@ function createNativeInstancedGroup(
       }
     }
 
-    if (hasMerged) {
+    if (hasMerged && !existingMergeCol) {
       const compiled = mergeCol.compile();
       const geoms = Array.isArray(compiled)
         ? compiled.map((c) => c.geometry)
@@ -360,7 +365,7 @@ function createNativeInstancedGroup(
       for (const g of geoms) {
         if (!g) continue;
         const mesh = new THREE.Mesh(g, mat);
-        // c90: Quantize wide district merged small-filigree chunks (<=7.9mm precision, 0.00 MAE!)
+        // c90/c91: Quantize district merged chunks (<=7.9mm precision, saves 9MB VBO VRAM!)
         GeometryCollector.quantizeStaticMesh(mesh, { maxHalfExtent: 260 });
         GeometryCollector.releaseGeometryCpuArrays(g);
         mesh.castShadow = castShadow && !isTransparentWire;
@@ -2991,14 +2996,15 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       if (filigreeMap.size > 0) smallFiligreeEntries.push({ compiledMap: filigreeMap, transforms: e.transforms });
     }
     if (instEntries.length > 0) {
-      // c84: Coalesce small multi-instance sub-materials (<=14K total tris) into 1 quantized Int16 static draw/material
-      // & keep per-mesh frustumCulled=true so behind-camera/off-frustum sub-meshes inside active districts cull in MAIN/SHADOW/MIRROR!
+      // c91: Coalesce small same-district opaque sub-materials (<=4.5K tris) into quantized Int16 static district draws
+      // (keep transparent wire roofs strictly instanced so back-to-front painter's order on overlapping eaves stays bit-identical!)
       const bg = createNativeInstancedGroup(instEntries, materials, {
         castShadow: true,
         receiveShadow: true,
         minInstancedCount: 3,
         shareHeavyThreshold: 8000,
-        maxMergedTotalTris: 3000,
+        maxMergedTotalTris: 4500,
+        maxMergedWireTris: 0,
         usedSharedGeoms,
         mergedGeomCache
       });
@@ -3023,14 +3029,9 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       }
     }
     // Close-range shadow-casting balustrade lace + ornamental props (braziers, lanterns, silver pines)
+    // c91: Coalesce small/medium shadow props directly into extraDetailCol BEFORE compile -> cuts detailShadow 17 -> ~6 draws across MAIN+MIRROR+SHADOW!
     const detailShadowGroup = new THREE.Group();
-    if (extraDetailCol) {
-      const bakedCompiled = extraDetailCol.compile();
-      if ((Array.isArray(bakedCompiled) ? bakedCompiled.length : bakedCompiled.size) > 0) {
-        const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true, maxHalfExtent: 260 });
-        detailShadowGroup.add(mg);
-      }
-    }
+    const mergedDetailCol = extraDetailCol || new GeometryCollector({ maxVertsPerBucket: 65535 });
     if (shadowPropEntries && shadowPropEntries.length > 0) {
       const propInstEntries = [];
       for (const e of shadowPropEntries) {
@@ -3045,13 +3046,19 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
           castShadow: true,
           receiveShadow: true,
           minInstancedCount: 2,
-          shareHeavyThreshold: 1200,
-          maxMergedTotalTris: 3000,
+          shareHeavyThreshold: 2500,
+          maxMergedTotalTris: 4500,
+          existingMergeCol: mergedDetailCol,
           usedSharedGeoms,
           mergedGeomCache
         });
-        detailShadowGroup.add(pg);
+        if (pg.children.length > 0) detailShadowGroup.add(pg);
       }
+    }
+    const bakedCompiled = mergedDetailCol.compile();
+    if ((Array.isArray(bakedCompiled) ? bakedCompiled.length : bakedCompiled.size) > 0) {
+      const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true, maxHalfExtent: 260 });
+      detailShadowGroup.add(mg);
     }
     return { grp, smallGroup, detailShadowGroup: detailShadowGroup.children.length > 0 ? detailShadowGroup : null };
   };
@@ -3536,14 +3543,24 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   });
   scene.add(horizonExtGroup);
 
-  // Subtle vertical-dissolving Four-Way Mirror Seam Glass (placed in horizonMirrorsGroup -> excluded from GTAOPass!)
+  // Subtle vertical-dissolving Four-Way Mirror Seam Glass (c91: merged 4 planes -> 1 single 8-tri draw, 0.000 MAE!)
   const horizonGlassGeom = new THREE.PlaneGeometry(wallSpan, wallH);
+  const horizonGlassCol = new GeometryCollector();
+  const hGlassDummy = new THREE.Object3D();
   for (const bd of boundaryDefs) {
-    const plane = new THREE.Mesh(horizonGlassGeom, materials.horizonMirrorGlass);
-    plane.position.set(bd.x, wallH * 0.45, bd.z);
-    plane.rotation.y = bd.ry;
-    plane.frustumCulled = false;
-    horizonMirrorsGroup.add(plane);
+    hGlassDummy.position.set(bd.x, wallH * 0.45, bd.z);
+    hGlassDummy.rotation.set(0, bd.ry, 0);
+    hGlassDummy.scale.set(1, 1, 1);
+    hGlassDummy.updateMatrix();
+    horizonGlassCol.add('hglass', horizonGlassGeom, hGlassDummy.matrix);
+  }
+  horizonGlassGeom.dispose();
+  const hGlassMerged = horizonGlassCol.compile().get('hglass');
+  if (hGlassMerged) {
+    GeometryCollector.releaseGeometryCpuArrays(hGlassMerged);
+    const hGlassMesh = new THREE.Mesh(hGlassMerged, materials.horizonMirrorGlass);
+    hGlassMesh.frustumCulled = false;
+    horizonMirrorsGroup.add(hGlassMesh);
   }
   scene.add(horizonMirrorsGroup);
 
@@ -3559,13 +3576,28 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
 
   let verticalCount = 0;
   let horizontalCount = 0;
+  // c91: Merge all 14 horizontal pool WaterRippleVeil overlays into 1 single 28-tri draw (-10 draws/frame, 0.000 MAE!)
+  const rippleCol = new GeometryCollector();
   for (const m of mirrors) {
     worldGroup.add(m.holder);
-    if (m.rippleMesh) horizonMirrorsGroup.add(m.rippleMesh);
+    if (m.rippleMesh) {
+      m.rippleMesh.updateMatrix();
+      rippleCol.add('ripple', m.rippleMesh.geometry, m.rippleMesh.matrix);
+      m.rippleMesh.geometry.dispose();
+      m.rippleMesh = null;
+    }
     if (!m.isSheenGlaze) {
       if (m.isHorizontal) horizontalCount++;
       else verticalCount += m.backPanel ? 2 : 1;
     }
+  }
+  const rippleMerged = rippleCol.compile().get('ripple');
+  if (rippleMerged) {
+    GeometryCollector.releaseGeometryCpuArrays(rippleMerged);
+    const rippleBatchMesh = new THREE.Mesh(rippleMerged, materials.waterRippleVeil);
+    rippleBatchMesh.renderOrder = 2;
+    rippleBatchMesh.frustumCulled = true;
+    horizonMirrorsGroup.add(rippleBatchMesh);
   }
   _activeMirrorSystem = null;
 

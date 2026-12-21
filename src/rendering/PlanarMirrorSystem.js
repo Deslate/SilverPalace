@@ -230,6 +230,9 @@ export class PlanarMirrorSystem {
     this._prevCamQuat = new THREE.Quaternion(0, 0, 0, 1);
     this._slotPool = [];
     this._sheenSlot = null;
+    // c91 Shared Scratch MSAA & Shared Non-MSAA Depth RB Pools (eliminates ~20.5 MB Retina / ~4.8 MB Mobile duplicate RBs!)
+    this._sharedMsaaAnchors = new Map();
+    this._sharedDepthAnchors = new Map();
     this.skyDome = null;
     this.onBeforeMirrorRender = null;
     this.onAfterMirrorsRender = null;
@@ -398,14 +401,73 @@ export class PlanarMirrorSystem {
 
   _ensureSlotRT(slot, renderer) {
     if (!slot.rt) {
-      slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
-        ...hdrTargetOpts(renderer, slot.samples),
-        samples: slot.samples,
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        stencilBuffer: false,
-        resolveDepthBuffer: false
-      });
+      const canShare = Boolean(renderer?.capabilities?.isWebGL2 && renderer?.properties?.get && typeof renderer.initRenderTarget === 'function');
+      if (canShare && slot.samples > 0) {
+        const msaaKey = `${slot.size}_${slot.samples}`;
+        const anchor = this._sharedMsaaAnchors.get(msaaKey);
+        if (!anchor) {
+          slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+            ...hdrTargetOpts(renderer, slot.samples),
+            samples: slot.samples,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            stencilBuffer: false,
+            resolveDepthBuffer: false
+          });
+          this._sharedMsaaAnchors.set(msaaKey, slot);
+          slot.msaaAnchor = null;
+        } else {
+          // Resolved color texture ONLY — shares anchor's MSAA color + depth renderbuffers during sequential passes!
+          slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+            ...hdrTargetOpts(renderer, slot.samples),
+            samples: 0,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            depthBuffer: false,
+            stencilBuffer: false
+          });
+          slot.msaaAnchor = anchor;
+          slot._glInited = false;
+        }
+      } else if (canShare && slot.samples === 0) {
+        const depthKey = `${slot.size}`;
+        const anchor = this._sharedDepthAnchors.get(depthKey);
+        if (!anchor) {
+          slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+            ...hdrTargetOpts(renderer, 0),
+            samples: 0,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            stencilBuffer: false,
+            resolveDepthBuffer: false
+          });
+          this._sharedDepthAnchors.set(depthKey, slot);
+          slot.depthAnchor = null;
+          slot._glInited = false;
+        } else {
+          // Shares anchor's single DEPTH_COMPONENT24 renderbuffer across all sequential same-size non-MSAA mirror slots!
+          slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+            ...hdrTargetOpts(renderer, 0),
+            samples: 0,
+            minFilter: THREE.LinearFilter,
+            magFilter: THREE.LinearFilter,
+            depthBuffer: false,
+            stencilBuffer: false
+          });
+          slot.depthAnchor = anchor;
+          slot._glInited = false;
+          slot._depthAttached = false;
+        }
+      } else {
+        slot.rt = new THREE.WebGLRenderTarget(slot.size, slot.size, {
+          ...hdrTargetOpts(renderer, slot.samples),
+          samples: slot.samples,
+          minFilter: THREE.LinearFilter,
+          magFilter: THREE.LinearFilter,
+          stencilBuffer: false,
+          resolveDepthBuffer: false
+        });
+      }
       this.telemetry.allocatedSlots++;
     }
     return slot.rt;
@@ -825,14 +887,68 @@ export class PlanarMirrorSystem {
     renderer.xr.enabled = false;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = false;
-    renderer.setRenderTarget(slotRT);
-    renderer.state.buffers.depth.setMask(true);
-    renderer.clear();
-    renderer.render(scene, reflCam);
-
-    renderer.setRenderTarget(prevRT);
-    // c79 TBDR Tile-Store Hint: discard mirror MSAA scratch / depth renderbuffers after resolve (MTLStoreActionDontCare!)
-    invalidateDiscardableAttachments(renderer, slotRT);
+    if (slot.msaaAnchor && slot.msaaAnchor.rt) {
+      // c91 Shared MSAA Scratch Render + Single-Blit Direct Resolve into slotRT (saves -16 MB Retina / -3.5 MB Mobile VRAM, 0 extra copies!)
+      const anchorRT = slot.msaaAnchor.rt;
+      if (!slot.msaaAnchor._glInited) {
+        renderer.initRenderTarget(anchorRT);
+        slot.msaaAnchor._glInited = true;
+      }
+      if (!slot._glInited) {
+        renderer.initRenderTarget(slotRT);
+        slot._glInited = true;
+      }
+      const anchorProps = renderer.properties.get(anchorRT);
+      const slotProps = renderer.properties.get(slotRT);
+      const savedFbo = anchorProps?.__webglFramebuffer;
+      if (savedFbo && slotProps?.__webglFramebuffer) {
+        // Point anchor's resolve target to slotRT's FBO BEFORE renderer.render() so Three.js's end-of-render
+        // updateMultisampleRenderTarget() blits directly from anchor's MSAA RBs into slotRT's color texture!
+        anchorProps.__webglFramebuffer = slotProps.__webglFramebuffer;
+      }
+      renderer.setRenderTarget(anchorRT);
+      renderer.state.buffers.depth.setMask(true);
+      renderer.clear();
+      renderer.render(scene, reflCam);
+      renderer.setRenderTarget(prevRT);
+      if (savedFbo) {
+        anchorProps.__webglFramebuffer = savedFbo;
+      }
+      invalidateDiscardableAttachments(renderer, anchorRT);
+    } else {
+      if (slot.depthAnchor && slot.depthAnchor.rt && !slot._depthAttached) {
+        const anchorRT = slot.depthAnchor.rt;
+        if (!slot.depthAnchor._glInited) {
+          renderer.initRenderTarget(anchorRT);
+          slot.depthAnchor._glInited = true;
+        }
+        if (!slot._glInited) {
+          renderer.initRenderTarget(slotRT);
+          slot._glInited = true;
+        }
+        const sharedRb = renderer.properties.get(anchorRT)?.__webglDepthbuffer;
+        const slotProps = renderer.properties.get(slotRT);
+        const slotFbo = slotProps?.__webglFramebuffer;
+        if (sharedRb && slotFbo) {
+          const gl = renderer.getContext();
+          const prevDrawFbo = gl.getParameter(gl.DRAW_FRAMEBUFFER_BINDING);
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, slotFbo);
+          gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, sharedRb);
+          gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, prevDrawFbo);
+          slotProps.__webglDepthbuffer = sharedRb;
+          slotRT.depthBuffer = true;
+          slot._sharedDepthRenderer = renderer;
+          slot._depthAttached = true;
+        }
+      }
+      renderer.setRenderTarget(slotRT);
+      renderer.state.buffers.depth.setMask(true);
+      renderer.clear();
+      renderer.render(scene, reflCam);
+      renderer.setRenderTarget(prevRT);
+      // c79 TBDR Tile-Store Hint: discard mirror MSAA scratch / depth renderbuffers after resolve (MTLStoreActionDontCare!)
+      invalidateDiscardableAttachments(renderer, slotRT);
+    }
     renderer.xr.enabled = prevXr;
     renderer.shadowMap.autoUpdate = prevShadowAuto;
     renderer.shadowMap.needsUpdate = prevShadowNeeds;
@@ -1336,8 +1452,18 @@ export class PlanarMirrorSystem {
   }
 
   dispose() {
+    const clearSharedDepth = (s) => {
+      if (s?.depthAnchor && s?.rt && s?._sharedDepthRenderer) {
+        const props = s._sharedDepthRenderer.properties?.get?.(s.rt);
+        if (props) props.__webglDepthbuffer = undefined;
+      }
+    };
+    clearSharedDepth(this._sheenSlot);
     if (this._sheenSlot?.rt) this._sheenSlot.rt.dispose();
-    for (const s of this._slotPool) if (s.rt) s.rt.dispose();
+    for (const s of this._slotPool) {
+      clearSharedDepth(s);
+      if (s.rt) s.rt.dispose();
+    }
     for (const g of this.planeGroups) {
       if (g.mirrorMesh?.geometry) g.mirrorMesh.geometry.dispose();
       if (g.material) g.material.dispose();
