@@ -178,9 +178,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85/c86/c87 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Single-Fetch dfgLUT + Sun-Lobe Early-Out:
+  // c79/c83/c85/c86/c87/c88 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Single-Fetch dfgLUT + Sun-Lobe Early-Out + VS WorldPos Reuse:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v33-iblfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v34-vsfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -229,18 +229,25 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       .replace(
         '#include <worldpos_vertex>',
         `#include <worldpos_vertex>
-         vec4 silverWp = vec4(transformed, 1.0);
+         #if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined( USE_SHADOWMAP ) || defined( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+           vSilverWorldPos = worldPosition.xyz;
+         #else
+           vec4 silverWp = vec4(transformed, 1.0);
+           #ifdef USE_BATCHING
+             silverWp = batchingMatrix * silverWp;
+           #endif
+           #ifdef USE_INSTANCING
+             silverWp = instanceMatrix * silverWp;
+           #endif
+           vSilverWorldPos = (modelMatrix * silverWp).xyz;
+         #endif
          vec3 silverWn = objectNormal;
          #ifdef USE_BATCHING
-           silverWp = batchingMatrix * silverWp;
            silverWn = mat3(batchingMatrix) * silverWn;
          #endif
          #ifdef USE_INSTANCING
-           silverWp = instanceMatrix * silverWp;
            silverWn = mat3(instanceMatrix) * silverWn;
          #endif
-         silverWp = modelMatrix * silverWp;
-         vSilverWorldPos = silverWp.xyz;
          vSilverWorldNorm = normalize(mat3(modelMatrix) * silverWn);`
       );
 

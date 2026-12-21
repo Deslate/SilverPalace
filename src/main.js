@@ -426,6 +426,7 @@ async function boot() {
   if (volumetricClouds.seaMaterial?.uniforms) {
     const cu = volumetricClouds.seaMaterial.uniforms;
     if (cu.tChannelTopMap?.value) renderer.initTexture(cu.tChannelTopMap.value);
+    if (cu.tMaxCeil?.value) renderer.initTexture(cu.tMaxCeil.value);
     if (cu.tCauli2D?.value) renderer.initTexture(cu.tCauli2D.value);
     if (cu.tNoise3D?.value) renderer.initTexture(cu.tNoise3D.value);
   }
@@ -674,8 +675,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c87',
-    perfProfile: `c87_${activePerfProfile.id}`,
+    version: 'c88',
+    perfProfile: `c88_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

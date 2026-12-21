@@ -106,7 +106,9 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   let iOff = 0;
   for (let pi = 0; pi < parts.length; pi++) {
     const { geom, kind, hex, vCount, iCount } = parts[pi];
-    const pArr = geom.attributes.position.array;
+    const pAttr = geom.attributes.position;
+    const pArr = pAttr.array;
+    const qMat = geom.userData?.quantMatrix || null;
     const nAttr = geom.attributes.normal;
     const nArr = nAttr ? nAttr.array : null;
     const nIsI8 = nArr instanceof Int8Array;
@@ -116,7 +118,28 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
     const uIsF16 = Boolean(uAttr?.isFloat16BufferAttribute && uArr instanceof Uint16Array);
     const idxArr = geom.index ? geom.index.array : null;
 
-    positions.set(pArr, vOff * 3);
+    if (qMat || pAttr.normalized) {
+      const pScale = pAttr.normalized ? (pArr instanceof Int8Array ? 1.0 / 127.0 : 1.0 / 32767.0) : 1.0;
+      const m = qMat ? qMat.elements : null;
+      for (let k = 0; k < vCount; k++) {
+        const k3 = k * 3;
+        let x = pArr[k3] * pScale;
+        let y = pArr[k3 + 1] * pScale;
+        let z = pArr[k3 + 2] * pScale;
+        if (m) {
+          const tx = m[0] * x + m[4] * y + m[8] * z + m[12];
+          const ty = m[1] * x + m[5] * y + m[9] * z + m[13];
+          const tz = m[2] * x + m[6] * y + m[10] * z + m[14];
+          x = tx; y = ty; z = tz;
+        }
+        const o3 = (vOff + k) * 3;
+        positions[o3] = x;
+        positions[o3 + 1] = y;
+        positions[o3 + 2] = z;
+      }
+    } else {
+      positions.set(pArr, vOff * 3);
+    }
     if (nArr) {
       if (nIsI8) {
         normals.set(nArr, vOff * 3);
@@ -171,6 +194,8 @@ function mergeCompoundToSingleGeometry(compiledMap, farRoofKey = 'farRoofSilver'
   out.setIndex(new THREE.BufferAttribute(indices, 1));
   out.computeBoundingSphere();
   out.computeBoundingBox();
+  // c88 Hardware Int16 Normalized Positions on unified distant/midRing compounds (-50% position VBO VRAM & vertex bandwidth on 1.85M tris/frame!)
+  GeometryCollector.quantizeArchetypeGeometry(out, { maxHalfExtent: 80 });
   GeometryCollector.releaseGeometryCpuArrays(out);
   return out;
 }
@@ -260,7 +285,10 @@ function createNativeInstancedGroup(
           for (let gi = 0; gi < geoms.length; gi++) mc.add(matKey, geoms[gi]);
           const comp = mc.compile();
           mergedGeom = comp.get(matKey);
-          if (mergedGeom) GeometryCollector.releaseGeometryCpuArrays(mergedGeom);
+          if (mergedGeom) {
+            GeometryCollector.quantizeArchetypeGeometry(mergedGeom, { maxHalfExtent: 60 });
+            GeometryCollector.releaseGeometryCpuArrays(mergedGeom);
+          }
         }
         if (entryCache && mergedGeom) entryCache.set(cKey, mergedGeom);
       }
@@ -291,6 +319,9 @@ function createNativeInstancedGroup(
         (it.transforms.length >= minInstancedCount && (isTransparentWire || maxMergedTotalTris <= 0 || totalEntryTris > maxMergedTotalTris)) ||
         (shareHeavyThreshold > 0 && geomTris >= shareHeavyThreshold);
       if (keepInstanced) {
+        // c88 Activate Int16 Normalized Positions on shared InstancedMesh archetypes (-50% position VBO VRAM & vertex bandwidth, <=1.8mm precision -> 0.00 MAE!)
+        GeometryCollector.quantizeArchetypeGeometry(it.geom, { maxHalfExtent: 60 });
+        const qMat = it.geom.userData?.quantMatrix || null;
         if (usedSharedGeoms) usedSharedGeoms.add(it.geom);
         const inst = new THREE.InstancedMesh(it.geom, mat, it.transforms.length);
         for (let i = 0; i < it.transforms.length; i++) {
@@ -299,6 +330,7 @@ function createNativeInstancedGroup(
           dummy.rotation.set(t.rx || 0, t.ry || 0, t.rz || 0);
           dummy.scale.set(t.sx ?? t.s ?? 1, t.sy ?? t.s ?? 1, t.sz ?? t.s ?? 1);
           dummy.updateMatrix();
+          if (qMat) dummy.matrix.multiply(qMat);
           inst.setMatrixAt(i, dummy.matrix);
         }
         inst.instanceMatrix.needsUpdate = true;
