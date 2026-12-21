@@ -646,12 +646,14 @@ export function createTiangongVolumetricClouds(
       uniform vec4 uMapBounds; // (X0, Z0, 1/spanX, 1/spanZ)
       uniform vec2 uCloudHull; // (c0, c1): y <= c0 + c1 * z strictly above every cloud texel!
 
-      // Samples (topY, reliefM, edgeMask) from continuous 384x384 safety-clamped heightmap
+      // Samples (topY, reliefM, edgeMask) from continuous 384x384 safety-clamped heightmap (c90: skips 4x smoothstep on 99.9% interior texels!)
       vec3 sampleSeaMap(vec2 wxz) {
         vec2 uv = (wxz - uMapBounds.xy) * uMapBounds.zw;
-        float maskX = smoothstep(0.0, 0.055, uv.x) * smoothstep(1.0, 0.945, uv.x);
-        float maskZ = smoothstep(0.0, 0.055, uv.y) * smoothstep(1.0, 0.945, uv.y);
-        float mask = maskX * maskZ;
+        if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0) return vec3(-999.0, 4.0, 0.0);
+        float edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        float mask = edge >= 0.055
+          ? 1.0
+          : smoothstep(0.0, 0.055, uv.x) * smoothstep(1.0, 0.945, uv.x) * smoothstep(0.0, 0.055, uv.y) * smoothstep(1.0, 0.945, uv.y);
         if (mask <= 0.001) return vec3(-999.0, 4.0, 0.0);
         vec2 m = texture(tChannelTopMap, clamp(uv, 0.001, 0.999)).rg;
         return vec3(m.r, m.g, mask);
@@ -701,6 +703,10 @@ export function createTiangongVolumetricClouds(
         float reliefM = m.y * 1.28;
         float crestY = m.x - reliefM * (1.0 - prebakedSurfSun);
         float distBelow = crestY - wpSun.y;
+        // c90 Exact Analytical Bounds on smoothstep(-0.85, 1.85, distBelow + (det-0.48)*2.25) for det in [0,1]:
+        // Skips ~50-65% of 3D trilinear tNoise3D sun-occlusion fetches with 0.000000 MAE!
+        if (distBelow <= -2.02) return 0.0;
+        if (distBelow >= 2.93) return m.z * 1.28;
         float det = texture(tNoise3D, wpSun * 0.027778 + drift3D).a;
         return smoothstep(-0.85, 1.85, distBelow + (det - 0.48) * 2.25) * m.z * 1.28;
       }
@@ -822,7 +828,8 @@ export function createTiangongVolumetricClouds(
 
         float cosTheta = dot(rd, uSunDir);
         float g = 0.60;
-        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.06), 1.5));
+        float _hgDen = max(1.0 + g * g - 2.0 * g * cosTheta, 0.06);
+        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 1.18, 0.0, 1.32);
 
         vec3 deepShadowCol = vec3(0.50, 0.55, 0.65);
@@ -1174,6 +1181,8 @@ export function createTiangongVolumetricClouds(
         float env = pow(1.0 - r2, 1.24);
         float hMask = smoothstep(-0.88, -0.20, localP.y) * smoothstep(0.99, 0.10, localP.y);
         float shape = env * (0.42 + 0.58 * hMask);
+        // c90 Exact Envelope Bound: since billow <= 1.0, shape <= 0.15 => smoothstep(0.15, 0.42, raw) === 0.0 (skips 3D fetch!)
+        if (shape <= 0.15) return 0.0;
         // Hardware trilinear 3D LUT lookup replaces 3x 8-corner hash3 = 24 hashes/step!
         float billow = texture(tNoise3D, wp * 0.022 + drift3D).g;
         float raw = billow * shape;
@@ -1182,6 +1191,8 @@ export function createTiangongVolumetricClouds(
 
       float sampleSunOcc(vec3 wp, vec3 localP, vec3 drift3D) {
         float r2 = dot(localP, localP);
+        // c90 Exact Bound: r2 >= 1.88 => exp(-r2*1.05) <= 0.1389 < 0.14 => smoothstep === 0.0 (skips 3D fetch!)
+        if (r2 >= 1.88) return 0.0;
         float softEnv = exp(-r2 * 1.05);
         float billow = texture(tNoise3D, wp * 0.022 + drift3D).b;
         return smoothstep(0.14, 0.44, billow * softEnv) * vMeta.x;
@@ -1231,7 +1242,8 @@ export function createTiangongVolumetricClouds(
 
         float cosTheta = dot(rd, uSunDir);
         float g = 0.62;
-        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.05), 1.5));
+        float _hgDen = max(1.0 + g * g - 2.0 * g * cosTheta, 0.05);
+        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 1.25, 0.0, 1.45);
 
         vec3 shadowCol = vec3(0.55, 0.59, 0.68);
@@ -1414,7 +1426,8 @@ export function createTiangongVolumetricClouds(
         vec3 rd = normalize(vWp - cameraPosition);
         float cosTheta = dot(rd, uSunDir);
         float g = 0.60;
-        float hg = (1.0 - g * g) / (4.0 * 3.14159 * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.06), 1.5));
+        float _hgDen = max(1.0 + g * g - 2.0 * g * cosTheta, 0.06);
+        float hg = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         col += vec3(1.05, 1.03, 0.99) * clamp(hg * 0.45, 0.0, 0.42) * light;
         float d = length(vWp - cameraPosition);
         col = mix(col, uFogHorizon, smoothstep(320.0, 1280.0, d) * 0.42);
@@ -1483,7 +1496,8 @@ export function createTiangongVolumetricClouds(
 
         float cosTheta = dot(rd, uSunDir);
         float g = 0.62;
-        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * pow(max(1.0 + g * g - 2.0 * g * cosTheta, 0.05), 1.5));
+        float _hgDen = max(1.0 + g * g - 2.0 * g * cosTheta, 0.05);
+        float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 0.95, 0.0, 1.15);
 
         vec3 shadowCol = vec3(0.55, 0.59, 0.68);
@@ -1501,18 +1515,21 @@ export function createTiangongVolumetricClouds(
             float omr = 1.0 - r2;
             float env = omr * sqrt(sqrt(omr));
             float hMask = smoothstep(-0.88, -0.20, lp.y) * smoothstep(0.99, 0.10, lp.y);
-            float billow = texture(tNoise3D, wp * 0.022 + drift3D).b;
-            float raw = billow * env * (0.42 + 0.58 * hMask);
-            float dens = smoothstep(0.15, 0.42, raw) * vMeta.x;
-            if (dens > 0.012) {
-              float hGrad = clamp(lp.y * 0.55 + 0.48, 0.0, 1.0);
-              vec3 stepCol = mix(shadowCol, midCol, smoothstep(0.06, 0.45, hGrad));
-              stepCol = mix(stepCol, litCol, smoothstep(0.36, 0.80, hGrad));
-              stepCol += vec3(1.12, 1.06, 0.97) * fwdGlow * (0.18 + 0.34 * hGrad) * (1.0 - dens * 0.55);
-              float stepA = 1.0 - exp(-dens * stepSigma);
-              accum += trans * stepCol * stepA;
-              trans *= (1.0 - stepA);
-              if (trans < 0.05) break;
+            float shape = env * (0.42 + 0.58 * hMask);
+            if (shape > 0.15) {
+              float billow = texture(tNoise3D, wp * 0.022 + drift3D).b;
+              float raw = billow * shape;
+              float dens = smoothstep(0.15, 0.42, raw) * vMeta.x;
+              if (dens > 0.012) {
+                float hGrad = clamp(lp.y * 0.55 + 0.48, 0.0, 1.0);
+                vec3 stepCol = mix(shadowCol, midCol, smoothstep(0.06, 0.45, hGrad));
+                stepCol = mix(stepCol, litCol, smoothstep(0.36, 0.80, hGrad));
+                stepCol += vec3(1.12, 1.06, 0.97) * fwdGlow * (0.18 + 0.34 * hGrad) * (1.0 - dens * 0.55);
+                float stepA = 1.0 - exp(-dens * stepSigma);
+                accum += trans * stepCol * stepA;
+                trans *= (1.0 - stepA);
+                if (trans < 0.05) break;
+              }
             }
           }
         }

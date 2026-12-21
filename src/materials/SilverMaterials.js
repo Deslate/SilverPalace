@@ -178,9 +178,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85/c86/c87/c88/c89 Shader Consolidation + Packed normalMap.a + Single-Fetch dfgLUT + Sun/Hemi IBL Early-Out + Squared-Dist Toksvig/Fog:
+  // c79/c83/c85-c90 Shader Consolidation + Packed normalMap.a + Single-Fetch dfgLUT + Scalar Dielectric Multiscatter:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v35-toksvigfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v36-scaldiel-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -840,15 +840,15 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              reflectedLight.directDiffuse += irradiance * BRDF_Lambert( material.diffuseContribution );
            }
            void RE_IndirectSpecular_Physical_PreDfg( const in vec3 radiance, const in vec3 irradiance, const in PhysicalMaterial material, inout ReflectedLight reflectedLight, const in vec2 dfgV ) {
+             // c90 Exact Scalar Dielectric Multiscatter (MeshStandardMaterial has specularColor=vec3(0.04), specularF90=1.0 -> 1 scalar div instead of 3!):
              float Ems = 1.0 - ( dfgV.x + dfgV.y );
-             vec3 FssEssD = material.specularColor * dfgV.x + material.specularF90 * dfgV.y;
-             vec3 FavgD = material.specularColor + ( 1.0 - material.specularColor ) * 0.047619;
-             vec3 multiD = ( FssEssD * FavgD / ( 1.0 - Ems * FavgD ) ) * Ems;
-             vec3 FssEssM = material.diffuseColor * dfgV.x + material.specularF90 * dfgV.y;
+             float FssEssD = 0.04 * dfgV.x + dfgV.y;
+             float multiD = ( FssEssD * 0.08571429 / ( 1.0 - Ems * 0.08571429 ) ) * Ems;
+             vec3 FssEssM = material.diffuseColor * dfgV.x + dfgV.y;
              vec3 FavgM = material.diffuseColor + ( 1.0 - material.diffuseColor ) * 0.047619;
              vec3 multiM = ( FssEssM * FavgM / ( 1.0 - Ems * FavgM ) ) * Ems;
-             vec3 singleScattering = mix( FssEssD, FssEssM, material.metalness );
-             vec3 multiScattering = mix( multiD, multiM, material.metalness );
+             vec3 singleScattering = mix( vec3( FssEssD ), FssEssM, material.metalness );
+             vec3 multiScattering = mix( vec3( multiD ), multiM, material.metalness );
              vec3 diffuse = material.diffuseContribution * ( 1.0 - ( FssEssD + multiD ) );
              vec3 cosineWeightedIrradiance = irradiance * RECIPROCAL_PI;
              reflectedLight.indirectSpecular += radiance * singleScattering + multiScattering * cosineWeightedIrradiance;

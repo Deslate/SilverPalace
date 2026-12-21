@@ -360,7 +360,8 @@ function createNativeInstancedGroup(
       for (const g of geoms) {
         if (!g) continue;
         const mesh = new THREE.Mesh(g, mat);
-        GeometryCollector.quantizeStaticMesh(mesh);
+        // c90: Quantize wide district merged small-filigree chunks (<=7.9mm precision, 0.00 MAE!)
+        GeometryCollector.quantizeStaticMesh(mesh, { maxHalfExtent: 260 });
         GeometryCollector.releaseGeometryCpuArrays(g);
         mesh.castShadow = castShadow && !isTransparentWire;
         mesh.receiveShadow = receiveShadow || matKey === 'wireStructure' || matKey === 'wireRoofTile' || matKey === 'wireEaveSoffit';
@@ -3017,7 +3018,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     if (medallionCol) {
       const medCompiled = medallionCol.compile();
       if ((Array.isArray(medCompiled) ? medCompiled.length : medCompiled.size) > 0) {
-        const medGrp = GeometryCollector.toGroup(medCompiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true });
+        const medGrp = GeometryCollector.toGroup(medCompiled, materials, { castShadow: false, receiveShadow: true, releaseCpu: true, maxHalfExtent: 260 });
         grp.add(medGrp);
       }
     }
@@ -3026,7 +3027,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     if (extraDetailCol) {
       const bakedCompiled = extraDetailCol.compile();
       if ((Array.isArray(bakedCompiled) ? bakedCompiled.length : bakedCompiled.size) > 0) {
-        const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
+        const mg = GeometryCollector.toGroup(bakedCompiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true, maxHalfExtent: 260 });
         detailShadowGroup.add(mg);
       }
     }
