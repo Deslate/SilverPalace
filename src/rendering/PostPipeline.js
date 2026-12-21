@@ -372,6 +372,57 @@ export function createPostPipeline(
         'if (depth >= 0.99995) {\n\t\t\t\t\tgl_FragColor = vec4(1.0, 0.5, 0.5, 1.0);\n\t\t\t\t\treturn;\n\t\t\t\t}'
       )
       .replace(
+        `vec3 computeNormalFromDepth(const vec2 uv) {
+			vec2 size = vec2(textureSize(tDepth, 0));
+			ivec2 p = ivec2(uv * size);
+			float c0 = fetchDepth(p);
+			float l2 = fetchDepth(p - ivec2(2, 0));
+			float l1 = fetchDepth(p - ivec2(1, 0));
+			float r1 = fetchDepth(p + ivec2(1, 0));
+			float r2 = fetchDepth(p + ivec2(2, 0));
+			float b2 = fetchDepth(p - ivec2(0, 2));
+			float b1 = fetchDepth(p - ivec2(0, 1));
+			float t1 = fetchDepth(p + ivec2(0, 1));
+			float t2 = fetchDepth(p + ivec2(0, 2));
+			float dl = abs((2.0 * l1 - l2) - c0);
+			float dr = abs((2.0 * r1 - r2) - c0);
+			float db = abs((2.0 * b1 - b2) - c0);
+			float dt = abs((2.0 * t1 - t2) - c0);
+			vec3 ce = getViewPosition(uv, c0).xyz;
+			vec3 dpdx = (dl < dr) ? ce - getViewPosition((uv - vec2(1.0 / size.x, 0.0)), l1).xyz : -ce + getViewPosition((uv + vec2(1.0 / size.x, 0.0)), r1).xyz;
+			vec3 dpdy = (db < dt) ? ce - getViewPosition((uv - vec2(0.0, 1.0 / size.y)), b1).xyz : -ce + getViewPosition((uv + vec2(0.0, 1.0 / size.y)), t1).xyz;
+			return normalize(cross(dpdx, dpdy));
+		}`,
+        `vec3 computeNormalFromDepthFast(const vec2 uv, const float c0, const vec3 ce) {
+			vec2 size = vec2(textureSize(tDepth, 0));
+			vec2 invSize = 1.0 / size;
+			ivec2 p = ivec2(uv * size);
+			float l2 = fetchDepth(p - ivec2(2, 0));
+			float l1 = fetchDepth(p - ivec2(1, 0));
+			float r1 = fetchDepth(p + ivec2(1, 0));
+			float r2 = fetchDepth(p + ivec2(2, 0));
+			float b2 = fetchDepth(p - ivec2(0, 2));
+			float b1 = fetchDepth(p - ivec2(0, 1));
+			float t1 = fetchDepth(p + ivec2(0, 1));
+			float t2 = fetchDepth(p + ivec2(0, 2));
+			float dl = abs((2.0 * l1 - l2) - c0);
+			float dr = abs((2.0 * r1 - r2) - c0);
+			float db = abs((2.0 * b1 - b2) - c0);
+			float dt = abs((2.0 * t1 - t2) - c0);
+			vec3 dpdx = (dl < dr) ? ce - getViewPosition(uv - vec2(invSize.x, 0.0), l1) : getViewPosition(uv + vec2(invSize.x, 0.0), r1) - ce;
+			vec3 dpdy = (db < dt) ? ce - getViewPosition(uv - vec2(0.0, invSize.y), b1) : getViewPosition(uv + vec2(0.0, invSize.y), t1) - ce;
+			return normalize(cross(dpdx, dpdy));
+		}
+		vec3 computeNormalFromDepth(const vec2 uv) {
+			float c0 = getDepth(uv);
+			return computeNormalFromDepthFast(uv, c0, getViewPosition(uv, c0));
+		}`
+      )
+      .replace(
+        'vec3 viewNormal = getViewNormal(vUv);',
+        '#if NORMAL_VECTOR_TYPE == 0\n\t\t\tvec3 viewNormal = computeNormalFromDepthFast(vUv, depth, viewPos);\n\t\t\t#else\n\t\t\tvec3 viewNormal = getViewNormal(vUv);\n\t\t\t#endif'
+      )
+      .replace(
         `const int DIRECTIONS = SAMPLES < 30 ? 3 : 5;
 			const int STEPS = (SAMPLES + DIRECTIONS - 1) / DIRECTIONS;
 			float ao = 0.0;
@@ -385,20 +436,72 @@ export function createPostPipeline(
         `const int DIRECTIONS = SAMPLES < 30 ? 3 : 5;
 			const int STEPS = (SAMPLES + DIRECTIONS - 1) / DIRECTIONS;
 			float stepRad[STEPS];
+			float stepFall[STEPS];
 			for (int sj = 0; sj < STEPS; ++sj) {
 				stepRad[sj] = radiusToUse * (0.5 + 0.5 * noiseTexel.w) * pow(float(sj + 1) / float(STEPS), distanceExponent);
+				stepFall[sj] = mix(1., 2. / float(sj + 2), distanceFallOff);
 			}
 			vec3 viewDir = normalize(-viewPos.xyz);
 			float ao = 0.0;
 			for (int i = 0; i < DIRECTIONS; ++i) {
 
-				float angle = float(i) / float(DIRECTIONS) * PI;
-				vec4 sampleDir = vec4(cos(angle), sin(angle), 0., 0.5 + 0.5 * noiseTexel.w);
-				sampleDir.xyz = normalize(kernelMatrix * sampleDir.xyz);`
+				vec2 dCS = (DIRECTIONS == 3)
+					? (i == 0 ? vec2(1.0, 0.0) : (i == 1 ? vec2(0.5, 0.8660254) : vec2(-0.5, 0.8660254)))
+					: vec2(cos(float(i) / float(DIRECTIONS) * PI), sin(float(i) / float(DIRECTIONS) * PI));
+				vec4 sampleDir = vec4(tangent.x * dCS.x + bitangent.x * dCS.y, tangent.y * dCS.x + bitangent.y * dCS.y, 0.0, 0.5 + 0.5 * noiseTexel.w);`
       )
       .replace(
-        'vec3 sampleViewOffset = sampleDir.xyz * radiusToUse * sampleDir.w * pow(float(j + 1) / float(STEPS), distanceExponent);',
-        'vec3 sampleViewOffset = sampleDir.xyz * stepRad[j];'
+        `for (int j = 0; j < STEPS; ++j) {
+					vec3 sampleViewOffset = sampleDir.xyz * radiusToUse * sampleDir.w * pow(float(j + 1) / float(STEPS), distanceExponent);
+
+					vec3 sampleSceneUvDepth = getSceneUvAndDepth(viewPos + sampleViewOffset);
+					vec3 sampleSceneViewPos = getViewPosition(sampleSceneUvDepth.xy, sampleSceneUvDepth.z);
+					vec3 viewDelta = sampleSceneViewPos - viewPos;
+					if (abs(viewDelta.z) < thickness) {
+						float sampleCosHorizon = dot(viewDir, normalize(viewDelta));
+						cosHorizons.x += max(0., (sampleCosHorizon - cosHorizons.x) * mix(1., 2. / float(j + 2), distanceFallOff));
+					}
+
+					sampleSceneUvDepth = getSceneUvAndDepth(viewPos - sampleViewOffset);
+					sampleSceneViewPos = getViewPosition(sampleSceneUvDepth.xy, sampleSceneUvDepth.z);
+					viewDelta = sampleSceneViewPos - viewPos;
+					if (abs(viewDelta.z) < thickness) {
+						float sampleCosHorizon = dot(viewDir, normalize(viewDelta));
+						cosHorizons.y += max(0., (sampleCosHorizon - cosHorizons.y) * mix(1., 2. / float(j + 2), distanceFallOff));
+					}
+				}`,
+        `for (int j = 0; j < STEPS; ++j) {
+					vec3 sampleViewOffset = sampleDir.xyz * stepRad[j];
+					float fall = stepFall[j];
+
+					vec3 sampleSceneUvDepth = getSceneUvAndDepth(viewPos + sampleViewOffset);
+					float sInvW = 1.0 / (cameraProjectionMatrixInverse[2][3] * (sampleSceneUvDepth.z * 2.0 - 1.0) + cameraProjectionMatrixInverse[3][3]);
+					float dzP = (-sInvW) - viewPos.z;
+					if (abs(dzP) < thickness) {
+						vec2 nxyP = sampleSceneUvDepth.xy * 2.0 - 1.0;
+						vec3 viewDelta = vec3(
+							(cameraProjectionMatrixInverse[0][0] * nxyP.x + cameraProjectionMatrixInverse[3][0]) * sInvW - viewPos.x,
+							(cameraProjectionMatrixInverse[1][1] * nxyP.y + cameraProjectionMatrixInverse[3][1]) * sInvW - viewPos.y,
+							dzP
+						);
+						float sampleCosHorizon = dot(viewDir, normalize(viewDelta));
+						cosHorizons.x += max(0., (sampleCosHorizon - cosHorizons.x) * fall);
+					}
+
+					sampleSceneUvDepth = getSceneUvAndDepth(viewPos - sampleViewOffset);
+					sInvW = 1.0 / (cameraProjectionMatrixInverse[2][3] * (sampleSceneUvDepth.z * 2.0 - 1.0) + cameraProjectionMatrixInverse[3][3]);
+					float dzN = (-sInvW) - viewPos.z;
+					if (abs(dzN) < thickness) {
+						vec2 nxyN = sampleSceneUvDepth.xy * 2.0 - 1.0;
+						vec3 viewDelta = vec3(
+							(cameraProjectionMatrixInverse[0][0] * nxyN.x + cameraProjectionMatrixInverse[3][0]) * sInvW - viewPos.x,
+							(cameraProjectionMatrixInverse[1][1] * nxyN.y + cameraProjectionMatrixInverse[3][1]) * sInvW - viewPos.y,
+							dzN
+						);
+						float sampleCosHorizon = dot(viewDir, normalize(viewDelta));
+						cosHorizons.y += max(0., (sampleCosHorizon - cosHorizons.y) * fall);
+					}
+				}`
       )
       .replace(
         'ao = pow(ao, scale);\n\n\t\t\tgl_FragColor = FRAGMENT_OUTPUT;',
@@ -465,16 +568,18 @@ export function createPostPipeline(
           vec3 sampleDir = poissonDisk[i];
           vec2 offset = rotationMatrix * (sampleDir.xy * (1.0 + sampleDir.z * (radius - 1.0)) / resolution);
           vec2 sampleUv = vUv + offset;
-          vec4 sampleTex = textureLod(tDiffuse, sampleUv, 0.0);
           float sampleDepth = getDepth(sampleUv);
-          vec3 sampleNormal = normalize(sampleTex.gba * 2.0 - 1.0);
+          if (sampleDepth >= 0.99995) continue;
           vec3 viewPosSample = getViewPosition(sampleUv, sampleDepth);
-
-          float normalDiff = dot(viewNormal, sampleNormal);
-          float normalSimilarity = pow(max(normalDiff, 0.0), normalPhi);
-          float lumaSimilarity = max(1.0 - abs(sampleTex.r - centerAo) / lumaPhi, 0.0);
           float depthDiff = abs(dot(viewPos - viewPosSample, viewNormal));
-          float depthSimilarity = max(1.0 - depthDiff / depthPhi, 0.0);
+          if (depthDiff >= depthPhi) continue;
+          vec4 sampleTex = textureLod(tDiffuse, sampleUv, 0.0);
+          vec3 sampleNormal = normalize(sampleTex.gba * 2.0 - 1.0);
+          float normalDiff = dot(viewNormal, sampleNormal);
+          if (normalDiff <= 0.0) continue;
+          float normalSimilarity = pow(normalDiff, normalPhi);
+          float lumaSimilarity = max(1.0 - abs(sampleTex.r - centerAo) / lumaPhi, 0.0);
+          float depthSimilarity = 1.0 - depthDiff / depthPhi;
           float w = lumaSimilarity * depthSimilarity * normalSimilarity;
 
           denoised += w * sampleTex.r;

@@ -178,9 +178,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85/c86/c87/c88 Shader Consolidation + Zero-VGPR-Spill Packed normalMap.a + Single-Fetch dfgLUT + Sun-Lobe Early-Out + VS WorldPos Reuse:
+  // c79/c83/c85/c86/c87/c88/c89 Shader Consolidation + Packed normalMap.a + Single-Fetch dfgLUT + Sun/Hemi IBL Early-Out + Squared-Dist Toksvig/Fog:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v34-vsfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v35-toksvigfast-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -326,22 +326,27 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           !isLambert
             ? wireMode
               ? `
-        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, sun-lobe early-out!)
+        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, sun-lobe & hemi early-out!)
         vec3 evalSilverRad(vec3 r, float rough) {
           float ny = r.y;
           float ns = dot(r, SILVER_IBL_SUN);
           float sh = 0.5 + 0.5 * ns;
           float upT = clamp((ny + 0.1397) * 3.5791, 0.0, 1.0);
           float upW = upT * upT * (3.0 - 2.0 * upT);
-          float t = sqrt(max(0.0, ny) + 0.00496);
-          float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
-          float hx = ny * 5.571;
-          float hx2 = hx * hx;
-          float ho = 1.0 - 0.2283 * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
-          vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
-          float down = min(1.0, max(0.0, -ny));
-          float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-          vec3 sharp = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
+          vec3 sharp = vec3(0.0);
+          if (upW > 0.0) {
+            float t = sqrt(max(0.0, ny) + 0.00496);
+            float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
+            float hx = ny * 5.571;
+            float hx2 = hx * hx;
+            float ho = 1.0 - 0.2283 * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
+            sharp = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * (ho * upW);
+          }
+          if (upW < 1.0) {
+            float down = min(1.0, max(0.0, -ny));
+            float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
+            sharp += vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02) * (1.0 - upW);
+          }
           if (ns > 0.0) {
             float sd2 = ns * ns;
             float sd4 = sd2 * sd2;
@@ -364,16 +369,20 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           float upT = clamp((ny + hw) / (2.0 * hw), 0.0, 1.0);
           float upW = upT * upT * (3.0 - 2.0 * upT);
 
-          float t = sqrt(max(0.0, ny) + 0.05 * r2);
-          float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
-          float hx = ny / (0.085 + 0.30 * rough);
-          float hx2 = hx * hx;
-          float ho = 1.0 - (0.48 / ((1.0 + 3.5 * rough) * (1.0 + hx2 * (1.0 + 0.5 * hx2)))) * (1.0 - 0.45 * sh);
-          vec3 skyRgb = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * ho;
-
-          float down = min(1.0, max(0.0, -ny));
-          float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-          vec3 sharp = mix(vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02), skyRgb, upW);
+          vec3 sharp = vec3(0.0);
+          if (upW > 0.0) {
+            float t = sqrt(max(0.0, ny) + 0.05 * r2);
+            float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
+            float hx = ny / (0.085 + 0.30 * rough);
+            float hx2 = hx * hx;
+            float ho = 1.0 - (0.48 / ((1.0 + 3.5 * rough) * (1.0 + hx2 * (1.0 + 0.5 * hx2)))) * (1.0 - 0.45 * sh);
+            sharp = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * (ho * upW);
+          }
+          if (upW < 1.0) {
+            float down = min(1.0, max(0.0, -ny));
+            float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
+            sharp += vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02) * (1.0 - upW);
+          }
 
           // c87 Exact Sun-Hemisphere Early-Out: skips 1 sqrt + 3 divisions + 15 muls on ~50% of PBR pixels (ns<=0 -> sunSum===0.0, 0.000000 MAE!)
           if (ns > 0.0) {
@@ -441,8 +450,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 dndu = dFdx(normal);
            vec3 dndv = dFdy(normal);
            float normalVar = dot(dndu, dndu) + dot(dndv, dndv);
-           float distAA = length(cameraPosition - vSilverWorldPos);
-           float farRoughBoost = smoothstep(64.0, 280.0, distAA) * 0.22;
+           float _d2AA = dot(vViewPosition, vViewPosition);
+           float farRoughBoost = _d2AA > 4096.0 ? smoothstep(64.0, 280.0, sqrt(_d2AA)) * 0.22 : 0.0;
            float kernelRough2 = min(3.6 * normalVar, 0.54);
            roughnessFactor = sqrt(clamp(roughnessFactor * roughnessFactor + kernelRough2 + farRoughBoost, 0.044, 1.0));
          }`
@@ -1010,13 +1019,20 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     }
 
     // Replace standard fog with UE5 / Inigo Quilez Closed-Form Exponential Height-Fog Integral:
-    // c70/c85: precomputed frame-constant uFogCamParams + lazy sunAlign/sqrt only when used (0.00 visual diff!)
+    // c70/c85/c89: precomputed frame-constant uFogCamParams + squared-distance early-out & single inversesqrt (0.00 visual diff!)
+    const needsRayBeforeFog = Boolean(wireMode || surfaceMode === 'metal' || surfaceMode === 'farRoof' || surfaceMode === 'farCompound');
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <fog_fragment>',
       `{
          vec3 camToPos = vSilverWorldPos - cameraPosition;
-         float dist = length(camToPos);
-         vec3 rayDir = camToPos / max(dist, 0.001);
+         float _fogD2 = dot(camToPos, camToPos);
+         ${
+           needsRayBeforeFog
+             ? `float _fogInvD = inversesqrt(max(_fogD2, 1e-6));
+         float dist = _fogD2 * _fogInvD;
+         vec3 rayDir = camToPos * _fogInvD;`
+             : ''
+         }
 
          // Analytical silver metallic sky-bounce & sun sheen for lightweight Lambert farRoof/farCompound (rimLight & IBL already injected in lights_fragment_maps!)
          ${
@@ -1070,10 +1086,17 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              : ''
          }
 
-         // c71 Exact Zero-Loss Foreground Fog Early-Out:
-         // When dist <= 28.0m, effDist=0, midAirOptical=0, farDist=0 -> totalFog === 0.0 identically!
-         // Skips 6x exp() + 3x sin/cos + 12x smoothstep() on 40-85% of foreground Retina pixels (0.000 MAE!)
-         if (dist > 28.0) {
+         // c71/c89 Exact Zero-Loss Foreground Fog Early-Out:
+         // When dist <= 28.0m (_fogD2 <= 784.0), totalFog === 0.0 identically!
+         // Non-metal/wire materials also skip sqrt + rayDir normalization completely on foreground pixels (0.000 MAE!)
+         if (_fogD2 > 784.0) {
+           ${
+             needsRayBeforeFog
+               ? ''
+               : `float _fogInvD = inversesqrt(max(_fogD2, 1e-6));
+           float dist = _fogD2 * _fogInvD;
+           vec3 rayDir = camToPos * _fogInvD;`
+           }
            float sunAlign = max(0.0, dot(rayDir, uSunDir));
            float sunAlign2 = sunAlign * sunAlign;
            float sunAlign25 = sunAlign2 * sqrt(sunAlign);

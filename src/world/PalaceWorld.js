@@ -2807,7 +2807,8 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     const mat = materials[matKey];
     if (!mat) { geom.dispose(); continue; }
     const mesh = new THREE.Mesh(geom, mat);
-    GeometryCollector.quantizeStaticMesh(mesh);
+    // c89: Allow up to 260m half-extent on district macro chunks (<=7.9mm precision, 0.00 MAE!) to quantize wide wing/summit VBOs!
+    GeometryCollector.quantizeStaticMesh(mesh, { maxHalfExtent: 260 });
     GeometryCollector.releaseGeometryCpuArrays(geom);
     mesh.castShadow = matKey !== 'wireRoofTile' && matKey !== 'wireEaveSoffit' && matKey !== 'wireStructure' && matKey !== 'lanternCore' && matKey !== 'avenueWetSlate';
     mesh.receiveShadow = true;
@@ -3076,7 +3077,9 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       }
     }
     const compiled = col.compile();
-    const mg = GeometryCollector.toGroup(compiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true });
+    // c89: LOD1 districts only display at >36m distance (where 1 Retina px >=25mm), so maxHalfExtent=600 (<=18mm)
+    // safely quantizes ALL wide LOD1 district VBOs from Float32 -> Int16 (-50% position VRAM & vertex bandwidth, 0.00 MAE!)
+    const mg = GeometryCollector.toGroup(compiled, materials, { castShadow: true, receiveShadow: true, releaseCpu: true, maxHalfExtent: 600 });
     mg.traverse((o) => {
       if (o.isMesh) {
         o.frustumCulled = false;

@@ -728,7 +728,7 @@ export class GeometryCollector {
   /**
    * Converts compiled archetype (Map OR spatial chunk array) into a Three.js Group.
    */
-  static toGroup(compiled, materials, { castShadow = true, receiveShadow = true, releaseCpu = false } = {}) {
+  static toGroup(compiled, materials, { castShadow = true, receiveShadow = true, releaseCpu = false, maxHalfExtent = 180 } = {}) {
     const group = new THREE.Group();
     const entries = Array.isArray(compiled)
       ? compiled.map((c) => [c.materialKey, c.geometry])
@@ -738,7 +738,7 @@ export class GeometryCollector {
       const mat = materials[key];
       if (!mat) continue;
       const mesh = new THREE.Mesh(geom, mat);
-      GeometryCollector.quantizeStaticMesh(mesh);
+      GeometryCollector.quantizeStaticMesh(mesh, { maxHalfExtent });
       if (releaseCpu) GeometryCollector.releaseGeometryCpuArrays(geom);
       const isTransparentWire =
         key === 'wireRoofTile' || key === 'wireEaveSoffit' || key === 'wireStructure' || key === 'lanternCore';
