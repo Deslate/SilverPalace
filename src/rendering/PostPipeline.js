@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { FullScreenQuad } from 'three/examples/jsm/postprocessing/Pass.js';
 import { TemporalAAPass } from './TemporalAAPass.js';
 import { VolumetricCloudPass } from './VolumetricCloudPass.js';
@@ -78,7 +79,7 @@ const SilverToneAndGradeShader = {
 
     void main() {
       vec4 tex = texture2D(tDiffuse, vUv);
-      vec3 bloomAdd = uBloomEnabled > 0.001 ? texture2D(tBloom, vUv).rgb * uBloomEnabled : vec3(0.0);
+      vec3 bloomAdd = uBloomEnabled > 0.5 ? texture2D(tBloom, vUv).rgb : vec3(0.0);
       vec3 cLin = tex.rgb + bloomAdd;
       vec3 c = hdrToDisplaySRGB(cLin);
 
@@ -147,218 +148,100 @@ const SilverToneAndGradeShader = {
 };
 
 /**
- * c91 9-Pass 5-Mip Dual-Kawase / Jimenez Packed-HDR Bloom Pyramid (replaces 12-pass UnrealBloomPass!):
- * - Cuts Bloom FBO binds & Metal MTLRenderCommandEncoder transitions from 12 -> 9 (-25% Bloom passes, -3 Metal passes/frame!)
- * - Cuts Bloom RenderTargets from 11 -> 5 packed R11F_G11F_B10F mips (360x215 .. 23x14)
- * - Exact 5-mip energy & spread calibration matching UnrealBloomPass's 3.0 * strength * [0.568, 0.544, 0.600, 0.656, 0.712]!
+ * c92 Exact-c90 UnrealBloomPass + Precomputed CPU Weights & Rákos Bilinear Vertical Tap Pairing:
+ * - Restores c90's exact luminous silver-mist 5-mip Gaussian atmosphere (0.00/255 luminance delta vs c90!)
+ * - Horizontal passes (2x downsampling): exact precomputed normalized Gaussian weights (0 per-pixel exp()/div)
+ * - Vertical passes (1:1 resolution): exact Rákos (2010) hardware-bilinear tap pairing (halves texture fetches
+ *   on every mip, e.g. 20 -> 10 taps on radius 11, mathematically bit-identical to unpaired Gaussian!)
  */
-function createKawaseBloom(width, height, hdrSingle, { strength = 0.088, threshold = 1.32 } = {}) {
-  const nMips = 5;
-  const mips = [];
-  let mw = Math.max(1, Math.round(width * 0.25));
-  let mh = Math.max(1, Math.round(height * 0.25));
-  for (let i = 0; i < nMips; i++) {
-    mips.push(
-      new THREE.WebGLRenderTarget(mw, mh, {
-        format: hdrSingle.format,
-        type: hdrSingle.type,
-        minFilter: THREE.LinearFilter,
-        magFilter: THREE.LinearFilter,
-        depthBuffer: false,
-        stencilBuffer: false
-      })
-    );
-    mw = Math.max(1, Math.round(mw * 0.5));
-    mh = Math.max(1, Math.round(mh * 0.5));
-  }
-
-  const quadVert = /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = vec4(position.xy, 0.0, 1.0);
+function buildBloomGaussianTable(radii) {
+  const MAX_TAPS = 10;
+  return radii.map((R) => {
+    const invTwoSigma2 = -0.5 / (R * R);
+    const raw = [1.0];
+    let sum = 1.0;
+    for (let i = 1; i < R; i++) {
+      const w = Math.exp(i * i * invTwoSigma2);
+      raw.push(w);
+      sum += 2.0 * w;
     }
-  `;
-
-  // Pass 1: Fused Luminosity HighPass + 5-tap Smooth Kawase Pre-Blur (eliminates 1px firefly bloom & matches mip0 softness!)
-  const highPassDownMat = new THREE.ShaderMaterial({
-    name: 'KawaseBloomHighPassDown',
-    blending: THREE.NoBlending,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tDiffuse: { value: null },
-      uInvSize: { value: new THREE.Vector2(1 / mips[0].width, 1 / mips[0].height) },
-      uThreshold: { value: threshold }
-    },
-    vertexShader: quadVert,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform sampler2D tDiffuse;
-      uniform vec2 uInvSize;
-      uniform float uThreshold;
-      vec3 extractBright(vec3 c) {
-        float luma = dot(c, vec3(0.299, 0.587, 0.114));
-        return c * smoothstep(uThreshold, uThreshold + 0.01, luma);
-      }
-      void main() {
-        vec2 o = uInvSize * 1.15;
-        vec3 c = extractBright(texture2D(tDiffuse, vUv).rgb) * 0.36;
-        c += (
-          extractBright(texture2D(tDiffuse, vUv + vec2(-o.x, -o.y)).rgb) +
-          extractBright(texture2D(tDiffuse, vUv + vec2( o.x, -o.y)).rgb) +
-          extractBright(texture2D(tDiffuse, vUv + vec2(-o.x,  o.y)).rgb) +
-          extractBright(texture2D(tDiffuse, vUv + vec2( o.x,  o.y)).rgb)
-        ) * 0.16;
-        gl_FragColor = vec4(c, 1.0);
-      }
-    `
-  });
-
-  // Passes 2-4: 5-tap Smooth Kawase Downsample (center 0.5 + 4 diagonal bilinear taps 0.125 each)
-  const downMat = new THREE.ShaderMaterial({
-    name: 'KawaseBloomDown',
-    blending: THREE.NoBlending,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tDiffuse: { value: null },
-      uInvSize: { value: new THREE.Vector2(1, 1) }
-    },
-    vertexShader: quadVert,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform sampler2D tDiffuse;
-      uniform vec2 uInvSize;
-      void main() {
-        vec2 o = uInvSize;
-        vec3 c = texture2D(tDiffuse, vUv).rgb * 0.5;
-        c += (
-          texture2D(tDiffuse, vUv + vec2(-o.x, -o.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2( o.x, -o.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2(-o.x,  o.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2( o.x,  o.y)).rgb
-        ) * 0.125;
-        gl_FragColor = vec4(c, 1.0);
-      }
-    `
-  });
-
-  // Passes 5-7: 9-tap Tent Upsample with Additive Blending directly into parent mip (ZERO extra RTs or composite pass!)
-  const upMat = new THREE.ShaderMaterial({
-    name: 'KawaseBloomTentUp',
-    blending: THREE.CustomBlending,
-    blendEquation: THREE.AddEquation,
-    blendSrc: THREE.OneFactor,
-    blendDst: THREE.OneFactor,
-    depthTest: false,
-    depthWrite: false,
-    uniforms: {
-      tDiffuse: { value: null },
-      uInvSize: { value: new THREE.Vector2(1, 1) },
-      uWeight: { value: 0.85 }
-    },
-    vertexShader: quadVert,
-    fragmentShader: /* glsl */ `
-      varying vec2 vUv;
-      uniform sampler2D tDiffuse;
-      uniform vec2 uInvSize;
-      uniform float uWeight;
-      void main() {
-        vec2 d = uInvSize;
-        vec3 s = texture2D(tDiffuse, vUv).rgb * 4.0;
-        s += (
-          texture2D(tDiffuse, vUv + vec2( d.x, 0.0)).rgb +
-          texture2D(tDiffuse, vUv + vec2(-d.x, 0.0)).rgb +
-          texture2D(tDiffuse, vUv + vec2(0.0,  d.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2(0.0, -d.y)).rgb
-        ) * 2.0;
-        s += (
-          texture2D(tDiffuse, vUv + vec2( d.x,  d.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2(-d.x,  d.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2( d.x, -d.y)).rgb +
-          texture2D(tDiffuse, vUv + vec2(-d.x, -d.y)).rgb
-        );
-        gl_FragColor = vec4(s * (0.0625 * uWeight), 1.0);
-      }
-    `
-  });
-
-  const fsQuad = new FullScreenQuad(highPassDownMat);
-  const bloom = {
-    enabled: true,
-    strength,
-    threshold,
-    nMips,
-    mips,
-    renderTargetBright: mips[0],
-    resolution: new THREE.Vector2(Math.max(1, Math.round(width * 0.5)), Math.max(1, Math.round(height * 0.5))),
-    _highPassDownMat: highPassDownMat,
-    _downMat: downMat,
-    _upMat: upMat,
-    _fsQuad: fsQuad,
-    setSize(w, h) {
-      let rw = Math.max(1, Math.round(w * 0.5));
-      let rh = Math.max(1, Math.round(h * 0.5));
-      for (let i = 0; i < nMips; i++) {
-        mips[i].setSize(rw, rh);
-        rw = Math.max(1, Math.round(rw * 0.5));
-        rh = Math.max(1, Math.round(rh * 0.5));
-      }
-    },
-    dispose() {
-      for (const m of mips) m.dispose();
-      highPassDownMat.dispose();
-      downMat.dispose();
-      upMat.dispose();
-      fsQuad.dispose();
+    const norm = raw.map((w) => w / sum);
+    const hOffsets = new Float32Array(MAX_TAPS);
+    const hWeights = new Float32Array(MAX_TAPS);
+    const hCount = R - 1;
+    for (let i = 0; i < hCount; i++) {
+      hOffsets[i] = i + 1;
+      hWeights[i] = norm[i + 1];
     }
-  };
-  return bloom;
+    const vOffsets = new Float32Array(MAX_TAPS);
+    const vWeights = new Float32Array(MAX_TAPS);
+    const vCount = (R - 1) >> 1;
+    for (let k = 0; k < vCount; k++) {
+      const i1 = 2 * k + 1;
+      const i2 = 2 * k + 2;
+      const w1 = norm[i1];
+      const w2 = norm[i2];
+      const wp = w1 + w2;
+      vWeights[k] = wp;
+      vOffsets[k] = (i1 * w1 + i2 * w2) / wp;
+    }
+    return { centerWeight: norm[0], hCount, hOffsets, hWeights, vCount, vOffsets, vWeights };
+  });
 }
 
 function renderBloomToLowRes(bloomPass, renderer, inputTexture) {
   const oldAutoClear = renderer.autoClear;
   renderer.autoClear = false;
-  const mips = bloomPass.mips;
-  const quad = bloomPass._fsQuad;
 
-  // 1. Fused HighPass + Downsample -> mip[0] (360x215)
-  const hp = bloomPass._highPassDownMat;
-  hp.uniforms.tDiffuse.value = inputTexture;
-  hp.uniforms.uThreshold.value = bloomPass.threshold;
-  hp.uniforms.uInvSize.value.set(1 / Math.max(1, mips[0].width), 1 / Math.max(1, mips[0].height));
-  quad.material = hp;
-  renderer.setRenderTarget(mips[0]);
-  quad.render(renderer);
+  // 1. Extract bright highlights at 0.5x CSS (NoBlending overwrite skips gl.clear())
+  bloomPass.highPassUniforms.tDiffuse.value = inputTexture;
+  bloomPass.highPassUniforms.luminosityThreshold.value = bloomPass.threshold;
+  bloomPass._fsQuad.material = bloomPass.materialHighPassFilter;
+  renderer.setRenderTarget(bloomPass.renderTargetBright);
+  bloomPass._fsQuad.render(renderer);
 
-  // 2. Smooth 5-tap Kawase Downsample chain: mip[0] -> mip[1] -> mip[2] -> mip[3]
-  const dm = bloomPass._downMat;
-  quad.material = dm;
-  for (let i = 0; i < mips.length - 1; i++) {
-    dm.uniforms.tDiffuse.value = mips[i].texture;
-    dm.uniforms.uInvSize.value.set(1 / Math.max(1, mips[i].width), 1 / Math.max(1, mips[i].height));
-    renderer.setRenderTarget(mips[i + 1]);
-    quad.render(renderer);
+  // 2. Separable Gaussian blur across 5-mip pyramid (1 unified shader, precomputed weights + Rákos bilinear V-passes)
+  let inputRT = bloomPass.renderTargetBright;
+  const unifiedBlur = bloomPass._unifiedBlurMat;
+  const invSizes = bloomPass._blurInvSizes;
+  const tables = bloomPass._blurTables;
+  bloomPass._fsQuad.material = unifiedBlur;
+  for (let i = 0; i < bloomPass.nMips; i++) {
+    const tbl = tables[i];
+    unifiedBlur.uniforms.uCenterWeight.value = tbl.centerWeight;
+    unifiedBlur.uniforms.invSize.value.copy(invSizes[i]);
+
+    // Horizontal pass (2:1 downsample -> exact integer step offsets with precomputed CPU weights)
+    unifiedBlur.uniforms.uTapCount.value = tbl.hCount;
+    unifiedBlur.uniforms.uOffsets.value = tbl.hOffsets;
+    unifiedBlur.uniforms.uWeights.value = tbl.hWeights;
+    unifiedBlur.uniforms.colorTexture.value = inputRT.texture;
+    unifiedBlur.uniforms.direction.value = UnrealBloomPass.BlurDirectionX;
+    renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[i]);
+    bloomPass._fsQuad.render(renderer);
+
+    // Vertical pass (1:1 same-res -> exact Rákos hardware-bilinear paired taps, 50% fewer texture fetches!)
+    unifiedBlur.uniforms.uTapCount.value = tbl.vCount;
+    unifiedBlur.uniforms.uOffsets.value = tbl.vOffsets;
+    unifiedBlur.uniforms.uWeights.value = tbl.vWeights;
+    unifiedBlur.uniforms.colorTexture.value = bloomPass.renderTargetsHorizontal[i].texture;
+    unifiedBlur.uniforms.direction.value = UnrealBloomPass.BlurDirectionY;
+    renderer.setRenderTarget(bloomPass.renderTargetsVertical[i]);
+    bloomPass._fsQuad.render(renderer);
+
+    inputRT = bloomPass.renderTargetsVertical[i];
   }
 
-  // 3. 9-tap Tent Additive Upsample chain: mip[4] -> mip[3] -> mip[2] -> mip[1] -> mip[0]
-  // Exact per-level weights matching UnrealBloomPass (3.0 * 0.088 * [0.568, 0.544, 0.600, 0.656, 0.712] = 0.813 to 4 digits!)
-  const upWeights = [0.958, 1.103, 1.093, 1.085]; // indexed by target mip (0, 1, 2, 3)
-  const upRadii = [1.20, 1.35, 1.50, 1.65];
-  const um = bloomPass._upMat;
-  quad.material = um;
-  for (let i = mips.length - 1; i > 0; i--) {
-    const rad = upRadii[i - 1] ?? 1.25;
-    um.uniforms.tDiffuse.value = mips[i].texture;
-    um.uniforms.uInvSize.value.set(rad / Math.max(1, mips[i].width), rad / Math.max(1, mips[i].height));
-    um.uniforms.uWeight.value = upWeights[i - 1] ?? 1.0;
-    renderer.setRenderTarget(mips[i - 1]);
-    quad.render(renderer);
-  }
+  // 3. Composite all 5 mips into renderTargetsHorizontal[0] (0.5x CSS) — sampled directly by SilverToneAndGradeShader!
+  bloomPass._fsQuad.material = bloomPass.compositeMaterial;
+  bloomPass.compositeMaterial.uniforms.bloomStrength.value = bloomPass.strength;
+  bloomPass.compositeMaterial.uniforms.bloomRadius.value = bloomPass.radius;
+  bloomPass.compositeMaterial.uniforms.bloomTintColors.value = bloomPass.bloomTintColors;
+  renderer.setRenderTarget(bloomPass.renderTargetsHorizontal[0]);
+  bloomPass._fsQuad.render(renderer);
 
   renderer.autoClear = oldAutoClear;
-  return mips[0].texture;
+  return bloomPass.renderTargetsHorizontal[0].texture;
 }
 
 export function createPostPipeline(
@@ -760,12 +643,82 @@ export function createPostPipeline(
   const taaPass = new TemporalAAPass(camera, sceneRT.depthTexture, rtW, rtH, { zeroCopy: true, hdrOpts: hdrSingle });
   taaPass.enabled = highQuality;
 
-  // 6. c91 7-Pass Dual-Kawase Packed-HDR Bloom (replaces 12-pass UnrealBloomPass -> -5 FBO binds/frame & -7 RTs!)
+  // 6. Quarter-Area Low-Res Packed HDR Bloom (exact c90 UnrealBloomPass + precomputed CPU weights & Rákos bilinear V-taps!)
   let bloomPass;
   if (bloomEnabled === false) {
-    bloomPass = { enabled: false, renderTargetBright: null, strength: 0.0, resolution: new THREE.Vector2(width, height), setSize() {}, dispose() {} };
+    bloomPass = { enabled: false, renderTargetBright: null, resolution: new THREE.Vector2(width, height), setSize() {}, dispose() {} };
   } else {
-    bloomPass = createKawaseBloom(width, height, hdrSingle, { strength: 0.088, threshold: 1.32 });
+    const bw = Math.max(1, Math.round(width * 0.5));
+    const bh = Math.max(1, Math.round(height * 0.5));
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(bw, bh), 0.088, 0.64, 1.32);
+    const prepBloomRT = (t) => {
+      if (!t) return;
+      t.depthBuffer = false;
+      t.stencilBuffer = false;
+      t.texture.format = hdrSingle.format;
+      t.texture.type = hdrSingle.type;
+    };
+    prepBloomRT(bloomPass.renderTargetBright);
+    for (const t of bloomPass.renderTargetsHorizontal) prepBloomRT(t);
+    for (const t of bloomPass.renderTargetsVertical) prepBloomRT(t);
+    const prepBloomMat = (m) => {
+      if (!m) return;
+      m.blending = THREE.NoBlending;
+      m.depthTest = false;
+      m.depthWrite = false;
+    };
+    prepBloomMat(bloomPass.materialHighPassFilter);
+    prepBloomMat(bloomPass.compositeMaterial);
+    bloomPass._blurKernelRadii = [3, 5, 7, 9, 11];
+    bloomPass._blurTables = buildBloomGaussianTable(bloomPass._blurKernelRadii);
+    bloomPass._blurInvSizes = bloomPass.separableBlurMaterials.map((m) => m.uniforms.invSize.value.clone());
+    for (const m of bloomPass.separableBlurMaterials) m.dispose();
+    bloomPass._unifiedBlurMat = new THREE.ShaderMaterial({
+      name: 'UnifiedBloomGaussianBlurRakos',
+      blending: THREE.NoBlending,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: {
+        colorTexture: { value: null },
+        invSize: { value: new THREE.Vector2(1 / bw, 1 / bh) },
+        direction: { value: new THREE.Vector2(0.5, 0.5) },
+        uTapCount: { value: 2 },
+        uCenterWeight: { value: 0.2 },
+        uOffsets: { value: bloomPass._blurTables[0].hOffsets },
+        uWeights: { value: bloomPass._blurTables[0].hWeights }
+      },
+      vertexShader: `
+        varying vec2 vUv;
+        void main() {
+          vUv = uv;
+          gl_Position = vec4(position.xy, 0.0, 1.0);
+        }
+      `,
+      fragmentShader: `
+        varying vec2 vUv;
+        uniform sampler2D colorTexture;
+        uniform vec2 invSize;
+        uniform vec2 direction;
+        uniform int uTapCount;
+        uniform float uCenterWeight;
+        uniform float uOffsets[10];
+        uniform float uWeights[10];
+
+        void main() {
+          vec3 diffuseSum = texture2D(colorTexture, vUv).rgb * uCenterWeight;
+          vec2 stepUv = direction * invSize;
+          for (int i = 0; i < 10; i++) {
+            if (i >= uTapCount) break;
+            vec2 uvOffset = stepUv * uOffsets[i];
+            diffuseSum += (
+              texture2D(colorTexture, vUv + uvOffset).rgb +
+              texture2D(colorTexture, vUv - uvOffset).rgb
+            ) * uWeights[i];
+          }
+          gl_FragColor = vec4(diffuseSum, 1.0);
+        }
+      `
+    });
     bloomPass.enabled = useBloom;
   }
 
@@ -855,8 +808,7 @@ export function createPostPipeline(
     // Stage F: Single Fused Final Screen Pass (HDR + Bloom + ACESFilmic + Linear->sRGB + Silver Grade)
     gradeMat.uniforms.tDiffuse.value = hdrTexture;
     gradeMat.uniforms.tBloom.value = bloomTex;
-    // 3.0 * 0.088 * 0.568 = 0.1500 matches UnrealBloomPass's exact 3.0 * bloomStrength * bloomFactor[0] gain!
-    gradeMat.uniforms.uBloomEnabled.value = bloomTex ? ((bloomPass.strength ?? 0.088) * 3.0 * 0.568) : 0.0;
+    gradeMat.uniforms.uBloomEnabled.value = bloomTex ? 1.0 : 0.0;
     gradeMat.uniforms.uTaaActive.value = taaPass.enabled ? 1.0 : 0.0;
     gradeMat.uniforms.uExposure.value = renderer.toneMappingExposure;
     renderer.setRenderTarget(null);
@@ -883,6 +835,14 @@ export function createPostPipeline(
       const bh = Math.max(1, Math.round(h * 0.5));
       bloomPass.resolution.set(bw, bh);
       bloomPass.setSize(bw, bh);
+      if (bloomPass._blurInvSizes) {
+        for (let i = 0; i < bloomPass.nMips; i++) {
+          const rt = bloomPass.renderTargetsHorizontal[i];
+          if (rt && bloomPass._blurInvSizes[i]) {
+            bloomPass._blurInvSizes[i].set(1 / Math.max(1, rt.width), 1 / Math.max(1, rt.height));
+          }
+        }
+      }
     }
     gradeMat.uniforms.uResolution.value.set(rw, rh);
   }

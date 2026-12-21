@@ -681,8 +681,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c91',
-    perfProfile: `c91_${activePerfProfile.id}`,
+    version: 'c92',
+    perfProfile: `c92_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

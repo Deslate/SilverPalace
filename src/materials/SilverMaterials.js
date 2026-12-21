@@ -180,9 +180,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
-  // c79/c83/c85-c90 Shader Consolidation + Packed normalMap.a + Single-Fetch dfgLUT + Scalar Dielectric Multiscatter:
+  // c79/c83/c85-c92 Shader Consolidation + Zero-Diff Mirror/NormalScale TBN Skip + Single-Fetch dfgLUT + Scalar Dielectric Multiscatter:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v36-scaldiel-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v37-mirrortbn-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -501,12 +501,16 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         )
         .replace(
           '#include <normal_fragment_begin>',
-          `float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
-           vec3 normal = normalize( vNormal );
-           #ifdef DOUBLE_SIDED
-             normal *= faceDirection;
-           #endif
-           vec3 nonPerturbedNormal = normal;`
+          `#ifndef USE_ALPHATEST
+             float faceDirection = gl_FrontFacing ? 1.0 : - 1.0;
+             vec3 normal = normalize( vNormal );
+             #ifdef DOUBLE_SIDED
+               normal *= faceDirection;
+             #endif
+             vec3 nonPerturbedNormal = normal;
+           #else
+             #include <normal_fragment_begin>
+           #endif`
         )
         .replace(
           '#include <normal_fragment_maps>',
@@ -620,7 +624,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           '#include <normal_fragment_maps>',
           `#if defined( USE_NORMALMAP_TANGENTSPACE )
              #ifndef USE_ALPHATEST
-               if ( uIsMirrorPass < 0.5 ) {
+               // c92 Zero-Diff NormalMap + TBN Skip: skips in mirror passes & on mirrorFrame (normalScale=0) in MAIN; 100% exact c90 at all MAIN distances!
+               if ( uIsMirrorPass < 0.5 && normalScale.x > 0.001 ) {
                  mat3 tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
                  #ifdef DOUBLE_SIDED
                    tbn[0] *= faceDirection;

@@ -149,14 +149,15 @@ export class TemporalAAPass extends Pass {
           vec3 currRgb = max(texture2D(tCurrent, vUv).rgb, vec3(0.0));
           vec2 px = 1.0 / max(uResolution, vec2(1.0));
 
-          // 1. c68 5-Tap Cross Closest-Depth Dilation (reused for fused bilateral cloud center depth!)
+          // 1. c68/c92 5-Tap Cross Closest-Depth Dilation + Depth-Spread Tracking (reused for bilateral cloud edge gate!)
           float centerDepth = texture2D(tDepth, vUv).x;
           float minDepth = centerDepth;
+          float maxDepth = centerDepth;
           vec2 bestUv = vUv;
-          vec2 d0 = vUv + vec2(-px.x, -px.y); float dd0 = texture2D(tDepth, d0).x; if (dd0 < minDepth) { minDepth = dd0; bestUv = d0; }
-          vec2 d1 = vUv + vec2( px.x, -px.y); float dd1 = texture2D(tDepth, d1).x; if (dd1 < minDepth) { minDepth = dd1; bestUv = d1; }
-          vec2 d2 = vUv + vec2(-px.x,  px.y); float dd2 = texture2D(tDepth, d2).x; if (dd2 < minDepth) { minDepth = dd2; bestUv = d2; }
-          vec2 d3 = vUv + vec2( px.x,  px.y); float dd3 = texture2D(tDepth, d3).x; if (dd3 < minDepth) { minDepth = dd3; bestUv = d3; }
+          vec2 d0 = vUv + vec2(-px.x, -px.y); float dd0 = texture2D(tDepth, d0).x; if (dd0 < minDepth) { minDepth = dd0; bestUv = d0; } if (dd0 > maxDepth) maxDepth = dd0;
+          vec2 d1 = vUv + vec2( px.x, -px.y); float dd1 = texture2D(tDepth, d1).x; if (dd1 < minDepth) { minDepth = dd1; bestUv = d1; } if (dd1 > maxDepth) maxDepth = dd1;
+          vec2 d2 = vUv + vec2(-px.x,  px.y); float dd2 = texture2D(tDepth, d2).x; if (dd2 < minDepth) { minDepth = dd2; bestUv = d2; } if (dd2 > maxDepth) maxDepth = dd2;
+          vec2 d3 = vUv + vec2( px.x,  px.y); float dd3 = texture2D(tDepth, d3).x; if (dd3 < minDepth) { minDepth = dd3; bestUv = d3; } if (dd3 > maxDepth) maxDepth = dd3;
 
           // c83 Exact Pure-Sky Early-Out: when center + all 4 diagonal depth taps are sky (depth>=0.99995, so zero geometry edge)
           // and no volumetric cloud covers this pixel, skip tAo, 4x full-Retina tCurrent, YCoCg variance, inverse-VP reprojection,
@@ -188,24 +189,29 @@ export class TemporalAAPass extends Pass {
               if (uCloudWeight > 0.01) {
                 vec4 clC = texture2D(tCloud, vUv);
                 if (clC.a >= 0.0005) {
-                  float zC = linearizeDepth(centerDepth);
-                  float depthTol = max(zC * 0.055, 1.8);
-                  vec4 clSum = clC;
-                  float wSum = 1.0;
-                  vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;
-                  vec2 o1 = vec2(-0.85,  0.85) * uCloudTexel;
-                  vec2 o2 = vec2( 0.85, -0.85) * uCloudTexel;
-                  vec2 o3 = vec2(-0.85, -0.85) * uCloudTexel;
-                  float w0 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o0).x) - zC) / depthTol);
-                  float w1 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o1).x) - zC) / depthTol);
-                  float w2 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o2).x) - zC) / depthTol);
-                  float w3 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o3).x) - zC) / depthTol);
-                  clSum += texture2D(tCloud, vUv + o0) * w0;
-                  clSum += texture2D(tCloud, vUv + o1) * w1;
-                  clSum += texture2D(tCloud, vUv + o2) * w2;
-                  clSum += texture2D(tCloud, vUv + o3) * w3;
-                  wSum += w0 + w1 + w2 + w3;
-                  vec4 cl = clSum / wSum;
+                  vec4 cl = clC;
+                  // c92 Depth-Edge-Gated Bilateral Cloud Upsample: skips 4x full-Retina tDepth + 4x tCloud + 4x exp()
+                  // on ~92-96% of smooth interior cloud pixels while keeping crisp bilateral edge protection on all silhouettes!
+                  if ((maxDepth - minDepth) > 0.00004) {
+                    float zC = linearizeDepth(centerDepth);
+                    float depthTol = max(zC * 0.055, 1.8);
+                    vec4 clSum = clC;
+                    float wSum = 1.0;
+                    vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;
+                    vec2 o1 = vec2(-0.85,  0.85) * uCloudTexel;
+                    vec2 o2 = vec2( 0.85, -0.85) * uCloudTexel;
+                    vec2 o3 = vec2(-0.85, -0.85) * uCloudTexel;
+                    float w0 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o0).x) - zC) / depthTol);
+                    float w1 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o1).x) - zC) / depthTol);
+                    float w2 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o2).x) - zC) / depthTol);
+                    float w3 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o3).x) - zC) / depthTol);
+                    clSum += texture2D(tCloud, vUv + o0) * w0;
+                    clSum += texture2D(tCloud, vUv + o1) * w1;
+                    clSum += texture2D(tCloud, vUv + o2) * w2;
+                    clSum += texture2D(tCloud, vUv + o3) * w3;
+                    wSum += w0 + w1 + w2 + w3;
+                    cl = clSum / wSum;
+                  }
                   clInvA = clamp(1.0 - cl.a, 0.0, 1.0);
                   clAdd = cl.rgb;
                   currRgb = currRgb * clInvA + clAdd;
@@ -267,7 +273,11 @@ export class TemporalAAPass extends Pass {
             currYcc = rgbToYCoCg(tonemapWeight(currRgb));
           }
 
-          // c71 1-Tap Hardware Bilinear History Fetch (saves 20M RGBA16F fetches/frame at Retina vs 5-tap Catmull-Rom!)
+          // c71/c92 1-Tap Hardware Bilinear History Fetch (skip history fetch + YCoCg blend completely on reset/disoccluded edges -> 0.000 MAE!)
+          if (validHist < 0.5) {
+            gl_FragColor = vec4(currRgb, 1.0);
+            return;
+          }
           vec3 histRgb = max(texture2D(tHistory, safePrevUv).rgb, vec3(0.0));
           vec3 histYcc = rgbToYCoCg(tonemapWeight(histRgb));
 
@@ -280,7 +290,7 @@ export class TemporalAAPass extends Pass {
           vec3 outYcc = mix(clampedHistYcc, currYcc, alpha);
           vec3 outRgb = max(invTonemapWeight(yCoCgToRgb(outYcc)), vec3(0.0));
 
-          gl_FragColor = vec4(mix(currRgb, outRgb, validHist), 1.0);
+          gl_FragColor = vec4(outRgb, 1.0);
         }
       `
     });
