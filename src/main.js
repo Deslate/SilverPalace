@@ -78,7 +78,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c94 默认移动端 (逐帧同步主地面/水池反射 / 反拖影TAA / 前瞻无突现LOD1 / c90原生光晕)',
+        label: 'c95 默认移动端 (低空轻盈掠行+左右微转向 / 逐帧同步地面水池反射 / 反拖影TAA / 前瞻无突现LOD1)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -116,7 +116,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c94 默认桌面/Mac Retina (逐帧同步主地面/水池反射 / 反拖影TAA / 前瞻无突现LOD1 / c90原生光晕)',
+        label: 'c95 默认桌面/Mac Retina (第一人称低空掠行+Shift洋流遨游+动态FOV+左右微转向 / 逐帧同步反射)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -490,7 +490,7 @@ async function boot() {
     }
     if (btnMode) {
       btnMode.classList.toggle('active', controller.flyMode);
-      btnMode.textContent = controller.flyMode ? '切换步行' : '自由飞行';
+      btnMode.textContent = controller.flyMode ? '低空掠行' : '自由升空';
     }
     if (btnLock) {
       btnLock.classList.toggle('active', controller.pointerLocked);
@@ -591,8 +591,7 @@ async function boot() {
     const isMob = syncMobileLayoutClass();
     const asp = window.innerWidth / Math.max(1, window.innerHeight);
     camera.aspect = asp;
-    camera.fov = computeAdaptiveFov(asp);
-    camera.updateProjectionMatrix();
+    controller.setBaseFov(computeAdaptiveFov(asp));
     const dprCap = resolveMaxDpr(isMob);
     const pr = Math.min(window.devicePixelRatio || 1, dprCap);
     renderer.setPixelRatio(pr);
@@ -701,8 +700,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c94',
-    perfProfile: `c94_${activePerfProfile.id}`,
+    version: 'c95',
+    perfProfile: `c95_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
@@ -770,6 +769,11 @@ async function boot() {
     },
     getPosition: () => [camera.position.x, camera.position.y, camera.position.z],
     getControlState: () => controller.getControlState(),
+    getMotionState: () => controller.getMotionState(),
+    stepControllerFrame: (dt = 0.016, forceAllMirrors = false) => {
+      controller.update(dt);
+      renderFrame(dt, forceAllMirrors);
+    },
     recoverToSafeGround: () => controller.recoverToSafeGround(),
     getWalkableMetrics: () => ({ ...world.stats.walkableMetrics }),
     auditWalkPath: (waypoints, startFootY = null) => {
@@ -1093,7 +1097,7 @@ async function boot() {
     if (hudTick % 6 === 0 && coordsEl) {
       const p = camera.position;
       coordsEl.textContent = `X ${p.x.toFixed(0)} · Y ${p.y.toFixed(1)} · Z ${p.z.toFixed(0)} | ${
-        controller.tourActive ? '连续漫游' : controller.flyMode ? '自由飞行' : '步行'
+        controller.tourActive ? '连续漫游' : controller.flyMode ? '自由升空' : '低空掠行'
       } · ${Math.round(smoothFps)} FPS`;
     }
   }
