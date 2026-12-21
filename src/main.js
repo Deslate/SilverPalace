@@ -78,7 +78,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c93 默认移动端 (原生清晰度 / 2xMSAA+2xAniso稳态地面镜 / 前瞻无突现LOD1 / c90原生光晕)',
+        label: 'c94 默认移动端 (逐帧同步主地面/水池反射 / 反拖影TAA / 前瞻无突现LOD1 / c90原生光晕)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -96,7 +96,10 @@ const buildDefaultProfile = (isMob) =>
           heroSamples: 2,
           subSamples: 0,
           distantReflectMaxRank: 0,
-          maxLivePassesPerFrame: 1
+          maxLivePassesPerFrame: 1,
+          syncPrimaryGround: true,
+          groundSyncMaxDist: 34,
+          wallPassWhenGroundSync: 'nearDirtyMobile'
         },
         cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
         postOptions: {
@@ -113,7 +116,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c93 默认桌面/Mac Retina (原生Retina / 2xMSAA+2xAniso稳态地面镜 / 前瞻无突现LOD1 / c90原生光晕)',
+        label: 'c94 默认桌面/Mac Retina (逐帧同步主地面/水池反射 / 反拖影TAA / 前瞻无突现LOD1 / c90原生光晕)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -131,7 +134,10 @@ const buildDefaultProfile = (isMob) =>
           heroSamples: 2,
           subSamples: 0,
           distantReflectMaxRank: 1,
-          maxLivePassesPerFrame: 1
+          maxLivePassesPerFrame: 1,
+          syncPrimaryGround: true,
+          groundSyncMaxDist: 42,
+          wallPassWhenGroundSync: 'nearDirty'
         },
         cloudOptions: { coarseSteps: 18, fineNear: 15, fineMid: 10, fineFar: 7 },
         postOptions: {
@@ -683,6 +689,9 @@ async function boot() {
     updateMainLodRef();
     world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
+    if (post.taaPass?.setHorizontalReflectorRects) {
+      post.taaPass.setHorizontalReflectorRects(world.mirrorSystem.visibleHorizontalRects);
+    }
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
     world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
     post.composer.render();
@@ -692,8 +701,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c93',
-    perfProfile: `c93_${activePerfProfile.id}`,
+    version: 'c94',
+    perfProfile: `c94_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
@@ -714,9 +723,7 @@ async function boot() {
     stepBenchmarkFrame: (dt = 0.016, { forceAllMirrors = false, yawDelta = 0, forwardDist = 0 } = {}) => {
       if (yawDelta !== 0) {
         controller.yaw += yawDelta;
-        camera.rotation.order = 'YXZ';
-        camera.rotation.y = controller.yaw;
-        camera.rotation.x = controller.pitch;
+        camera.rotation.set(controller.pitch, controller.yaw, 0, 'YXZ');
       }
       if (forwardDist !== 0) {
         const fwd = new THREE.Vector3(0, 0, -1).applyEuler(camera.rotation);
@@ -755,6 +762,10 @@ async function boot() {
     },
     setTaaEnabled: (enabled) => {
       post.taaPass.enabled = Boolean(enabled);
+      post.taaPass.reset();
+    },
+    setTaaReflBypass: (enabled) => {
+      post.taaPass.reflBypassEnabled = Boolean(enabled);
       post.taaPass.reset();
     },
     getPosition: () => [camera.position.x, camera.position.y, camera.position.z],

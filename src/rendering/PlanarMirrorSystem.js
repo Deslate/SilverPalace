@@ -218,7 +218,10 @@ export class PlanarMirrorSystem {
       subSamples = 4,
       distantReflectMaxRank = 999, // >= maxPlanarSlots: all mirrors reflect Layer 1 distantRealmGroup (default c63!)
       maxLivePassesPerFrame = null, // null: default c63 behavior; integer (e.g. 1): strict live head-turn spike cap!
-      shadowCollisionPolicy = 'C'
+      shadowCollisionPolicy = 'C',
+      syncPrimaryGround = true, // c94: 100% per-frame synchronous exact-camera render for primary visible ground/water (like native Reflector!)
+      groundSyncMaxDist = 40.0, // surface-edge distance within which a visible horizontal ground/water plane gets dedicated sync pass
+      wallPassWhenGroundSync = 1 // 1: dedicated wall pass on non-shadow frames; 'nearDirty': mobile budget guard (wall pass only if close hero wall dirty)
     } = {}
   ) {
     this.sharedUniforms = sharedUniforms;
@@ -226,6 +229,10 @@ export class PlanarMirrorSystem {
     this.heroSlotCount = Math.min(heroSlotCount, maxPlanarSlots);
     this.distantReflectMaxRank = distantReflectMaxRank;
     this.maxLivePassesPerFrame = maxLivePassesPerFrame;
+    this.syncPrimaryGround = Boolean(syncPrimaryGround);
+    this.groundSyncMaxDist = groundSyncMaxDist;
+    this.wallPassWhenGroundSync = wallPassWhenGroundSync;
+    this.visibleHorizontalRects = [];
     this.planeGroups = [];
     this.panels = [];
     this.excludeObjects = [];
@@ -371,7 +378,16 @@ export class PlanarMirrorSystem {
     }
 
     // Pure optical parallax thresholds (zero artificial frame-skipping starvation!)
-    if (group.minDist < 22.0) {
+    if (group.isHorizontal) {
+      // c94 Secondary non-primary pools use tighter parallax thresholds so distant pools stay tightly synced too
+      if (group.minDist < 22.0) {
+        if (angularErr > 0.0035) return false;
+      } else if (group.minDist > 35.0) {
+        if (angularErr > 0.009) return false;
+      } else {
+        if (angularErr > 0.006) return false;
+      }
+    } else if (group.minDist < 22.0) {
       if (angularErr > 0.0055) return false;
     } else if (group.minDist > 35.0) {
       if (angularErr > 0.012) return false;
@@ -613,9 +629,15 @@ export class PlanarMirrorSystem {
     const hw = width * 0.5;
     const hh = height * 0.5;
     const samplePts = [];
+    let minX = 1e9, maxX = -1e9, minZ = 1e9, maxZ = -1e9;
     for (const sy of [-1, 0, 1]) {
       for (const sx of [-1, 0, 1]) {
-        samplePts.push(new THREE.Vector3(sx * hw, sy * hh, 0).applyMatrix4(worldMat));
+        const pt = new THREE.Vector3(sx * hw, sy * hh, 0).applyMatrix4(worldMat);
+        samplePts.push(pt);
+        if (pt.x < minX) minX = pt.x;
+        if (pt.x > maxX) maxX = pt.x;
+        if (pt.z < minZ) minZ = pt.z;
+        if (pt.z > maxZ) maxZ = pt.z;
       }
     }
 
@@ -634,6 +656,10 @@ export class PlanarMirrorSystem {
       paneCount: Math.max(1, paneCount),
       worldPos: worldPos.clone(),
       samplePts,
+      aabbMinX: minX,
+      aabbMaxX: maxX,
+      aabbMinZ: minZ,
+      aabbMaxZ: maxZ,
       normal: norm,
       boundRadius: Math.hypot(width * 0.5, height * 0.5) + 1.5,
       area: width * height,
@@ -1199,20 +1225,50 @@ export class PlanarMirrorSystem {
     }
     this._flushFallbackBatches();
 
-    // 5 & 6. Unified Fair Anti-Starvation Weighted-Age Scheduler (c73):
-    // - Tracks true optically-dirty visible lag (`dirtyFrames`) separately from pixel-exact stationary/homography cache hits!
-    // - Never freezes urgent dirty mirrors on shadowBusy frames (fixes rapid Shift+D freeze!)
-    // - Immediately prioritizes newly-promoted rank<=1 dirty mirrors & bounds rank 2..9 staleness (fixes 54-106f promotion spikes!)
+    // 5 & 6. c94 Synchronous Foreground Ground/Water + Dedicated Wall-Mirror Scheduler:
+    // - Primary visible foreground ground/water surface (141m wet avenue OR closest visible reflecting pool within groundSyncMaxDist)
+    //   renders 100% SYNCHRONOUSLY EVERY MOVING/ROTATING FRAME with EXACT current camera matrix (useGuardBand=false, like native Reflector!):
+    //   ZERO guard-band edge stretching, ZERO slow-walk beat-frequency stepping, ZERO shadowBusy freeze, ZERO wall-mirror starvation!
+    // - When camera is 100% stationary (<0.1mm & <0.02deg), reuses exact stationary RT at 0ms cost.
+    // - Wall mirrors & secondary pools run in their own separate budget channel so neither starves the other!
     let renderedPasses = 0;
+    let groundSyncPasses = 0;
+    let wallPasses = 0;
     let homographyCacheHits = 0;
+    let primaryGroundGroup = null;
     const activeRankMap = new Map();
     for (let i = 0; i < activeGroups.length; i++) activeRankMap.set(activeGroups[i], i);
+
+    // Export up to 4 visible active horizontal reflective AABBs for reflection-safe TAA reprojection (zero extra VRAM/RT!)
+    this.visibleHorizontalRects.length = 0;
+    const pushHorizRects = (g) => {
+      if (!g || !g.isHorizontal || this.visibleHorizontalRects.length >= 4) return;
+      for (let pi = 0; pi < g.panels.length && this.visibleHorizontalRects.length < 4; pi++) {
+        const p = g.panels[pi];
+        this._sphere.set(p.worldPos, p.boundRadius);
+        if (!this._frustum.intersectsSphere(this._sphere)) continue;
+        this.visibleHorizontalRects.push({
+          minX: p.aabbMinX - 0.35,
+          maxX: p.aabbMaxX + 0.35,
+          minZ: p.aabbMinZ - 0.35,
+          maxZ: p.aabbMaxZ + 0.35,
+          y: p.worldPos.y
+        });
+      }
+    };
+    for (const sg of visibleSheen) pushHorizRects(sg);
+    for (const g of activeGroups) {
+      if (g.isHorizontal) pushHorizRects(g);
+    }
 
     if (syncAll) {
       for (const sg of visibleSheen) {
         if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
         this._sheenSlot.ownerGroup = sg;
-        if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true, false, 0)) renderedPasses++;
+        if (this._renderPlaneGroup(sg, this._sheenSlot, renderer, scene, camera, true, false, 0)) {
+          renderedPasses++;
+          groundSyncPasses++;
+        }
       }
       for (let i = 0; i < activeGroups.length; i++) {
         const g = activeGroups[i];
@@ -1220,16 +1276,85 @@ export class PlanarMirrorSystem {
         const includeDistant = i <= this.distantReflectMaxRank;
         if (this._renderPlaneGroup(g, g.assignedSlot, renderer, scene, camera, includeDistant, false, i)) {
           renderedPasses++;
+          if (g.isHorizontal) groundSyncPasses++;
+          else wallPasses++;
           if (g.mirrorMesh) g.mirrorMesh.visible = true;
           this._setGroupFallbackVisible(g, false);
         }
       }
     } else if (this.maxLivePassesPerFrame !== null) {
+      // Stage A (c94): Identify primary visible foreground ground/water reflector & sync it 100% per-frame with exact camera!
+      if (this.syncPrimaryGround) {
+        let primarySlot = null;
+        let primaryIsSheen = false;
+        let primaryRank = 0;
+        for (const sg of visibleSheen) {
+          if (sg.minSurfaceDist < this.groundSyncMaxDist) {
+            primaryGroundGroup = sg;
+            primarySlot = this._sheenSlot;
+            primaryIsSheen = true;
+            primaryRank = 0;
+            break;
+          }
+        }
+        if (!primaryGroundGroup) {
+          for (let i = 0; i < activeGroups.length; i++) {
+            const g = activeGroups[i];
+            if (g.isHorizontal && !g.isSheenGlaze && g.assignedSlot && g.minSurfaceDist < this.groundSyncMaxDist) {
+              primaryGroundGroup = g;
+              primarySlot = g.assignedSlot;
+              primaryIsSheen = false;
+              primaryRank = i;
+              break;
+            }
+          }
+        }
+
+        if (primaryGroundGroup && primarySlot) {
+          if (primaryGroundGroup.mirrorMesh) primaryGroundGroup.mirrorMesh.visible = true;
+          if (!primaryIsSheen) this._setGroupFallbackVisible(primaryGroundGroup, false);
+          const hasValidRT = Boolean(
+            primarySlot.rt &&
+            primarySlot.ownerGroup === primaryGroundGroup &&
+            primarySlot.renderedGroupId === primaryGroundGroup.id &&
+            primarySlot.lastRenderedFrame > 0 &&
+            !newlyAssigned.has(primaryGroundGroup)
+          );
+          // Strict exact-camera stationarity check (<0.1mm translation & <0.02deg rotation):
+          // NEVER spoof synchronization with stale frames or guard-band stretching during movement or rotation!
+          const exactSameCam =
+            hasValidRT &&
+            primarySlot.renderedCamPos.distanceToSquared(camera.position) < 1e-8 &&
+            Math.abs(primarySlot.renderedCamQuat.dot(camera.quaternion)) > 0.99999995 &&
+            Math.abs(primarySlot.renderedFov - camera.fov) < 0.005 &&
+            Math.abs(primarySlot.renderedAspect - camera.aspect) < 0.002;
+          if (!exactSameCam) {
+            primarySlot.ownerGroup = primaryGroundGroup;
+            const includeDistant = primaryIsSheen ? true : primaryRank <= this.distantReflectMaxRank;
+            if (this._renderPlaneGroup(primaryGroundGroup, primarySlot, renderer, scene, camera, includeDistant, false, primaryRank)) {
+              renderedPasses++;
+              groundSyncPasses++;
+              if (primaryGroundGroup.mirrorMesh) primaryGroundGroup.mirrorMesh.visible = true;
+              if (!primaryIsSheen) this._setGroupFallbackVisible(primaryGroundGroup, false);
+            }
+          } else {
+            primaryGroundGroup.dirtyFrames = 0;
+            primaryGroundGroup.lastCacheOk = true;
+            primaryGroundGroup.lastTransErrM = 0;
+            primaryGroundGroup.lastAngularErr = 0;
+            homographyCacheHits++;
+          }
+        }
+      }
+
+      // Stage B: Separate budget channel for vertical wall mirrors & non-primary distant pools/sheen!
       const candidates = [];
       const cleanCached = [];
       let hasUrgentDirty = false;
+      let hasCloseHeroWallDirty = false;
 
       for (const sg of visibleSheen) {
+        if (sg === primaryGroundGroup) continue;
         if (sg.mirrorMesh) sg.mirrorMesh.visible = true;
         const hasValidRT = Boolean(
           this._sheenSlot.rt &&
@@ -1242,19 +1367,10 @@ export class PlanarMirrorSystem {
         const age = hasValidRT ? this._frame - this._sheenSlot.lastRenderedFrame : 999;
         if (!hasValidRT) {
           sg.dirtyFrames = (sg.dirtyFrames || 0) + 1;
-          hasUrgentDirty = true;
-          candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency: 10000 });
+          candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency: 2200 });
         } else if (!cacheOk) {
           sg.dirtyFrames = (sg.dirtyFrames || 0) + 1;
-          if (sg.dirtyFrames >= 2) hasUrgentDirty = true;
-          // c93 Surface-Distance-Aware Foreground Ground Priority:
-          // Use surface-edge distance (dist - boundRadius) so walking anywhere along the 140m wet marble avenue (<12m from its edge)
-          // gives foreground priority (updating every 1-2 frames, never freezing 3-10 frames & snapping); when far away (e.g. mirror_cloister), close wall mirrors win!
-          const isNearSheen = sg.minSurfaceDist < 12.0;
-          const urgency = isNearSheen
-            ? (3600 + sg.dirtyFrames * 450)
-            : (240 + sg.dirtyFrames * 140);
-          candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency });
+          candidates.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, urgency: 240 + sg.dirtyFrames * 140 });
         } else {
           sg.dirtyFrames = 0;
           cleanCached.push({ g: sg, slot: this._sheenSlot, rank: 0, isSheen: true, age });
@@ -1264,16 +1380,17 @@ export class PlanarMirrorSystem {
 
       for (let i = 0; i < activeGroups.length; i++) {
         const g = activeGroups[i];
+        if (g === primaryGroundGroup) continue;
         const slot = g.assignedSlot;
         if (!slot) continue;
         const hasValidRT = Boolean(!newlyAssigned.has(g) && slot.rt && slot.renderedGroupId === g.id && slot.lastRenderedFrame > 0);
         if (!hasValidRT) {
           g.lastCacheOk = false;
           g.dirtyFrames = (g.dirtyFrames || 0) + 1;
-          if (i <= 1) hasUrgentDirty = true;
-          // c76 Fair First-Render & Distant-Mirror Catch-Up:
-          // Close hero mirrors (rank<=1) initialize immediately (10000); peripheral mirrors (rank>=2) smoothly ramp
-          // urgency while waiting in fallback so they never stay stuck on fallback for 60%+ of a tour, without starving rank<=1!
+          if (i <= 1) {
+            hasUrgentDirty = true;
+            if (g.minSurfaceDist < 24.0) hasCloseHeroWallDirty = true;
+          }
           const initUrgency = i <= 1 ? 10000 - i * 10 : Math.min(640, 260 - i * 12 + g.dirtyFrames * 42);
           candidates.push({ g, slot, rank: i, isSheen: false, urgency: initUrgency });
         } else {
@@ -1284,10 +1401,7 @@ export class PlanarMirrorSystem {
             g.dirtyFrames = cacheOk ? 0 : (g.dirtyFrames || 0) + 1;
             const rankWeight = i === 0 ? 1.80 : i === 1 ? 1.55 : i === 2 ? 1.05 : 0.72;
             const distBoost = g.minDist < 26.0 ? 1.35 : g.minDist < 48.0 ? 1.15 : 1.0;
-            // Immediate refresh if a dirty lower-rank mirror just promoted into rank<=1 with stale age > 4!
             const promoBoost = (!cacheOk && i <= 1 && age > 4) ? 2000 + age * 12 : 0;
-            // c76/c93 Balanced Anti-Starvation Escalation (still 1 pass/frame & col=0!):
-            // Keeps foreground wet avenue at age <=1 while bounding close hero wall mirror (rank 0/1) lag to <=5-6 frames!
             const fgPoolBoost = (i === 0 && g.minDist < 18.0 && g.dirtyFrames >= 1) ? 450 : 0;
             const starveBoost =
               (i === 0 && g.minDist < 18.0 && g.dirtyFrames >= 4) ? 4400 + g.dirtyFrames * 80 :
@@ -1299,8 +1413,11 @@ export class PlanarMirrorSystem {
               (i === 2 && g.dirtyFrames >= 7) ? 540 + g.dirtyFrames * 18 :
               (i === 3 && g.dirtyFrames >= 10) ? 510 + g.dirtyFrames * 16 :
               (i >= 4 && g.dirtyFrames >= 14) ? 480 + g.dirtyFrames * 14 : 0;
-            if (i <= 1 && g.dirtyFrames >= 4) {
-              hasUrgentDirty = true;
+            if (i <= 1 && g.dirtyFrames >= 4) hasUrgentDirty = true;
+            if (this.wallPassWhenGroundSync === 'nearDirtyMobile') {
+              if (i === 0 && g.minSurfaceDist < 24.0 && g.dirtyFrames >= 3) hasCloseHeroWallDirty = true;
+            } else if (i <= 1 && ((g.minSurfaceDist < 28.0 && g.dirtyFrames >= 2) || g.dirtyFrames >= 4)) {
+              hasCloseHeroWallDirty = true;
             }
             const urgency = Math.max(g.dirtyFrames, camMoved && age >= 45 ? 12 : 0) * rankWeight * distBoost + fgPoolBoost + starveBoost + promoBoost;
             candidates.push({ g, slot, rank: i, isSheen: false, urgency });
@@ -1312,55 +1429,68 @@ export class PlanarMirrorSystem {
         }
       }
 
-      // c74 Shadow+Mirror Collision Scheduling Policy (A/B/C verified):
-      // - 'A': c73 behavior (allows collision whenever rank<=1 dirtyFrames>=4)
-      // - 'B': strict zero-collision (never runs mirror on shadowUpdated frames)
-      // - 'C' (default): zero-collision on all walk/tour frames (col=0!), with consecutive-skip guard (<2) so ultra-fast fly never freezes!
-      let budget = this.maxLivePassesPerFrame;
+      // Compute dedicated wall-mirror budget (keeps shadow frames col=0 for walls, and avoids 2-pass bloat when wall mirrors are already fresh!)
+      let wallBudget = this.maxLivePassesPerFrame;
+      if (groundSyncPasses > 0) {
+        if (this.wallPassWhenGroundSync === 'nearDirty' || this.wallPassWhenGroundSync === 'nearDirtyMobile') {
+          wallBudget = hasCloseHeroWallDirty ? 1 : 0;
+        } else if (typeof this.wallPassWhenGroundSync === 'number') {
+          wallBudget = Math.max(0, this.wallPassWhenGroundSync);
+        }
+      }
       if (shadowBusy) {
         if (this.shadowCollisionPolicy === 'A') {
-          budget = hasUrgentDirty ? 1 : 0;
+          wallBudget = hasUrgentDirty ? Math.min(wallBudget, 1) : 0;
         } else if (this.shadowCollisionPolicy === 'B') {
-          budget = 0;
+          wallBudget = 0;
         } else {
-          // Policy C: strictly col=0 on all walk & tour frames unless shadowUpdated fired on 2+ consecutive frames AND a hero mirror is urgently dirty!
           if (hasUrgentDirty && this._consecutiveShadowSkips >= 2) {
-            budget = 1;
+            wallBudget = Math.min(wallBudget, 1);
             this._consecutiveShadowSkips = 0;
           } else {
-            budget = 0;
+            wallBudget = 0;
             this._consecutiveShadowSkips++;
           }
         }
       } else {
         this._consecutiveShadowSkips = 0;
       }
-      if (budget > 0 && candidates.length > 0) {
+
+      if (wallBudget > 0 && candidates.length > 0) {
         candidates.sort((a, b) => b.urgency - a.urgency);
-        for (let k = 0; k < candidates.length && renderedPasses < budget; k++) {
+        for (let k = 0; k < candidates.length && wallPasses < wallBudget; k++) {
           const item = candidates[k];
           if (item.isSheen) {
             item.slot.ownerGroup = item.g;
-            if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, true, 0)) renderedPasses++;
+            if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, true, 0)) {
+              renderedPasses++;
+              wallPasses++;
+            }
           } else {
             const includeDistant = item.rank <= this.distantReflectMaxRank;
             if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, includeDistant, true, item.rank)) {
               renderedPasses++;
+              wallPasses++;
               if (item.g.mirrorMesh) item.g.mirrorMesh.visible = true;
               this._setGroupFallbackVisible(item.g, false);
             }
           }
         }
-      } else if (budget > 0 && cleanCached.length > 0 && this._frame % 30 === 0) {
+      } else if (wallBudget > 0 && groundSyncPasses === 0 && cleanCached.length > 0 && this._frame % 30 === 0) {
         cleanCached.sort((a, b) => a.slot.lastRenderedFrame - b.slot.lastRenderedFrame);
         const item = cleanCached[0];
         if (item.isSheen) {
           item.slot.ownerGroup = item.g;
-          if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, false, 0)) renderedPasses++;
+          // Keep guard band enabled on cached refreshes so a turn on frame 31 never hits 0-deg edge clamping!
+          if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, true, true, 0)) {
+            renderedPasses++;
+            wallPasses++;
+          }
         } else {
           const includeDistant = item.rank <= this.distantReflectMaxRank;
           if (this._renderPlaneGroup(item.g, item.slot, renderer, scene, camera, includeDistant, true, item.rank)) {
             renderedPasses++;
+            wallPasses++;
             if (item.g.mirrorMesh) item.g.mirrorMesh.visible = true;
             this._setGroupFallbackVisible(item.g, false);
           }
@@ -1459,6 +1589,8 @@ export class PlanarMirrorSystem {
         rank: i,
         id: g.id,
         isSheen: false,
+        isHorizontal: Boolean(g.isHorizontal),
+        isPrimaryGround: g === primaryGroundGroup,
         mVis,
         isHeroRange,
         minDist: +g.minDist.toFixed(1),
@@ -1491,6 +1623,9 @@ export class PlanarMirrorSystem {
     this.telemetry.nearDirtyMax = nearDirtyMax;
     this.telemetry.farDirtyMax = farDirtyMax;
     this.telemetry.renderedPassesThisFrame = renderedPasses;
+    this.telemetry.groundSyncPassesThisFrame = groundSyncPasses;
+    this.telemetry.wallPassesThisFrame = wallPasses;
+    this.telemetry.primaryGroundGroupId = primaryGroundGroup ? primaryGroundGroup.id : null;
     this.telemetry.homographyCacheHitsThisFrame = homographyCacheHits;
     this.telemetry.sheenAge = sheenAge;
     this.telemetry.sheenDirtyAge = sheenDirtyAge;

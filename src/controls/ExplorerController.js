@@ -617,10 +617,12 @@ export class ExplorerController {
     this.transition = null;
     this.flyMode = fly;
     this.camera.position.set(pos[0], pos[1], pos[2]);
+    this.camera.rotation.order = 'YXZ';
     this.camera.lookAt(lookAt[0], lookAt[1], lookAt[2]);
     this._euler.setFromQuaternion(this.camera.quaternion, 'YXZ');
     this.yaw = this._euler.y;
     this.pitch = this._euler.x;
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
     if (!fly && this.walk.sampleFloorY(pos[0], pos[2], pos[1] - this.eyeHeight) !== null) {
       this.lastSafePos.copy(this.camera.position);
     }

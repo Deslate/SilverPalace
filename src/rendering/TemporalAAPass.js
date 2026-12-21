@@ -41,6 +41,7 @@ export class TemporalAAPass extends Pass {
     this.currInvViewProj = new THREE.Matrix4();
     this.currToPrevClip = new THREE.Matrix4();
     this.prevCamPos = new THREE.Vector3();
+    this.reflBypassEnabled = true;
 
     this.material = new THREE.ShaderMaterial({
       depthTest: false,
@@ -59,6 +60,18 @@ export class TemporalAAPass extends Pass {
         uDepthLin: { value: new THREE.Vector2(camera.near * camera.far, camera.far - camera.near) },
         uResolution: { value: new THREE.Vector2(this.width, this.height) },
         uCurrToPrevClip: { value: new THREE.Matrix4() },
+        uCurrInvViewProj: { value: new THREE.Matrix4() },
+        uCamTransFactor: { value: 0.0 },
+        uHorizRectCount: { value: 0 },
+        uHorizRectXZ: {
+          value: [
+            new THREE.Vector4(0, 0, 0, 0),
+            new THREE.Vector4(0, 0, 0, 0),
+            new THREE.Vector4(0, 0, 0, 0),
+            new THREE.Vector4(0, 0, 0, 0)
+          ]
+        },
+        uHorizRectY: { value: new Float32Array(4) },
         uReset: { value: 1.0 },
         uBlendMin: { value: 0.12 },
         uBlendMax: { value: 0.28 }
@@ -84,6 +97,11 @@ export class TemporalAAPass extends Pass {
         uniform vec2 uDepthLin;
         uniform vec2 uResolution;
         uniform mat4 uCurrToPrevClip;
+        uniform mat4 uCurrInvViewProj;
+        uniform float uCamTransFactor;
+        uniform int uHorizRectCount;
+        uniform vec4 uHorizRectXZ[4];
+        uniform float uHorizRectY[4];
         uniform float uReset;
         uniform float uBlendMin;
         uniform float uBlendMax;
@@ -287,6 +305,29 @@ export class TemporalAAPass extends Pass {
           // Velocity-adaptive blend factor: slightly higher current weight during rapid sweeps to preserve crispness
           float velPx = length((safePrevUv - vUv) * uResolution);
           float alpha = mix(uBlendMin, uBlendMax, clamp(velPx / 10.0, 0.0, 1.0));
+
+          // c94 Reflection-Safe TAA Bypass on Moving Horizontal Reflective Ground / Water Pools:
+          // Floor surface depth (2-10m) disagrees with virtual reflected scene depth (20-100m) during camera motion;
+          // bypassing temporal history on visible horizontal reflective rects eliminates surface-depth reflection drag/tearing
+          // while keeping 100% full TAA stabilization on pillars, eaves, silver filigree & stationary frames!
+          if (uHorizRectCount > 0 && (uCamTransFactor > 0.001 || velPx > 1.2)) {
+            vec4 wp4 = uCurrInvViewProj * vec4(vUv * 2.0 - 1.0, centerDepth * 2.0 - 1.0, 1.0);
+            vec3 wp = wp4.xyz / max(abs(wp4.w), 1e-6);
+            float isHorizRefl = 0.0;
+            for (int k = 0; k < 4; k++) {
+              if (k >= uHorizRectCount) break;
+              vec4 r = uHorizRectXZ[k];
+              if (abs(wp.y - uHorizRectY[k]) < 0.24 && wp.x >= r.x && wp.x <= r.y && wp.z >= r.z && wp.z <= r.w) {
+                isHorizRefl = 1.0;
+                break;
+              }
+            }
+            if (isHorizRefl > 0.5) {
+              float reflBypass = max(uCamTransFactor, smoothstep(1.2, 5.0, velPx));
+              alpha = mix(alpha, 1.0, reflBypass);
+            }
+          }
+
           vec3 outYcc = mix(clampedHistYcc, currYcc, alpha);
           vec3 outRgb = max(invTonemapWeight(yCoCgToRgb(outYcc)), vec3(0.0));
 
@@ -330,6 +371,23 @@ export class TemporalAAPass extends Pass {
     this.material.uniforms.uFusedComp.value = 0.0;
   }
 
+  setHorizontalReflectorRects(rects) {
+    const u = this.material.uniforms;
+    if (!this.reflBypassEnabled || !rects || rects.length === 0) {
+      u.uHorizRectCount.value = 0;
+      return;
+    }
+    const n = Math.min(4, rects.length);
+    u.uHorizRectCount.value = n;
+    const xzArr = u.uHorizRectXZ.value;
+    const yArr = u.uHorizRectY.value;
+    for (let i = 0; i < n; i++) {
+      const r = rects[i];
+      xzArr[i].set(r.minX, r.maxX, r.minZ, r.maxZ);
+      yArr[i] = r.y;
+    }
+  }
+
   reset() {
     this.hasHistory = false;
   }
@@ -350,7 +408,9 @@ export class TemporalAAPass extends Pass {
     this.currToPrevClip.multiplyMatrices(this.prevViewProj, this.currInvViewProj);
 
     const camPos = this.camera.position;
-    const jumped = !this.hasHistory || camPos.distanceToSquared(this.prevCamPos) > 64.0;
+    const moveDistSq = camPos.distanceToSquared(this.prevCamPos);
+    const jumped = !this.hasHistory || moveDistSq > 64.0;
+    const transFactor = this.reflBypassEnabled && this.hasHistory ? Math.min(1.0, Math.sqrt(moveDistSq) / 0.015) : 0.0;
 
     const readHist = this.historyRT[this.historyIdx];
     const writeHist = this.historyRT[1 - this.historyIdx];
@@ -359,6 +419,8 @@ export class TemporalAAPass extends Pass {
     this.material.uniforms.tHistory.value = readHist.texture;
     this.material.uniforms.tDepth.value = this.depthTexture;
     this.material.uniforms.uCurrToPrevClip.value.copy(this.currToPrevClip);
+    this.material.uniforms.uCurrInvViewProj.value.copy(this.currInvViewProj);
+    this.material.uniforms.uCamTransFactor.value = transFactor;
     this.material.uniforms.uReset.value = jumped ? 1.0 : 0.0;
 
     // 1. Render stabilized frame into next ping-pong history RT
