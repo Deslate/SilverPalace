@@ -117,7 +117,7 @@ const SilverToneAndGradeShader = {
         }
       }
 
-      // 1. Noble filmic sterling-silver tonal curve (c87: skips 3x pow(1.05) on ~85% of high-key pixels >=0.44 -> 0.000000 MAE!)
+      // 1. Filmic tonal curve preserving true physical sky-blue, warm sunlight & sterling-silver highlights
       c = (c - 0.48) * uContrast + 0.48;
       c = max(c, vec3(0.0));
       if (min(c.r, min(c.g, c.b)) < 0.44) {
@@ -125,13 +125,9 @@ const SilverToneAndGradeShader = {
       }
       c = c / (1.0 + max(c - 0.84, vec3(0.0)) * 0.38);
 
-      // 2. Clean Serene Pearl-Silver Harmony
-      float luma = clamp(dot(c, vec3(0.299, 0.587, 0.114)), 0.0, 1.0);
-      vec3 shadowTone = vec3(0.978, 0.985, 1.008);
-      vec3 highTone = vec3(1.012, 1.005, 0.990);
-      vec3 splitTint = mix(shadowTone, highTone, smoothstep(0.18, 0.84, luma));
-      vec3 monoSilver = vec3(luma) * splitTint;
-      c = mix(monoSilver, c * splitTint, 0.92);
+      // 2. Physical color fidelity: zero artificial monochrome desaturation or highlight-yellowing wash!
+      //    All cool pale-blue sky, warm sunlit white clouds, warm lit silver & cool shadows come directly
+      //    from physical sky dome, analytical IBL, directional sunlight, clouds & atmospheric scattering.
 
       // 3. Delicate optical lens vignette
       vec2 d = vUv - 0.5;

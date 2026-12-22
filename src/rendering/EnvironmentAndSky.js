@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { hdrTargetOpts } from './HdrFormat.js';
+import { glslVec3, resolveLookPreset } from './LookPresets.js';
 
 /**
  * Shared celestial oblique backlit-raking light direction (~16.5° golden-hour Northeast-by-East, matching concept_user_20261219.png!).
@@ -19,13 +20,15 @@ export const CELESTIAL_SUN_DIR = new THREE.Vector3(0.76, 0.285, -0.58).normalize
  * - Runtime sky dome in Main Pass + ALL Planar Mirror Passes samples the baked HDR sky in ONE
  *   single hardware bilinear texture2D fetch (~25x less fragment ALU, 100% pixel-identical sky!).
  */
-export function createSilverSkyDome(sharedUniforms, renderer = null) {
+export function createSilverSkyDome(sharedUniforms, renderer = null, lookPreset = null) {
+  const lp = lookPreset || resolveLookPreset();
+  const s = lp.sky;
   const skyGeom = new THREE.SphereGeometry(2700, 48, 32);
 
   const bakeUniforms = {
-    uHorizonColor: { value: new THREE.Color(0xe9ebee) },
-    uMidSkyColor: { value: new THREE.Color(0xcad1dc) },
-    uZenithColor: { value: new THREE.Color(0xadb5c4) },
+    uHorizonColor: { value: new THREE.Color(s.horizon) },
+    uMidSkyColor: { value: new THREE.Color(s.mid) },
+    uZenithColor: { value: new THREE.Color(s.zenith) },
     uSunDir: { value: CELESTIAL_SUN_DIR.clone() }
   };
 
@@ -78,29 +81,29 @@ export function createSilverSkyDome(sharedUniforms, renderer = null) {
           float softBank = smoothstep(0.47, 0.74, cloudDensity);
           float veilMask = smoothstep(0.005, 0.085, dir.y) * (1.0 - smoothstep(0.72, 0.98, elev) * 0.35);
 
-          vec3 shadowVeil = mix(vec3(0.75, 0.77, 0.81), vec3(0.87, 0.88, 0.90), pow(sunDot, 1.8));
-          vec3 litVeil    = mix(vec3(0.96, 0.975, 1.00), vec3(1.16, 1.10, 1.01), pow(sunDot, 1.8));
+          vec3 shadowVeil = mix(${glslVec3(s.shadowVeilCool)}, ${glslVec3(s.shadowVeilSun)}, pow(sunDot, 1.8));
+          vec3 litVeil    = mix(${glslVec3(s.litVeilCool)}, ${glslVec3(s.litVeilSun)}, pow(sunDot, 1.8));
           float crestMix  = smoothstep(0.28, 0.74, silkRibbon * 0.55 + ridgeCloud * 0.45);
           vec3 cloudTint  = mix(shadowVeil, litVeil, crestMix);
           float silverLining = smoothstep(0.52, 0.80, ridgeCloud) * pow(sunDot, 2.6) * 0.24;
-          cloudTint += vec3(1.08, 1.03, 0.95) * silverLining;
-          col = mix(col, cloudTint, softBank * veilMask * 0.82);
+          cloudTint += ${glslVec3(s.sunTint)} * silverLining;
+          col = mix(col, cloudTint, softBank * veilMask * ${s.veilStrength.toFixed(2)});
 
           float azAngle = atan(dir.y - uSunDir.y, dot(dir.xz, normalize(vec2(-uSunDir.z, uSunDir.x))));
           float rays = 0.5 + 0.5 * sin(azAngle * 7.0 + broadHaze * 3.4) * cos(azAngle * 11.0 - 0.8);
           float rayMask = pow(sunDot, 3.2) * (1.0 - pow(sunDot, 26.0)) * smoothstep(0.0, 0.09, elev);
-          col += vec3(1.08, 1.02, 0.93) * rays * rayMask * 0.36;
+          col += ${glslVec3(s.sunTint)} * rays * rayMask * 0.36;
         }
 
         float broadGlow = pow(sunDot, 4.5) * 0.24;
         float midCorona = pow(sunDot, 18.0) * 0.48;
         float coreHalo  = pow(sunDot, 64.0) * 0.72;
         float horizonGlow = exp(-abs(dir.y) * 14.0) * (0.07 + 0.14 * pow(sunDot, 2.4));
-        col += vec3(1.06, 1.00, 0.92) * (broadGlow + midCorona + coreHalo);
-        col += vec3(0.94, 0.95, 0.98) * horizonGlow;
+        col += ${glslVec3(s.sunTint)} * (broadGlow + midCorona + coreHalo);
+        col += vec3(0.92, 0.95, 1.00) * horizonGlow;
 
         float below = smoothstep(0.04, -0.09, dir.y);
-        col = mix(col, vec3(0.90, 0.91, 0.93), below);
+        col = mix(col, ${glslVec3(s.belowTint)}, below);
         return col;
       }
   `;
@@ -255,13 +258,14 @@ export async function setupSilverEnvironment(renderer, scene) {
  * - Luminous neutral pearl sky + cloud-sea upward hemisphere fill (eliminates harsh chrome/plastic contrast!)
  * - Subtle opposite skylight bounce + interior moon-pearl focal accents
  */
-export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustumSize = 62 } = {}) {
-  // Neutral luminous pearl sky fill vs soft cloud-sea upward bounce
-  const hemi = new THREE.HemisphereLight(0xedf0f6, 0x8a8c92, 0.50);
+export function setupSilverLighting(scene, { shadowMapSize = 2048, shadowFrustumSize = 62, lookPreset = null } = {}) {
+  const lp = lookPreset || resolveLookPreset();
+  // Cool pale cerulean sky fill vs soft cloud-sea upward bounce (carves crisp cool shadows!)
+  const hemi = new THREE.HemisphereLight(lp.lights.hemiSky, lp.lights.hemiGround, lp.lights.hemiIntensity);
   scene.add(hemi);
 
-  // Soft directional warm-ivory mountain sunlight carving clear light-vs-shadow architecture without chrome harshness!
-  const keyLight = new THREE.DirectionalLight(0xfff2dc, 3.35);
+  // Warm natural golden-ivory directional sunlight sculpting warm lit highlights against cool skylight shadows!
+  const keyLight = new THREE.DirectionalLight(lp.lights.keyColor, lp.lights.keyIntensity);
   const sunOffset = CELESTIAL_SUN_DIR.clone().multiplyScalar(280);
   keyLight.position.copy(sunOffset);
   keyLight.castShadow = true;

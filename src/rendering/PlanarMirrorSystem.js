@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { updateSharedFogCamParams } from '../materials/SilverMaterials.js';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
 import { hdrTargetOpts, invalidateDiscardableAttachments } from './HdrFormat.js';
+import { resolveLookPreset } from './LookPresets.js';
 
 /**
  * Physically-Based Linear HDR Architectural Silver-Mirror Shader:
@@ -67,6 +68,7 @@ const SILVER_MIRROR_FRAG = /* glsl */ `
 const SILVER_POOL_FRAG = /* glsl */ `
   uniform sampler2D tDiffuse;
   uniform vec3 uTint;
+  uniform vec3 uBasinCol;
   varying vec4 vUv;
   varying vec2 vPlaneUv;
   varying vec3 vWorldPos;
@@ -80,9 +82,7 @@ const SILVER_POOL_FRAG = /* glsl */ `
     float ndotv = clamp(abs(viewDir.y), 0.0, 1.0);
     // Physical calm temple water Fresnel: deep serene basin hint when looking steep down -> crisp mirror at grazing angles
     float fresnel = mix(0.76, 0.94, pow(1.0 - ndotv, 2.2));
-    // Neutral honed slate water-basin base (in Linear space, matching stone courtyard shadows without blue shift)
-    vec3 basinCol = vec3(0.18, 0.185, 0.192);
-    vec3 col = mix(basinCol, base.rgb * uTint, fresnel);
+    vec3 col = mix(uBasinCol, base.rgb * uTint, fresnel);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -111,6 +111,7 @@ const AVENUE_SHEEN_VERT = /* glsl */ `
 
 const AVENUE_SHEEN_FRAG = /* glsl */ `
   uniform vec3 uTint;
+  uniform vec3 uSunGlintCol;
   uniform sampler2D tDiffuse;
   uniform vec3 uSunDir;
   varying vec4 vUv;
@@ -180,7 +181,7 @@ const AVENUE_SHEEN_FRAG = /* glsl */ `
     float rightShadowMask = smoothstep(0.8, 4.4, vWp.x) * smoothstep(144.0, 158.0, vWp.z);
     float rightShadowWindow = mix(1.0, 0.64, rightShadowMask);
     refl *= mix(0.80, 1.04, seamAll);
-    refl += vec3(1.48, 1.38, 1.16) * sunGlint * (
+    refl += uSunGlintCol * sunGlint * (
       beamRib * mix(0.26, 1.38, rightLitBias) +
       rightForegroundSun * beamRib * (0.58 + 0.40 * jointGlow) +
       leftRimShimmer * (1.02 + 0.58 * jointGlow)
@@ -551,6 +552,7 @@ export class PlanarMirrorSystem {
     }
 
     if (!group) {
+      const lp = this.sharedUniforms.uLookPreset || resolveLookPreset();
       let groupMat;
       if (isSheenGlaze) {
         groupMat = new THREE.ShaderMaterial({
@@ -560,7 +562,8 @@ export class PlanarMirrorSystem {
           uniforms: {
             tDiffuse: { value: null },
             textureMatrix: { value: new THREE.Matrix4() },
-            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.84, 0.845, 0.855) },
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.84, 0.85, 0.865) },
+            uSunGlintCol: { value: new THREE.Vector3(...lp.fx.aveGlint) },
             uSunDir: { value: CELESTIAL_SUN_DIR.clone() }
           },
           vertexShader: AVENUE_SHEEN_VERT,
@@ -572,7 +575,8 @@ export class PlanarMirrorSystem {
           uniforms: {
             tDiffuse: { value: null },
             textureMatrix: { value: new THREE.Matrix4() },
-            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.92, 0.925, 0.932) }
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.92, 0.926, 0.935) },
+            uBasinCol: { value: new THREE.Vector3(...lp.fx.poolBasin) }
           },
           vertexShader: SILVER_MIRROR_VERT,
           fragmentShader: SILVER_POOL_FRAG
@@ -583,7 +587,7 @@ export class PlanarMirrorSystem {
           uniforms: {
             tDiffuse: { value: null },
             textureMatrix: { value: new THREE.Matrix4() },
-            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.915, 0.918, 0.922) },
+            uTint: { value: tint ? tint.clone() : new THREE.Vector3(0.915, 0.920, 0.926) },
             uFresnelBoost: { value: 0.55 },
             uPaneCount: { value: 1.0 }
           },

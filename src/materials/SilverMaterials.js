@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createAllProceduralTextures, setProceduralAnisotropy, setProceduralTextureScale } from './ProceduralTextures.js';
+import { glslVec3, resolveLookPreset } from '../rendering/LookPresets.js';
 
 function makePeriodicHash2Table(p) {
   const tbl = new Float32Array(p * p);
@@ -113,17 +114,19 @@ function bakeWeatheringLUT() {
 /**
  * Shared atmospheric height-fog & silver-mist uniforms updated every frame.
  */
-export function createSharedAtmosphereUniforms() {
+export function createSharedAtmosphereUniforms(lookPreset = null) {
+  const lp = lookPreset || resolveLookPreset();
   return {
     uTime: { value: 0 },
     uWeatherLUT: { value: bakeWeatheringLUT() },
     // Synchronized exactly with CELESTIAL_SUN_DIR (~16.5° golden-hour Northeast-by-East oblique raking sunlight!)
     uSunDir: { value: new THREE.Vector3(0.76, 0.285, -0.58).normalize() },
-    // Clean pearl-silver celestial mist <-> airy pale sky zenith (ZERO milky beige smog, ZERO icy steel-blue!)
-    uFogHorizon: { value: new THREE.Color(0xf0f2f6) },
-    uFogMid: { value: new THREE.Color(0xdde3ec) },
-    uFogZenith: { value: new THREE.Color(0xa6bddb) },
-    uMistColor: { value: new THREE.Color(0xf6f7fa) },
+    // Airy pale celestial sky-blue zenith <-> luminous pearl-blue mist horizon
+    uFogHorizon: { value: new THREE.Color(lp.fog.horizon) },
+    uFogMid: { value: new THREE.Color(lp.fog.mid) },
+    uFogZenith: { value: new THREE.Color(lp.fog.zenith) },
+    uMistColor: { value: new THREE.Color(lp.fog.mist) },
+    uLookPreset: lp,
     // 0..32m foreground crystal-crisp -> low-altitude ground-hugging mist separates courtyards -> layered Shanshui skyline!
     uFogDistStart: { value: 32.0 },
     uFogDistDensity: { value: 0.00058 },
@@ -180,9 +183,12 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
   const envIntensityVal = 0.86;
 
+  const lp = sharedUniforms.uLookPreset || resolveLookPreset();
+  const ibl = lp.ibl;
+  const fogCfg = lp.fog;
   // c79/c83/c85-c93 Shader Consolidation + Grazing-Angle Anti-Aliased Courtyard Stone Seams & BlockVar:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v38-stoneaa-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v39-${lp.id}-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -308,17 +314,19 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
 
     const analyticalIblGlsl = `
         uniform float uSilverEnvIntensity;
-        // c75 Zero-Fetch Closed-Form Analytical Silver IBL (hoisted ny/ns + zero-division wireMode fast-path + rough-dielectric lobe skip!):
+        // c104 Calibrated Analytical Silver IBL (preserves exact Three.js PMREM azimuth orientation so
+        // South-facing hero silver facades stay luminous & shadowed courtyard floors never suffer unshadowed sun glare;
+        // true shadow-mapped warm sunlight comes cleanly from CELESTIAL_SUN_DIR keyLight!):
         const vec3 SILVER_IBL_SUN = vec3(-0.58139, 0.28568, 0.76182);
         const vec3 SILVER_RIM_DIR = vec3(-0.70810, 0.29182, 0.64373);
 
         vec3 evalSilverIrrParts(float ny, float ns) {
-          return vec3(0.6685, 0.6722, 0.6854)
-               + ny * vec3(0.0878, 0.0868, 0.0944)
-               + (ny * ny) * vec3(-0.0598, -0.0592, -0.0573)
-               + ns * vec3(0.5212, 0.5026, 0.4742)
-               + (ns * ns) * vec3(0.2964, 0.2825, 0.2604)
-               + (ny * ns) * vec3(0.1094, 0.1054, 0.1001);
+          return ${glslVec3(ibl.irrBase)}
+               + ny * ${glslVec3(ibl.irrUp)}
+               + (ny * ny) * vec3(-0.0550, -0.0560, -0.0580)
+               + ns * ${glslVec3(ibl.irrSun)}
+               + (ns * ns) * vec3(0.3000, 0.2800, 0.2450)
+               + (ny * ns) * vec3(0.1100, 0.1040, 0.0940);
         }
 
         vec3 evalSilverIrr(vec3 n) {
@@ -328,7 +336,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           !isLambert
             ? wireMode
               ? `
-        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs (ZERO divisions, sun-lobe & hemi early-out!)
+        // Compile-time-constant rough=0.315 analytical radiance for double-sided transparent wire roofs
         vec3 evalSilverRad(vec3 r, float rough) {
           float ny = r.y;
           float ns = dot(r, SILVER_IBL_SUN);
@@ -338,23 +346,23 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           vec3 sharp = vec3(0.0);
           if (upW > 0.0) {
             float t = sqrt(max(0.0, ny) + 0.00496);
-            float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
+            float sky = (0.94 - 0.44 * t) * (0.64 + 0.52 * sh);
             float hx = ny * 5.571;
             float hx2 = hx * hx;
             float ho = 1.0 - 0.2283 * (1.0 / (1.0 + hx2 * (1.0 + 0.5 * hx2))) * (1.0 - 0.45 * sh);
-            sharp = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * (ho * upW);
+            sharp = sky * (${glslVec3(ibl.skyTint)} + ${glslVec3(ibl.skyZenithDelta)} * t) * (ho * upW);
           }
           if (upW < 1.0) {
             float down = min(1.0, max(0.0, -ny));
             float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-            sharp += vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02) * (1.0 - upW);
+            sharp += bnc * ${glslVec3(ibl.bounceTint)} * (1.0 - upW);
           }
           if (ns > 0.0) {
             float sd2 = ns * ns;
             float sd4 = sd2 * sd2;
             float sd24 = sd2 * sqrt(ns + 1e-5);
             float sd10 = sd4 * sd4 * sd2;
-            sharp += (1.258 * sd24 * (0.20 + 0.80 * upW) + 1.247 * sd10 * upW) * vec3(1.06, 1.01, 0.93);
+            sharp += (1.258 * sd24 * (0.20 + 0.80 * upW) + 1.247 * sd10 * upW) * ${glslVec3(ibl.sunLobeTint)};
           }
           vec3 irr = evalSilverIrrParts(ny, ns);
           return mix(sharp, irr, 0.1747) * 1.0242;
@@ -374,19 +382,18 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           vec3 sharp = vec3(0.0);
           if (upW > 0.0) {
             float t = sqrt(max(0.0, ny) + 0.05 * r2);
-            float sky = (0.94 - 0.46 * t) * (0.64 + 0.52 * sh);
+            float sky = (0.94 - 0.44 * t) * (0.64 + 0.52 * sh);
             float hx = ny / (0.085 + 0.30 * rough);
             float hx2 = hx * hx;
             float ho = 1.0 - (0.48 / ((1.0 + 3.5 * rough) * (1.0 + hx2 * (1.0 + 0.5 * hx2)))) * (1.0 - 0.45 * sh);
-            sharp = vec3(sky * (0.99 - 0.04 * t), sky * (1.00 - 0.02 * t), sky * (1.02 + 0.05 * t)) * (ho * upW);
+            sharp = sky * (${glslVec3(ibl.skyTint)} + ${glslVec3(ibl.skyZenithDelta)} * t) * (ho * upW);
           }
           if (upW < 1.0) {
             float down = min(1.0, max(0.0, -ny));
             float bnc = (0.56 - 0.1344 * down) * (0.78 + 0.34 * sh);
-            sharp += vec3(bnc * 0.97, bnc * 0.99, bnc * 1.02) * (1.0 - upW);
+            sharp += bnc * ${glslVec3(ibl.bounceTint)} * (1.0 - upW);
           }
 
-          // c87 Exact Sun-Hemisphere Early-Out: skips 1 sqrt + 3 divisions + 15 muls on ~50% of PBR pixels (ns<=0 -> sunSum===0.0, 0.000000 MAE!)
           if (ns > 0.0) {
             float sd2 = ns * ns;
             float sd24 = sd2 * sqrt(ns + 1e-5);
@@ -402,7 +409,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
               float c10 = (2.15 + 0.92 * (1.0 - w32)) * w10;
               sunSum += (c10 * (sd8 * sd2) + c32 * (sd8 * sd8 * sd8 * sd8)) * upW;
             }
-            sharp += sunSum * vec3(1.06, 1.01, 0.93);
+            sharp += sunSum * ${glslVec3(ibl.sunLobeTint)};
           }
 
           vec3 irr = evalSilverIrrParts(ny, ns);
@@ -1008,8 +1015,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            mat3 _invViewRot = mat3( viewMatrix );
            vec3 _wNorm = geometryNormal * _invViewRot;
            iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
-           // Folded rimLight (DirectionalLight 0xeaecef, 0.42 @ normalize(-165, 68, 150)) -> halves direct GGX loop!
-           irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
+           // Folded cool skylight opposite-azimuth bounce
+           irradiance += ${glslVec3(ibl.rimFill)} * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
            vec3 _reflV = reflect( -geometryViewDir, geometryNormal );
            float _r2 = material.roughness * material.roughness;
            _reflV = normalize( mix( _reflV, geometryNormal, _r2 * _r2 ) ) * _invViewRot;
@@ -1023,7 +1030,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          {
            vec3 _wNorm = geometryNormal * mat3( viewMatrix );
            iblIrradiance += PI * evalSilverIrr( _wNorm ) * uSilverEnvIntensity;
-           irradiance += vec3(0.3456, 0.3523, 0.3625) * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
+           irradiance += ${glslVec3(ibl.rimFill)} * max(0.0, dot(_wNorm, SILVER_RIM_DIR));
          }`
       );
     }
@@ -1051,23 +1058,23 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 _frN = normalize(vSilverWorldNorm);
            vec3 _frR = reflect(rayDir, _frN);
            float _frSky = clamp(_frR.y * 0.5 + 0.5, 0.0, 1.0);
-           vec3 _frEnv = mix(vec3(0.32, 0.34, 0.37), vec3(0.84, 0.85, 0.87), _frSky);
+           vec3 _frEnv = mix(vec3(0.28, 0.34, 0.43), vec3(0.80, 0.87, 0.96), _frSky);
            float _frSunDot = max(0.0, dot(_frR, uSunDir));
            float _frSun2 = _frSunDot * _frSunDot;
            float _frSun = _frSun2 * _frSun2 * _frSun2 * _frSun2;
-           gl_FragColor.rgb = gl_FragColor.rgb * 0.44 + diffuseColor.rgb * (_frEnv * 0.28 + vec3(0.18, 0.17, 0.15) * _frSun);
+           gl_FragColor.rgb = gl_FragColor.rgb * 0.44 + diffuseColor.rgb * (_frEnv * 0.28 + vec3(0.22, 0.19, 0.14) * _frSun);
          }`
              : surfaceMode === 'farCompound'
              ? `if (vWireUv.x > -15.0) {
            vec3 _frN = normalize(vSilverWorldNorm);
            vec3 _frR = reflect(rayDir, _frN);
            float _frSky = clamp(_frR.y * 0.5 + 0.5, 0.0, 1.0);
-           vec3 _frEnv = mix(vec3(0.32, 0.34, 0.37), vec3(0.84, 0.85, 0.87), _frSky);
+           vec3 _frEnv = mix(vec3(0.28, 0.34, 0.43), vec3(0.80, 0.87, 0.96), _frSky);
            float _frSunDot = max(0.0, dot(_frR, uSunDir));
            float _frSun2 = _frSunDot * _frSunDot;
            float _frSun = _frSun2 * _frSun2 * _frSun2 * _frSun2;
            float _isCol = vWireUv.x < -5.0 ? 1.0 : 0.0;
-           gl_FragColor.rgb = gl_FragColor.rgb * mix(0.44, 0.34, _isCol) + diffuseColor.rgb * (_frEnv * mix(0.28, 0.42, _isCol) + vec3(0.18, 0.17, 0.15) * _frSun);
+           gl_FragColor.rgb = gl_FragColor.rgb * mix(0.44, 0.34, _isCol) + diffuseColor.rgb * (_frEnv * mix(0.28, 0.42, _isCol) + vec3(0.22, 0.19, 0.14) * _frSun);
          }`
              : ''
          }
@@ -1090,8 +1097,9 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 wNormRim = normalize(vSilverWorldNorm);
            float rf0 = 1.0 - clamp(abs(dot(wNormRim, -rayDir)), 0.0, 1.0);
            float rimF = rf0 * rf0 * sqrt(max(rf0, 0.0));
-           float rimBoost = rimF * (0.042 + 0.24 * _rimSun25) * (1.0 - smoothstep(160.0, 460.0, dist));
-           gl_FragColor.rgb += vec3(1.01, 0.982, 0.935) * rimBoost;
+           float rimBoost = rimF * (0.042 + 0.25 * _rimSun25) * (1.0 - smoothstep(160.0, 460.0, dist));
+           vec3 rimTone = mix(vec3(0.92, 0.97, 1.05), ${glslVec3(ibl.sunLobeTint)}, _rimSun25);
+           gl_FragColor.rgb += rimTone * rimBoost;
          }`
              : ''
          }
@@ -1158,10 +1166,10 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            float elevBlend = clamp(fogRayY * 1.35 + 0.14, 0.0, 1.0);
            vec3 farSkyCol = mix(uFogHorizon, uFogZenith, elevBlend);
            float sunMistLit = sunAlign2 * 0.58 + clamp(airWave - 0.50, 0.0, 0.50);
-           vec3 alleyMistCol = mix(vec3(0.83, 0.85, 0.89), uMistColor, clamp(sunMistLit, 0.22, 1.0));
+           vec3 alleyMistCol = mix(${glslVec3(fogCfg.alleyShadow)}, uMistColor, clamp(sunMistLit, 0.22, 1.0));
            vec3 depthTint = mix(uFogMid, farSkyCol, smoothstep(80.0, 560.0, dist));
            depthTint = mix(depthTint, alleyMistCol, clamp(groundFog * 0.78, 0.0, 0.72));
-           depthTint = mix(depthTint, vec3(1.05, 1.03, 0.99), sunAlign25 * 0.46 * smoothstep(46.0, 260.0, dist));
+           depthTint = mix(depthTint, ${glslVec3(fogCfg.sunScatter)}, sunAlign25 * 0.46 * smoothstep(46.0, 260.0, dist));
 
            gl_FragColor.rgb = mix(gl_FragColor.rgb, depthTint, totalFog);
          }

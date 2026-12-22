@@ -3,6 +3,7 @@ import { createSharedAtmosphereUniforms, createSilverMaterialKit, updateSharedFo
 import { setFarBalustradeMode } from './architecture/BuildingArchetypes.js';
 import { buildPalaceWorld } from './world/PalaceWorld.js';
 import { createSilverSkyDome, setupSilverEnvironment, setupSilverLighting } from './rendering/EnvironmentAndSky.js';
+import { resolveLookPreset } from './rendering/LookPresets.js';
 import { createVolumetricCloudSea } from './rendering/CloudSea.js';
 import { createTiangongVolumetricClouds } from './rendering/VolumetricClouds.js';
 import { createSilverAtmosphereFX } from './rendering/SilverAtmosphereFX.js';
@@ -75,6 +76,7 @@ if (params.get('ui') === '0') {
 // - Packs filigree alpha into map.a (-28MB VRAM), scales mobile procedural maps 0.5x (-85MB mobile VRAM & 4x faster phone boot),
 //   fuses Cloud+GTAO into TAA (-37.8MB Retina VRAM & eliminates FBO#33), cuts LOD1/midRing tris -65% & 0.5x Bloom,
 //   adds foreground dist<=28m zero-loss fog early-out & alternating-frame motion mirror cadence!
+const activeLookPreset = resolveLookPreset();
 const perfParam = (params.get('perf') || '').toLowerCase();
 const railParamRaw = (params.get('rail') || 'lean').toLowerCase();
 const railParam = railParamRaw === 'c79' || railParamRaw === 'c80' ? railParamRaw : 'lean';
@@ -292,7 +294,7 @@ async function boot() {
   markStage('rendererInitMs');
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xeeedea);
+  scene.background = new THREE.Color(activeLookPreset.sceneBg);
 
   // Near=0.62 & Far=2950 triples 24-bit depth buffer precision across midground & far horizon (eliminates distant z-fighting!)
   const initialAspect = window.innerWidth / Math.max(1, window.innerHeight);
@@ -301,7 +303,7 @@ async function boot() {
   camera.layers.enable(1);
   camera.layers.enable(3);
 
-  const sharedUniforms = createSharedAtmosphereUniforms();
+  const sharedUniforms = createSharedAtmosphereUniforms(activeLookPreset);
   {
     const pr = renderer.getPixelRatio();
     sharedUniforms.uInvViewport.value.set(1 / Math.max(1, Math.floor(window.innerWidth * pr)), 1 / Math.max(1, Math.floor(window.innerHeight * pr)));
@@ -311,11 +313,12 @@ async function boot() {
   await setupSilverEnvironment(renderer, scene);
   const lighting = setupSilverLighting(scene, {
     shadowMapSize: activePerfProfile.shadowMapSize,
-    shadowFrustumSize: activePerfProfile.shadowFrustumSize
+    shadowFrustumSize: activePerfProfile.shadowFrustumSize,
+    lookPreset: activeLookPreset
   });
   markStage('envAndSkyMs');
 
-  const skyDome = createSilverSkyDome(sharedUniforms, renderer);
+  const skyDome = createSilverSkyDome(sharedUniforms, renderer, activeLookPreset);
   scene.add(skyDome);
 
   const materials = createSilverMaterialKit(sharedUniforms, {
@@ -896,8 +899,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c103',
-    perfProfile: `c103_${activePerfProfile.id}`,
+    version: 'c104',
+    perfProfile: `c104_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

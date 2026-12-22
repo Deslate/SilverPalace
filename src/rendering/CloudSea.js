@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { glslVec3, resolveLookPreset } from './LookPresets.js';
 
 const _cloudHashTables = new Map();
 function getCloudHashTable(p) {
@@ -107,6 +108,8 @@ function bakeCloudBillowTexture(sunDir) {
  * flowing silently beneath elevated bridges, chasms, and outer mountain valleys.
  */
 export function createVolumetricCloudSea(sharedUniforms) {
+  const lp = sharedUniforms.uLookPreset || resolveLookPreset();
+  const c = lp.clouds;
   const group = new THREE.Group();
   const billowTex = bakeCloudBillowTexture(sharedUniforms.uSunDir.value);
 
@@ -115,7 +118,7 @@ export function createVolumetricCloudSea(sharedUniforms) {
   // so hardware Early-Z rejects ~90% of occluded under-plane pixels across MAIN + EVERY MIRROR pass (0.000 MAE)!
   const basePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(4200, 4200),
-    new THREE.MeshBasicMaterial({ color: 0xd6dde8 })
+    new THREE.MeshBasicMaterial({ color: c.basePlane })
   );
   basePlane.rotation.x = -Math.PI * 0.5;
   basePlane.position.y = -5.5;
@@ -226,9 +229,10 @@ export function createVolumetricCloudSea(sharedUniforms) {
           float billowLight = clamp(0.42 + (n1 - nSun) * 4.2 + smoothstep(0.46, 0.84, raw) * 0.34, 0.0, 1.0);
           float sdCloud = max(0.0, dot(viewDir, uSunDir));
           float fwdScatter = sdCloud * sdCloud * sdCloud * 0.22;
-          vec3 shadowCol = vec3(0.75, 0.79, 0.845);
-          vec3 litCol = vec3(0.98, 0.986, 0.994);
+          vec3 shadowCol = ${glslVec3(c.stratumShadow)};
+          vec3 litCol = ${glslVec3(c.stratumLit)};
           vec3 col = mix(shadowCol, litCol, clamp(billowLight + fwdScatter, 0.0, 1.0));
+          col += ${glslVec3(c.fwdScatter)} * (fwdScatter * 0.28);
           gl_FragColor = vec4(col, alpha);
         }
       `

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { CELESTIAL_SUN_DIR } from './EnvironmentAndSky.js';
 import { GeometryCollector } from '../geometry/GeometryCollector.js';
+import { glslVec3, resolveLookPreset } from './LookPresets.js';
 
 function addMergedFxGroup(parent, geomsWithMatrices, material, renderOrder = 3) {
   const col = new GeometryCollector();
@@ -24,6 +25,8 @@ function addMergedFxGroup(parent, geomsWithMatrices, material, renderOrder = 3) 
  * drifting meditative pearl-silver atmospheric motes, and animated silver-mist cliff waterfalls!
  */
 export function createSilverAtmosphereFX(sharedUniforms) {
+  const lp = sharedUniforms.uLookPreset || resolveLookPreset();
+  const fx = lp.fx;
   const group = new THREE.Group();
   const mirrorSkipObjects = [];
   group.userData.mirrorSkipObjects = mirrorSkipObjects;
@@ -80,8 +83,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
         float scatterBoost = 0.78 + 0.55 * (sd * sd);
         float alpha = edge * vFade * clamp(rays, 0.25, 1.0) * scatterBoost * distFade * uAlphaScale;
         if (alpha < 0.002) discard;
-        // Luminous champagne-ivory backlit celestial Tyndall sun-ray shaft cutting through cool silver-blue mist!
-        gl_FragColor = vec4(1.0, 0.955, 0.875, alpha);
+        // Luminous champagne-ivory backlit celestial Tyndall sun-ray shaft cutting through pale sky-blue mist!
+        gl_FragColor = vec4(${glslVec3(fx.shaftTint)}, alpha);
       }
     `
   });
@@ -294,8 +297,8 @@ export function createSilverAtmosphereFX(sharedUniforms) {
 
         // Backlit celestial sun scatter: warm luminous pearl-ivory facing sun vs serene neutral silver-mist in shade!
         float sunAlign = max(0.0, dot(rayDir, uSunDir));
-        vec3 coolMist = vec3(0.89, 0.91, 0.94);
-        vec3 sunlitMist = vec3(1.04, 1.01, 0.955);
+        vec3 coolMist = ${glslVec3(fx.courtyardCool)};
+        vec3 sunlitMist = ${glslVec3(fx.courtyardSun)};
         vec3 col = mix(coolMist, sunlitMist, pow(sunAlign, 1.8) * 0.68 + vUv.y * 0.16);
         gl_FragColor = vec4(col, alpha);
       }

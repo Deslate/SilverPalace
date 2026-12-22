@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GeometryCollector } from '../geometry/GeometryCollector.js';
 import { evalMountainHeight } from '../world/WorldTopography.js';
+import { glslVec3, resolveLookPreset } from './LookPresets.js';
 
 function mulberry32(seed) {
   let a = seed >>> 0;
@@ -585,6 +586,8 @@ export function createTiangongVolumetricClouds(
   walk = null,
   { coarseSteps = 22, fineNear = 20, fineMid = 12, fineFar = 8 } = {}
 ) {
+  const lp = sharedUniforms.uLookPreset || resolveLookPreset();
+  const c = lp.clouds;
   const group = new THREE.Group();
   const rand = mulberry32(20261219);
   const puffs = [];
@@ -832,9 +835,9 @@ export function createTiangongVolumetricClouds(
         float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 1.18, 0.0, 1.32);
 
-        vec3 deepShadowCol = vec3(0.50, 0.55, 0.65);
-        vec3 midCol        = vec3(0.84, 0.865, 0.90);
-        vec3 litCol        = vec3(1.09, 1.06, 1.01);
+        vec3 deepShadowCol = ${glslVec3(c.seaShadow)};
+        vec3 midCol        = ${glslVec3(c.seaMid)};
+        vec3 litCol        = ${glslVec3(c.seaLit)};
 
         vec3 accumLight = vec3(0.0);
         float transmittance = 1.0;
@@ -872,7 +875,7 @@ export function createTiangongVolumetricClouds(
             vec3 stepCol = mix(deepShadowCol, midCol, smoothstep(0.06, 0.48, sunEnergy));
             stepCol = mix(stepCol, litCol, smoothstep(0.38, 0.82, sunEnergy));
             float rimWisp = pow(clamp(1.0 - dens * 0.56, 0.0, 1.0), 1.38);
-            stepCol += vec3(1.05, 1.03, 0.99) * fwdGlow * beer * rimWisp * (0.28 + 0.56 * crestFactor);
+            stepCol += ${glslVec3(c.fwdScatter)} * fwdGlow * beer * rimWisp * (0.28 + 0.56 * crestFactor);
 
             float contactFade = clamp((sceneDist - t) / 1.6, 0.0, 1.0);
             float stepAlpha = (1.0 - exp(-dens * stepSigma)) * contactFade;
@@ -1246,9 +1249,9 @@ export function createTiangongVolumetricClouds(
         float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 1.25, 0.0, 1.45);
 
-        vec3 shadowCol = vec3(0.55, 0.59, 0.68);
-        vec3 midCol    = vec3(0.85, 0.87, 0.90);
-        vec3 litCol    = vec3(1.06, 1.04, 1.00);
+        vec3 shadowCol = ${glslVec3(c.cumShadow)};
+        vec3 midCol    = ${glslVec3(c.cumMid)};
+        vec3 litCol    = ${glslVec3(c.cumLit)};
 
         vec3 accumLight = vec3(0.0);
         float transmittance = 1.0;
@@ -1283,7 +1286,7 @@ export function createTiangongVolumetricClouds(
             vec3 stepCol = mix(shadowCol, midCol, smoothstep(0.04, 0.42, sunEnergy));
             stepCol = mix(stepCol, litCol, smoothstep(0.34, 0.78, sunEnergy));
             float rimWisp = pow(clamp(1.0 - dens * 0.72, 0.0, 1.0), 1.45);
-            stepCol += vec3(1.14, 1.07, 0.96) * fwdGlow * beer * rimWisp * (0.34 + 0.52 * heightGrad);
+            stepCol += ${glslVec3(c.fwdScatter)} * fwdGlow * beer * rimWisp * (0.34 + 0.52 * heightGrad);
 
             float contactFade = clamp((sceneDist - t) / 2.4, 0.0, 1.0);
             float stepAlpha = (1.0 - exp(-dens * stepSigma)) * contactFade;
@@ -1418,9 +1421,9 @@ export function createTiangongVolumetricClouds(
         vec2 drift2D = vec2(uTime * 0.0085, -uTime * 0.0056);
         vec4 c = texture(tCauli2D, vWp.xz * 0.015625 + drift2D);
         float light = clamp(0.45 + (c.r - c.g) * 2.8 + c.a * 0.34, 0.0, 1.0);
-        vec3 deepShadowCol = vec3(0.50, 0.55, 0.65);
-        vec3 midCol        = vec3(0.84, 0.865, 0.90);
-        vec3 litCol        = vec3(1.09, 1.06, 1.01);
+        vec3 deepShadowCol = ${glslVec3(c.seaShadow)};
+        vec3 midCol        = ${glslVec3(c.seaMid)};
+        vec3 litCol        = ${glslVec3(c.seaLit)};
         vec3 col = mix(deepShadowCol, midCol, smoothstep(0.06, 0.48, light));
         col = mix(col, litCol, smoothstep(0.38, 0.82, light));
         vec3 rd = normalize(vWp - cameraPosition);
@@ -1428,7 +1431,7 @@ export function createTiangongVolumetricClouds(
         float g = 0.60;
         float _hgDen = max(1.0 + g * g - 2.0 * g * cosTheta, 0.06);
         float hg = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
-        col += vec3(1.05, 1.03, 0.99) * clamp(hg * 0.45, 0.0, 0.42) * light;
+        col += ${glslVec3(c.fwdScatter)} * clamp(hg * 0.45, 0.0, 0.42) * light;
         float d = length(vWp - cameraPosition);
         col = mix(col, uFogHorizon, smoothstep(320.0, 1280.0, d) * 0.42);
         outColor = vec4(col, edge * 0.96);
@@ -1500,9 +1503,9 @@ export function createTiangongVolumetricClouds(
         float hgPhase = (1.0 - g * g) / (4.0 * 3.14159 * _hgDen * sqrt(_hgDen));
         float fwdGlow = clamp(hgPhase * 0.95, 0.0, 1.15);
 
-        vec3 shadowCol = vec3(0.55, 0.59, 0.68);
-        vec3 midCol    = vec3(0.85, 0.87, 0.90);
-        vec3 litCol    = vec3(1.06, 1.04, 1.00);
+        vec3 shadowCol = ${glslVec3(c.cumShadow)};
+        vec3 midCol    = ${glslVec3(c.cumMid)};
+        vec3 litCol    = ${glslVec3(c.cumLit)};
         vec3 accum = vec3(0.0);
         float trans = 1.0;
 
@@ -1524,7 +1527,7 @@ export function createTiangongVolumetricClouds(
                 float hGrad = clamp(lp.y * 0.55 + 0.48, 0.0, 1.0);
                 vec3 stepCol = mix(shadowCol, midCol, smoothstep(0.06, 0.45, hGrad));
                 stepCol = mix(stepCol, litCol, smoothstep(0.36, 0.80, hGrad));
-                stepCol += vec3(1.12, 1.06, 0.97) * fwdGlow * (0.18 + 0.34 * hGrad) * (1.0 - dens * 0.55);
+                stepCol += ${glslVec3(c.fwdScatter)} * fwdGlow * (0.18 + 0.34 * hGrad) * (1.0 - dens * 0.55);
                 float stepA = 1.0 - exp(-dens * stepSigma);
                 accum += trans * stepCol * stepA;
                 trans *= (1.0 - stepA);
