@@ -8,9 +8,13 @@ A pure-frontend, 100% procedural Three.js silver-filigree Chinese palace realm f
 
 ## Story & Motivation
 
-The idea behind this project is simple: during a scenic visit, I was struck by the atmosphere of openwork silver-filigree Chinese architecture, mirror reflections, and drifting mist, and wanted to bring that impression to life as an interactive 3D world you can walk and fly through.
+The idea behind this project is simple: during a visit to the Silver Filigree Architecture (*Yinsi Gujian*) at Wansui Mountain Martial Arts City in Kaifeng, I was struck by the atmosphere of openwork silver-filigree Chinese architecture, mirror walls, and drifting mist, and wanted to bring that impression to life as an interactive 3D world you can walk and fly through.
 
 Along the way, it also turned into a hands-on Three.js engineering exploration for this aesthetic—covering procedural filigree geometry and anti-aliased lattice shaders, large-scale coplanar planar reflections, hardware-depth volumetric clouds, batching, and frame-time / VRAM tuning. In an era where AI makes it easy to recreate similar scenes with completely different code, I am sharing this project and its engineering notes primarily for learning and discussion—hoping it gives anyone vibe coding their own dream scene a practical reference so AI does not have to reinvent wheels or rediscover rendering optimizations from scratch.
+
+## Acknowledgments
+
+Sincere thanks to the architects, designers, and builders behind the Silver Filigree Architecture at Wansui Mountain Martial Arts City in Kaifeng—whose openwork silver structures and mirrored spaces sparked this project ([on-site report via Jimu News / Huanqiu](https://hqtime.huanqiu.com/article/4PXT9qisYwS)). Public reporting available here does not list individual designer or studio credits; this acknowledgment is dedicated to everyone who envisioned and crafted those structures.
 
 ## Visual Inspirations
 

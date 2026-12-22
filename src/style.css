@@ -626,6 +626,17 @@ body.mobile-mode #pointer-lock-hint {
   margin-top: 6px;
 }
 
+.readme-link {
+  color: #243c5a;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  font-weight: 500;
+}
+
+.readme-link:hover {
+  color: #13253a;
+}
+
 .readme-heading {
   font-size: 12.5px;
   font-weight: 600;

@@ -7,7 +7,8 @@ import { chromium } from 'file:///D:/Projects/SilverArcade_20261216/web/node_mod
 const ROOT = path.resolve('D:/Projects/SilverPalace_Celestial_c67_20261220');
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const TARGET_DIR = path.resolve(ROOT, process.argv[2] || 'dist');
-const OUT_DIR = path.join(ROOT, '_captures', 'c102_verify');
+const RUN_LABEL = process.argv[3] || 'c102_verify';
+const OUT_DIR = path.join(ROOT, '_captures', RUN_LABEL);
 fs.mkdirSync(OUT_DIR, { recursive: true });
 
 function serveStatic(rootDir) {
@@ -165,6 +166,8 @@ async function main() {
       mdImgs.length === 7 &&
       mdImgs[0] === 'assets/cover_silver_palace.webp' &&
       mdMissing.length === 0 &&
+      readmeMd.includes('https://hqtime.huanqiu.com/article/4PXT9qisYwS') &&
+      readmeMd.includes('Wansui Mountain Martial Arts City') &&
       distWebps.length === 7 &&
       distMissing.length === 0 &&
       fs.existsSync(path.join(ROOT, 'LICENSE')) &&
@@ -244,13 +247,21 @@ async function main() {
       const r = card.getBoundingClientRect();
       const imgs = [...card.querySelectorAll('img')].map((i) => ({ ok: i.complete && i.naturalWidth > 0, w: i.naturalWidth, h: i.naturalHeight }));
       const txt = card.innerText;
+      const link = card.querySelector('a.readme-link');
       return {
         cjkPresent: cjkRe.test(txt),
         inViewport: r.left >= -1 && r.right <= window.innerWidth + 1 && r.top >= -1 && r.bottom <= window.innerHeight + 1,
         horizOverflow: card.scrollWidth > card.clientWidth + 2,
         hintHidden: parseFloat(getComputedStyle(document.getElementById('pointer-lock-hint')).opacity) < 0.05,
         hasInEngineCoverLabel: txt.includes('IN-ENGINE RENDER') || txt.includes('In-Engine Render'),
-        hasStoryAndSharing: txt.includes('scenic visit') && txt.includes('vibe coding') && txt.includes('dream scenes'),
+        hasStoryAndSharing: txt.includes('Wansui Mountain Martial Arts City') && txt.includes('vibe coding') && txt.includes('dream scenes'),
+        hasAcknowledgmentAndLink:
+          txt.includes('Acknowledgments') &&
+          Boolean(link) &&
+          link.href === 'https://hqtime.huanqiu.com/article/4PXT9qisYwS' &&
+          link.target === '_blank' &&
+          link.rel.includes('noopener') &&
+          link.rel.includes('noreferrer'),
         hasImageDisclaimer: txt.includes('solely for visual inspiration display') && txt.includes('excluded from the project\'s MIT code license'),
         imgsOk: imgs.filter((i) => i.ok).length,
         coverSize: [imgs[0]?.w, imgs[0]?.h]
@@ -368,6 +379,7 @@ async function main() {
         deskAboutAudit.hintHidden &&
         deskAboutAudit.hasInEngineCoverLabel &&
         deskAboutAudit.hasStoryAndSharing &&
+        deskAboutAudit.hasAcknowledgmentAndLink &&
         deskAboutAudit.hasImageDisclaimer &&
         deskAboutAudit.imgsOk === 7 &&
         lockedMove.ctrl.pointerLocked &&
