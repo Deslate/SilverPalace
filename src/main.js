@@ -15,13 +15,19 @@ const overlay = document.getElementById('loading-overlay');
 const barFill = document.getElementById('loading-bar-fill');
 const statusEl = document.getElementById('loading-status');
 const hud = document.getElementById('hud');
-const coordsEl = document.getElementById('hud-coords');
+const coordsXyzEl = document.getElementById('hud-coords-xyz');
+const coordsStatusEl = document.getElementById('hud-coords-status');
 const viewStrip = document.getElementById('view-strip');
 const btnTour = document.getElementById('btn-tour');
 const btnMode = document.getElementById('btn-mode');
 const btnLock = document.getElementById('btn-lock');
 const btnRecover = document.getElementById('btn-recover');
 const btnViewsToggle = document.getElementById('btn-views-toggle');
+const btnMenuToggle = document.getElementById('btn-menu-toggle');
+const placesPanel = document.getElementById('places-panel');
+const btnPlacesClose = document.getElementById('btn-places-close');
+const menuPanel = document.getElementById('menu-panel');
+const btnMenuClose = document.getElementById('btn-menu-close');
 const btnFog = document.getElementById('btn-fog');
 const btnQuality = document.getElementById('btn-quality');
 const btnHelp = document.getElementById('btn-help');
@@ -29,6 +35,7 @@ const helpPanel = document.getElementById('help-panel');
 const btnHelpClose = document.getElementById('btn-help-close');
 const btnHudToggle = document.getElementById('btn-hud-toggle');
 const btnHudRestore = document.getElementById('btn-hud-restore');
+const pointerLockHintEl = document.getElementById('pointer-lock-hint');
 const joystickEl = document.getElementById('mobile-joystick');
 const joyKnobEl = document.getElementById('joy-knob');
 const touchHintEl = document.getElementById('mobile-touch-hint');
@@ -78,7 +85,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c99 默认移动端 (适度清晰步行步态+步行零Roll+轻盈自由飞+逐帧同步地面水池反射)',
+        label: 'c100 Default Mobile (simplified English UI, dual-touch controls, balanced gait, sync ground reflections)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -116,7 +123,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c99 默认桌面/Mac Retina (清晰舒适步行+步行零Roll+Shift瞬响洋流遨游FOV+自由飞横移Roll)',
+        label: 'c100 Default Desktop (Pointer Lock free-look, V UI toggle, double-Space flight, G lighting, simplified English UI)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -253,7 +260,7 @@ async function boot() {
     tStage = now;
   };
 
-  setProgress(0.05, '正在初始化 WebGL2 渲染引擎…');
+  setProgress(0.05, 'Initializing WebGL2 renderer…');
 
   const renderer = new THREE.WebGLRenderer({
     canvas,
@@ -297,7 +304,7 @@ async function boot() {
     sharedUniforms.uInvViewport.value.set(1 / Math.max(1, Math.floor(window.innerWidth * pr)), 1 / Math.max(1, Math.floor(window.innerHeight * pr)));
   }
 
-  setProgress(0.12, '正在加载银白天光环境与程序化金属贴图…');
+  setProgress(0.12, 'Generating silver skylight & procedural materials…');
   await setupSilverEnvironment(renderer, scene);
   const lighting = setupSilverLighting(scene, {
     shadowMapSize: activePerfProfile.shadowMapSize,
@@ -464,7 +471,7 @@ async function boot() {
     world.reflectExcludeObjects.push(...atmosphereFX.userData.mirrorSkipObjects);
   }
 
-  setProgress(0.92, '正在组装银光电影级后处理管线（纯净 GTAO + 真深度裁剪体积云 + 全景反射 + TAA）…');
+  setProgress(0.92, 'Assembling post-processing, reflections & volumetric clouds…');
   const post = createPostPipeline(renderer, scene, camera, {
     highQuality: ultraQuality,
     ...(activePerfProfile?.postOptions || {}),
@@ -482,28 +489,162 @@ async function boot() {
   });
 
   let controller = null;
+  let pointerLockHintTimer = null;
+  const HINT_UNLOCKED = 'Click canvas to look freely · ESC to release';
+  const HINT_LOCKED = 'Mouse Look Active · Move mouse to look · ESC to release';
+  const HINT_COOLDOWN = 'Wait a moment after ESC, then click canvas to re-lock';
+
+  const syncPanelBodyClass = () => {
+    const anyOpen = Boolean((placesPanel && !placesPanel.hidden) || (menuPanel && !menuPanel.hidden));
+    document.body.classList.toggle('panel-open', anyOpen);
+  };
+
+  const setPlacesOpen = (open) => {
+    if (!placesPanel) return;
+    if (open && menuPanel) {
+      menuPanel.hidden = true;
+      if (btnMenuToggle) {
+        btnMenuToggle.classList.remove('active');
+        btnMenuToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
+    placesPanel.hidden = !open;
+    if (btnViewsToggle) {
+      btnViewsToggle.classList.toggle('active', open);
+      btnViewsToggle.setAttribute('aria-expanded', String(open));
+    }
+    syncPanelBodyClass();
+  };
+
+  const setMenuOpen = (open) => {
+    if (!menuPanel) return;
+    if (open && placesPanel) {
+      placesPanel.hidden = true;
+      if (btnViewsToggle) {
+        btnViewsToggle.classList.remove('active');
+        btnViewsToggle.setAttribute('aria-expanded', 'false');
+      }
+    }
+    menuPanel.hidden = !open;
+    if (btnMenuToggle) {
+      btnMenuToggle.classList.toggle('active', open);
+      btnMenuToggle.setAttribute('aria-expanded', String(open));
+    }
+    syncPanelBodyClass();
+  };
+
+  const closePopovers = () => {
+    const wasOpen = Boolean((placesPanel && !placesPanel.hidden) || (menuPanel && !menuPanel.hidden));
+    if (placesPanel && !placesPanel.hidden) setPlacesOpen(false);
+    if (menuPanel && !menuPanel.hidden) setMenuOpen(false);
+    return wasOpen;
+  };
+
+  const syncPointerLockHint = () => {
+    if (!pointerLockHintEl || !controller) return;
+    if (controller.pointerLocked) {
+      if (pointerLockHintTimer) {
+        clearTimeout(pointerLockHintTimer);
+        pointerLockHintTimer = null;
+      }
+      pointerLockHintEl.classList.remove('hint-warn');
+      pointerLockHintEl.textContent = HINT_LOCKED;
+    } else if (!pointerLockHintTimer) {
+      pointerLockHintEl.classList.remove('hint-warn');
+      pointerLockHintEl.textContent = HINT_UNLOCKED;
+    }
+  };
+
+  const showPointerLockErrorHint = () => {
+    if (!pointerLockHintEl) return;
+    if (pointerLockHintTimer) clearTimeout(pointerLockHintTimer);
+    pointerLockHintEl.textContent = HINT_COOLDOWN;
+    pointerLockHintEl.classList.add('hint-warn');
+    pointerLockHintTimer = setTimeout(() => {
+      pointerLockHintTimer = null;
+      syncPointerLockHint();
+    }, 2200);
+  };
+
+  const setMenuItemLabel = (btn, text) => {
+    if (!btn) return;
+    const lbl = btn.querySelector('.menu-item-label');
+    if (lbl) lbl.textContent = text;
+    else btn.textContent = text;
+  };
+
   const updateHudButtons = () => {
     if (!controller) return;
     if (btnTour) {
       btnTour.classList.toggle('active', controller.tourActive);
-      btnTour.textContent = controller.tourActive ? '停止漫游' : '自动漫游';
+      btnTour.setAttribute('aria-pressed', String(controller.tourActive));
+      setMenuItemLabel(btnTour, controller.tourActive ? 'Stop Tour' : 'Auto Tour');
     }
     if (btnMode) {
       btnMode.classList.toggle('active', controller.flyMode);
-      btnMode.textContent = controller.flyMode ? '低空掠行' : '自由升空';
+      btnMode.setAttribute('aria-pressed', String(controller.flyMode));
+      btnMode.textContent = controller.flyMode ? 'Fly: On' : 'Fly';
     }
     if (btnLock) {
       btnLock.classList.toggle('active', controller.pointerLocked);
-      btnLock.textContent = controller.pointerLocked ? '解锁视角' : '锁定视角';
+      btnLock.setAttribute('aria-pressed', String(controller.pointerLocked));
+      btnLock.textContent = controller.pointerLocked ? 'Unlock' : 'Free Look';
     }
     if (btnQuality) {
       btnQuality.classList.toggle('active', ultraQuality);
-      btnQuality.textContent = ultraQuality ? '极清光影' : '标准画质';
+      btnQuality.setAttribute('aria-pressed', String(ultraQuality));
+      setMenuItemLabel(btnQuality, ultraQuality ? 'Lighting: Ultra' : 'Lighting: Standard');
     }
+    if (controller.pointerLocked) {
+      closePopovers();
+    }
+    syncPointerLockHint();
+  };
+
+  const setHelpOpen = (open) => {
+    if (!helpPanel) return;
+    if (open) closePopovers();
+    helpPanel.hidden = !open;
+    document.body.classList.toggle('help-open', open);
+    if (btnHelp) btnHelp.classList.toggle('active', open);
+  };
+
+  const setUiVisible = (visible) => {
+    const collapse = !visible;
+    document.body.classList.toggle('ui-collapsed', collapse);
+    if (collapse) {
+      closePopovers();
+      setHelpOpen(false);
+    }
+  };
+
+  const toggleUiVisibility = () => {
+    setUiVisible(document.body.classList.contains('ui-collapsed'));
+  };
+
+  const toggleQuality = () => {
+    ultraQuality = !ultraQuality;
+    post.setQuality(ultraQuality);
+    updateHudButtons();
+  };
+
+  const isEditableTarget = (target) => {
+    if (!target || target.nodeType !== 1) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === 'function' && target.closest('[contenteditable=""], [contenteditable="true"], [role="textbox"]')) {
+      return true;
+    }
+    return false;
   };
 
   controller = new ExplorerController(camera, canvas, world.walk, {
     onStateChange: updateHudButtons,
+    onToggleUi: toggleUiVisibility,
+    onToggleQuality: toggleQuality,
+    onPointerLockError: showPointerLockErrorHint,
+    onBeforeCanvasLock: closePopovers,
     joystickEl,
     joyKnobEl,
     onFirstTouchAction: () => {
@@ -511,25 +652,32 @@ async function boot() {
     }
   });
 
-  // Populate camera preset buttons
+  // Populate landmark buttons inside collapsible Places panel
   for (const preset of CAMERA_PRESETS) {
     const b = document.createElement('button');
     b.className = 'view-btn';
-    b.textContent = preset.label;
+    b.type = 'button';
     b.dataset.preset = preset.id;
-    b.addEventListener('click', () => {
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'view-btn-name';
+    nameSpan.textContent = preset.label;
+    const tagSpan = document.createElement('span');
+    tagSpan.className = 'view-btn-tag';
+    tagSpan.textContent = preset.fly ? 'Air' : 'Walk';
+    b.append(nameSpan, tagSpan);
+    b.addEventListener('click', (e) => {
       controller.jumpToPreset(preset.id);
       document.querySelectorAll('.view-btn').forEach((el) => el.classList.toggle('active', el === b));
-      document.body.classList.remove('views-open');
-      if (btnViewsToggle) btnViewsToggle.classList.remove('active');
+      setPlacesOpen(false);
+      if (e.detail > 0) b.blur();
     });
     viewStrip.appendChild(b);
   }
 
   const fogPresets = [
-    { label: '仙雾·标准', distD: 0.00070, groundD: 0.0084, mistStr: 0.88 },
-    { label: '云深·浓岚', distD: 0.00090, groundD: 0.0115, mistStr: 0.94 },
-    { label: '清寂·轻岚', distD: 0.00046, groundD: 0.0044, mistStr: 0.68 }
+    { label: 'Mist: Standard', distD: 0.00070, groundD: 0.0084, mistStr: 0.88 },
+    { label: 'Mist: Dense', distD: 0.00090, groundD: 0.0115, mistStr: 0.94 },
+    { label: 'Mist: Light', distD: 0.00046, groundD: 0.0044, mistStr: 0.68 }
   ];
   let fogPresetIdx = 0;
   const applyFogPreset = (idx) => {
@@ -539,51 +687,65 @@ async function boot() {
     sharedUniforms.uGroundFogDensity.value = fp.groundD;
     sharedUniforms.uMistStrength.value = fp.mistStr;
     if (btnFog) {
-      btnFog.textContent = fp.label;
+      setMenuItemLabel(btnFog, fp.label);
       btnFog.classList.toggle('active', fogPresetIdx === 1);
     }
   };
-  if (btnFog) btnFog.addEventListener('click', () => applyFogPreset(fogPresetIdx + 1));
+  const blurOnPointerClick = (e) => {
+    if (e && e.detail > 0 && e.currentTarget && typeof e.currentTarget.blur === 'function') {
+      e.currentTarget.blur();
+    }
+  };
 
-  if (btnTour) btnTour.addEventListener('click', () => controller.setTourActive(!controller.tourActive));
-  if (btnMode) btnMode.addEventListener('click', () => controller.setFlyMode(!controller.flyMode));
-  if (btnLock) btnLock.addEventListener('click', () => controller.togglePointerLock());
-  if (btnRecover) btnRecover.addEventListener('click', () => controller.recoverToSafeGround());
+  if (btnFog) btnFog.addEventListener('click', (e) => { applyFogPreset(fogPresetIdx + 1); blurOnPointerClick(e); });
+
+  if (btnTour) btnTour.addEventListener('click', (e) => { controller.setTourActive(!controller.tourActive); blurOnPointerClick(e); });
+  if (btnMode) btnMode.addEventListener('click', (e) => { controller.setFlyMode(!controller.flyMode); blurOnPointerClick(e); });
+  if (btnLock) btnLock.addEventListener('click', (e) => { controller.togglePointerLock(); blurOnPointerClick(e); });
+  if (btnRecover) btnRecover.addEventListener('click', (e) => { controller.recoverToSafeGround(); setMenuOpen(false); blurOnPointerClick(e); });
   if (btnViewsToggle) {
-    btnViewsToggle.addEventListener('click', () => {
-      const open = document.body.classList.toggle('views-open');
-      btnViewsToggle.classList.toggle('active', open);
+    btnViewsToggle.addEventListener('click', (e) => {
+      setPlacesOpen(placesPanel ? placesPanel.hidden : false);
+      blurOnPointerClick(e);
     });
   }
-  const setHelpOpen = (open) => {
-    if (!helpPanel) return;
-    helpPanel.hidden = !open;
-    if (btnHelp) btnHelp.classList.toggle('active', open);
-  };
-  if (btnHelp) btnHelp.addEventListener('click', () => setHelpOpen(helpPanel ? helpPanel.hidden : false));
-  if (btnHelpClose) btnHelpClose.addEventListener('click', () => setHelpOpen(false));
+  if (btnPlacesClose) btnPlacesClose.addEventListener('click', (e) => { setPlacesOpen(false); blurOnPointerClick(e); });
+  if (btnMenuToggle) {
+    btnMenuToggle.addEventListener('click', (e) => {
+      setMenuOpen(menuPanel ? menuPanel.hidden : false);
+      blurOnPointerClick(e);
+    });
+  }
+  if (btnMenuClose) btnMenuClose.addEventListener('click', (e) => { setMenuOpen(false); blurOnPointerClick(e); });
+  if (btnHelp) btnHelp.addEventListener('click', (e) => { setHelpOpen(helpPanel ? helpPanel.hidden : false); blurOnPointerClick(e); });
+  if (btnHelpClose) btnHelpClose.addEventListener('click', (e) => { setHelpOpen(false); blurOnPointerClick(e); });
   if (helpPanel) {
     helpPanel.addEventListener('click', (e) => {
       if (e.target === helpPanel) setHelpOpen(false);
     });
   }
   window.addEventListener('keydown', (e) => {
-    if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+    if (isEditableTarget(e.target)) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (!e.repeat && (e.key === '?' || (e.shiftKey && e.code === 'Slash'))) {
       setHelpOpen(helpPanel ? helpPanel.hidden : false);
-    } else if (e.code === 'Escape' && helpPanel && !helpPanel.hidden) {
-      setHelpOpen(false);
+    } else if (e.code === 'Escape') {
+      if (helpPanel && !helpPanel.hidden) {
+        setHelpOpen(false);
+      } else {
+        closePopovers();
+      }
     }
   });
 
   if (btnQuality) {
-    btnQuality.addEventListener('click', () => {
-      ultraQuality = !ultraQuality;
-      post.setQuality(ultraQuality);
-      updateHudButtons();
+    btnQuality.addEventListener('click', (e) => {
+      toggleQuality();
+      blurOnPointerClick(e);
     });
   }
-  if (btnHudToggle) btnHudToggle.addEventListener('click', () => document.body.classList.add('ui-collapsed'));
-  if (btnHudRestore) btnHudRestore.addEventListener('click', () => document.body.classList.remove('ui-collapsed'));
+  if (btnHudToggle) btnHudToggle.addEventListener('click', (e) => { setUiVisible(false); blurOnPointerClick(e); });
+  if (btnHudRestore) btnHudRestore.addEventListener('click', (e) => { setUiVisible(true); blurOnPointerClick(e); });
 
   updateHudButtons();
 
@@ -700,8 +862,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c99',
-    perfProfile: `c99_${activePerfProfile.id}`,
+    version: 'c100',
+    perfProfile: `c100_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
@@ -757,8 +919,27 @@ async function boot() {
       renderFrame(0.016, true);
     },
     setUiVisible: (visible) => {
-      document.body.classList.toggle('ui-collapsed', !visible);
+      setUiVisible(Boolean(visible));
     },
+    getUiState: () => ({
+      uiCollapsed: document.body.classList.contains('ui-collapsed'),
+      ultraQuality,
+      gtaoEnabled: post.gtaoPass.enabled,
+      taaEnabled: post.taaPass.enabled,
+      bloomEnabled: post.bloomPass.enabled,
+      pointerLocked: controller.pointerLocked,
+      flyMode: controller.flyMode,
+      qualityButtonText: btnQuality ? (btnQuality.querySelector('.menu-item-label')?.textContent || btnQuality.textContent) : null,
+      fogButtonText: btnFog ? (btnFog.querySelector('.menu-item-label')?.textContent || btnFog.textContent) : null,
+      tourButtonText: btnTour ? (btnTour.querySelector('.menu-item-label')?.textContent || btnTour.textContent) : null,
+      lockButtonText: btnLock ? btnLock.textContent.trim() : null,
+      modeButtonText: btnMode ? btnMode.textContent.trim() : null,
+      hintText: pointerLockHintEl ? pointerLockHintEl.textContent.trim() : null,
+      placesOpen: placesPanel ? !placesPanel.hidden : false,
+      menuOpen: menuPanel ? !menuPanel.hidden : false,
+      helpOpen: helpPanel ? !helpPanel.hidden : false,
+      mobileMode: document.body.classList.contains('mobile-mode')
+    }),
     setTaaEnabled: (enabled) => {
       post.taaPass.enabled = Boolean(enabled);
       post.taaPass.reset();
@@ -1071,7 +1252,8 @@ async function boot() {
   markStage('firstRenderAndCompileMs');
   bootTimings.totalBootMs = +(performance.now() - tBoot0).toFixed(1);
   window.__silverPalace.ready = true;
-  setProgress(1.0, '银阙天宫境 · 就绪');
+  document.body.classList.add('app-ready');
+  setProgress(1.0, 'Silver Palace · Ready');
   overlay.classList.add('fade-out');
   hud.classList.remove('hud-hidden');
   setTimeout(() => overlay.remove(), 800);
@@ -1094,11 +1276,15 @@ async function boot() {
     renderFrame(dt);
 
     hudTick++;
-    if (hudTick % 6 === 0 && coordsEl) {
+    if (hudTick % 6 === 0) {
       const p = camera.position;
-      coordsEl.textContent = `X ${p.x.toFixed(0)} · Y ${p.y.toFixed(1)} · Z ${p.z.toFixed(0)} | ${
-        controller.tourActive ? '连续漫游' : controller.flyMode ? '自由升空' : '低空掠行'
-      } · ${Math.round(smoothFps)} FPS`;
+      if (coordsXyzEl) {
+        coordsXyzEl.textContent = `X ${p.x.toFixed(0)} · Y ${p.y.toFixed(1)} · Z ${p.z.toFixed(0)} · `;
+      }
+      if (coordsStatusEl) {
+        const modeLabel = controller.tourActive ? 'Tour' : controller.flyMode ? 'Fly' : 'Walk';
+        coordsStatusEl.textContent = `${modeLabel} · ${Math.round(smoothFps)} FPS`;
+      }
     }
   }
   requestAnimationFrame(animate);
@@ -1106,5 +1292,5 @@ async function boot() {
 
 boot().catch((err) => {
   console.error('Silver Palace boot error:', err);
-  if (statusEl) statusEl.textContent = `初始化失败: ${err.message}`;
+  if (statusEl) statusEl.textContent = `Initialization failed: ${err.message}`;
 });

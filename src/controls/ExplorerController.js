@@ -3,133 +3,133 @@ import * as THREE from 'three';
 export const CAMERA_PRESETS = [
   {
     id: 'arcade',
-    label: '南天银廊',
+    label: 'South Silver Arcade',
     pos: [0, 6.6, 193.5],
     lookAt: [0, 18.0, 48],
     fly: false
   },
   {
     id: 'hero_pavilion',
-    label: '代表亭阁',
+    label: 'Hero Pavilion',
     pos: [-13.2, 11.4, 34.8],
     lookAt: [0.6, 14.5, 15.2],
     fly: true
   },
   {
     id: 'eave_detail',
-    label: '檐底斗拱',
+    label: 'Eave Brackets',
     pos: [-6.4, 12.1, 22.8],
     lookAt: [-2.8, 14.5, 18.2],
     fly: true
   },
   {
     id: 'mirror_cloister',
-    label: '镜壁回廊',
+    label: 'Mirror Cloister',
     pos: [24.8, 14.2, -57.5],
     lookAt: [36.5, 14.4, -66.0],
     fly: false
   },
   {
     id: 'dragon_caisson',
-    label: '藻井龙亭',
+    label: 'Dragon Caisson',
     pos: [0.0, 14.2, -40.5],
     lookAt: [0.0, 22.5, -44.2],
     fly: false
   },
   {
     id: 'upper_gallery',
-    label: '二层云廊',
+    label: 'Upper Cloud Gallery',
     pos: [-28.0, 17.1, 4.5],
     lookAt: [4.0, 15.2, -40.0],
     fly: false
   },
   {
     id: 'west_garden',
-    label: '西镜雅苑',
+    label: 'West Mirror Garden',
     pos: [-82.5, 14.4, -30.5],
     lookAt: [-110.0, 14.8, -44.2],
     fly: false
   },
   {
     id: 'east_cloister',
-    label: '东塔九曲',
+    label: 'Nine-Turn Gallery',
     pos: [94.0, 14.5, -24.0],
     lookAt: [108.0, 22.0, -112.0],
     fly: false
   },
   {
     id: 'sky_bridge',
-    label: '云海飞虹',
+    label: 'Cloud Sky-Bridge',
     pos: [-12.5, 19.5, -88.0],
     lookAt: [2.0, 21.0, -195.0],
     fly: true
   },
   {
     id: 'imperial_hall',
-    label: '重檐主殿',
+    label: 'Grand Imperial Hall',
     pos: [0.0, 22.8, -194.0],
     lookAt: [0.0, 34.5, -245.0],
     fly: false
   },
   {
     id: 'summit_panorama',
-    label: '九重凌霄',
+    label: 'Nine-Tier Summit',
     pos: [-26.0, 62.5, -426.0],
     lookAt: [6.0, 24.0, -140.0],
     fly: true
   },
   {
     id: 'east_citadel',
-    label: '东岳仙阁',
+    label: 'East Cliff Citadel',
     pos: [248.0, 26.8, -110.0],
     lookAt: [286.0, 31.0, -126.0],
     fly: false
   },
   {
     id: 'ne_loop',
-    label: '东极流云',
+    label: 'NE Cloud Loop',
     pos: [208.0, 26.8, -206.0],
     lookAt: [242.0, 29.0, -230.0],
     fly: false
   },
   {
     id: 'west_labyrinth',
-    label: '西岭镜台',
+    label: 'West Mirror Terrace',
     pos: [-254.0, 26.8, -112.0],
     lookAt: [-290.0, 29.0, -126.0],
     fly: false
   },
   {
     id: 'nw_rotunda',
-    label: '西极圆殿',
+    label: 'Northwest Rotunda',
     pos: [-206.5, 27.2, -214.0],
     lookAt: [-224.0, 32.0, -214.0],
     fly: false
   },
   {
     id: 'summit_cliff',
-    label: '绝壁云阁',
+    label: 'Cliffside Gallery',
     pos: [71.0, 33.8, -304.0],
     lookAt: [36.0, 39.5, -352.0],
     fly: true
   },
   {
     id: 'north_citadel',
-    label: '北溟天阙',
+    label: 'North Celestial Keep',
     pos: [-16.0, 62.0, -562.0],
     lookAt: [0.0, 74.0, -660.0],
     fly: true
   },
   {
     id: 'horizon_mirror',
-    label: '四向镜界',
+    label: 'Four-Way Horizon',
     pos: [180.0, 224.0, -885.0],
     lookAt: [0.0, 146.0, -1380.0],
     fly: true
   },
   {
     id: 'aerial_realm',
-    label: '宫阙万间',
+    label: 'Realm Panorama',
     pos: [198.0, 166.0, 174.0],
     lookAt: [-10.0, 36.0, -280.0],
     fly: true
@@ -181,12 +181,25 @@ export class ExplorerController {
     camera,
     domElement,
     walkRegistry,
-    { onStateChange = () => {}, joystickEl = null, joyKnobEl = null, onFirstTouchAction = null } = {}
+    {
+      onStateChange = () => {},
+      onToggleUi = () => {},
+      onToggleQuality = () => {},
+      onPointerLockError = () => {},
+      onBeforeCanvasLock = () => false,
+      joystickEl = null,
+      joyKnobEl = null,
+      onFirstTouchAction = null
+    } = {}
   ) {
     this.camera = camera;
     this.dom = domElement;
     this.walk = walkRegistry;
     this.onStateChange = onStateChange;
+    this.onToggleUi = onToggleUi;
+    this.onToggleQuality = onToggleQuality;
+    this.onPointerLockError = onPointerLockError;
+    this.onBeforeCanvasLock = onBeforeCanvasLock;
     this.joystickEl = joystickEl;
     this.joyKnobEl = joyKnobEl;
     this.onFirstTouchAction = onFirstTouchAction;
@@ -201,12 +214,26 @@ export class ExplorerController {
     this.pitch = 0;
     this.keys = new Set();
 
-    // Desktop mouse drag & Pointer Lock state
+    // Desktop Pointer Lock state (c100: PC mouse look uses Pointer Lock free-move; no hold-and-drag!)
     this.isMouseDragging = false;
     this.mousePointerId = null;
     this.mouseLastX = 0;
     this.mouseLastY = 0;
     this.pointerLocked = false;
+    this._pointerLockAcquiredAt = 0;
+    this._lastCanvasPointerType = 'mouse';
+    this._lastTouchTime = -1e9;
+
+    // Double-tap Space flight toggle state (debounced against key-repeat, long-press, and flight ascend misfires)
+    this._spaceDown = false;
+    this._spaceDownTime = 0;
+    this._spaceHeldSec = 0;
+    this._spaceAscendBlocked = false;
+    this._spaceDidAscend = false;
+    this._lastSpaceTapEndTime = 0;
+    this.spaceTapMaxHoldMs = 220;
+    this.spaceDoubleTapWindowMs = 320;
+    this.spaceAscendHoldDelayMs = 160;
 
     // Virtual Joystick + Simultaneous Dual-Touch Look state
     this.joyMaxRadius = 44;
@@ -373,7 +400,58 @@ export class ExplorerController {
     this.joyTouchId = null;
     this.joyMousePointerId = null;
     this.lookTouchId = null;
+    this._spaceDown = false;
+    this._spaceDownTime = 0;
+    this._spaceHeldSec = 0;
+    this._spaceAscendBlocked = false;
+    this._spaceDidAscend = false;
+    this._lastSpaceTapEndTime = 0;
     this._setJoystickVisual(0, 0, false);
+  }
+
+  _isEditableTarget(target) {
+    if (!target || target.nodeType !== 1) return false;
+    const tag = target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+    if (target.isContentEditable) return true;
+    if (typeof target.closest === 'function' && target.closest('[contenteditable=""], [contenteditable="true"], [role="textbox"]')) {
+      return true;
+    }
+    return false;
+  }
+
+  _handleSpaceDown() {
+    const now = performance.now();
+    this._spaceDown = true;
+    this._spaceDownTime = now;
+    this._spaceHeldSec = 0;
+    this._spaceDidAscend = false;
+
+    if (this._lastSpaceTapEndTime > 0 && now - this._lastSpaceTapEndTime <= this.spaceDoubleTapWindowMs) {
+      // Valid double-tap Space -> toggle Free Flight cleanly & block ascend until Space is released!
+      this._lastSpaceTapEndTime = 0;
+      if (this.tourActive) this.setTourActive(false);
+      this.transition = null;
+      this.setFlyMode(!this.flyMode);
+      this._spaceAscendBlocked = true;
+    } else {
+      this._spaceAscendBlocked = false;
+    }
+  }
+
+  _handleSpaceUp(cancelled = false) {
+    if (!this._spaceDown) return;
+    const now = performance.now();
+    const holdMs = now - this._spaceDownTime;
+    if (!cancelled && !this._spaceAscendBlocked && !this._spaceDidAscend && holdMs <= this.spaceTapMaxHoldMs) {
+      this._lastSpaceTapEndTime = now;
+    } else {
+      this._lastSpaceTapEndTime = 0;
+    }
+    this._spaceDown = false;
+    this._spaceHeldSec = 0;
+    this._spaceAscendBlocked = false;
+    this._spaceDidAscend = false;
   }
 
   _setJoystickVisual(normX, normY, active) {
@@ -425,7 +503,9 @@ export class ExplorerController {
 
   _isInteractiveUiTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
-    return Boolean(target.closest('button, a, input, select, textarea, #help-panel, #hud-bottom, .hud-top-right, .hud-restore'));
+    return Boolean(
+      target.closest('button, a, input, select, textarea, #help-panel, #places-panel, #menu-panel, #hud-bottom, .hud-top-right, .hud-restore')
+    );
   }
 
   _dismissTouchHintOnce() {
@@ -439,8 +519,20 @@ export class ExplorerController {
     if (this.pointerLocked || !this.dom || typeof this.dom.requestPointerLock !== 'function') return;
     try {
       const p = this.dom.requestPointerLock();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch {}
+      if (p && typeof p.catch === 'function') {
+        p.catch((err) => {
+          this.pointerLocked = false;
+          document.body.classList.remove('pointer-locked');
+          this.onPointerLockError(err);
+          this.onStateChange();
+        });
+      }
+    } catch (err) {
+      this.pointerLocked = false;
+      document.body.classList.remove('pointer-locked');
+      this.onPointerLockError(err);
+      this.onStateChange();
+    }
   }
 
   exitPointerLock() {
@@ -576,6 +668,9 @@ export class ExplorerController {
       joyTouchId: this.joyTouchId,
       lookTouchId: this.lookTouchId,
       heldKeys: Array.from(this.keys),
+      spaceDown: this._spaceDown,
+      spaceAscendBlocked: this._spaceAscendBlocked,
+      spaceDidAscend: this._spaceDidAscend,
       lastEdgeBlocked: this.lastEdgeBlocked,
       lastObstaclePushed: +this.lastObstaclePushed.toFixed(3)
     };
@@ -584,9 +679,15 @@ export class ExplorerController {
   _bindEvents() {
     // --- 1. Keyboard controls (PC) + Focus/Blur safety ---
     window.addEventListener('keydown', (e) => {
-      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+      if (this._isEditableTarget(e.target)) return;
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+
       const code = e.code;
-      // Prevent browser arrow/space page scrolling
+      if (code === 'Escape' && this.pointerLocked) {
+        this.exitPointerLock();
+        return;
+      }
+      // Prevent browser arrow/space page scrolling & accidental Space activation of focused HUD buttons
       if (
         code === 'ArrowUp' ||
         code === 'ArrowDown' ||
@@ -596,16 +697,32 @@ export class ExplorerController {
       ) {
         e.preventDefault();
       }
-      this.keys.add(code);
-      if (code === 'KeyF') {
-        this.setFlyMode(!this.flyMode);
-      } else if (code === 'KeyH') {
-        document.body.classList.toggle('ui-collapsed');
-      } else if (code === 'KeyR') {
-        this.recoverToSafeGround();
-      } else if (code === 'KeyL') {
-        this.togglePointerLock();
+
+      if (code === 'Space') {
+        if (e.repeat || this._spaceDown) return;
+        this.keys.add(code);
+        this._handleSpaceDown();
+        return;
       }
+
+      this.keys.add(code);
+
+      if (!e.repeat && !e.shiftKey) {
+        if (code === 'KeyF') {
+          if (this.tourActive) this.setTourActive(false);
+          this.transition = null;
+          this.setFlyMode(!this.flyMode);
+        } else if (code === 'KeyV' || code === 'KeyH') {
+          this.onToggleUi();
+        } else if (code === 'KeyG') {
+          this.onToggleQuality();
+        } else if (code === 'KeyR') {
+          this.recoverToSafeGround();
+        } else if (code === 'KeyL') {
+          this.togglePointerLock();
+        }
+      }
+
       if (
         code === 'KeyW' ||
         code === 'KeyA' ||
@@ -624,7 +741,14 @@ export class ExplorerController {
     });
 
     window.addEventListener('keyup', (e) => {
-      this.keys.delete(e.code);
+      const code = e.code;
+      this.keys.delete(code);
+      if (code === 'Space') {
+        if (!this._isEditableTarget(e.target) && !(e.ctrlKey || e.altKey || e.metaKey)) {
+          e.preventDefault();
+        }
+        this._handleSpaceUp(e.ctrlKey || e.altKey || e.metaKey);
+      }
     });
 
     window.addEventListener('blur', () => this._clearAllInputs());
@@ -632,9 +756,13 @@ export class ExplorerController {
       if (document.hidden) this._clearAllInputs();
     });
 
-    // --- 2. PC Pointer Lock (FPS mouse look) ---
+    // --- 2. PC Pointer Lock (Click canvas to capture, move mouse freely without holding buttons, ESC to release) ---
     document.addEventListener('pointerlockchange', () => {
+      const wasLocked = this.pointerLocked;
       this.pointerLocked = document.pointerLockElement === this.dom;
+      if (this.pointerLocked && !wasLocked) {
+        this._pointerLockAcquiredAt = performance.now();
+      }
       document.body.classList.toggle('pointer-locked', this.pointerLocked);
       if (!this.pointerLocked) {
         this.isMouseDragging = false;
@@ -645,13 +773,20 @@ export class ExplorerController {
     document.addEventListener('pointerlockerror', () => {
       this.pointerLocked = false;
       document.body.classList.remove('pointer-locked');
+      this.onPointerLockError();
       this.onStateChange();
     });
 
     window.addEventListener('mousemove', (e) => {
       if (!this.pointerLocked) return;
-      const dx = THREE.MathUtils.clamp(e.movementX || 0, -220, 220);
-      const dy = THREE.MathUtils.clamp(e.movementY || 0, -220, 220);
+      const rawDx = e.movementX || 0;
+      const rawDy = e.movementY || 0;
+      // Ignore occasional browser warp spikes right after pointer lock acquisition
+      if (performance.now() - this._pointerLockAcquiredAt < 80 && (Math.abs(rawDx) > 380 || Math.abs(rawDy) > 380)) {
+        return;
+      }
+      const dx = THREE.MathUtils.clamp(rawDx, -220, 220);
+      const dy = THREE.MathUtils.clamp(rawDy, -220, 220);
       if (dx === 0 && dy === 0) return;
       if (this.tourActive) this.setTourActive(false);
       this.transition = null;
@@ -661,48 +796,23 @@ export class ExplorerController {
       this._applyOrientation();
     });
 
-    this.dom.addEventListener('dblclick', (e) => {
-      if (document.body.classList.contains('mobile-mode')) return;
-      e.preventDefault();
-      this.togglePointerLock();
-    });
-
-    // --- 3. PC Mouse/Pen Drag Look on Canvas (strictly ignore pointerType==='touch' to avoid double-firing!) ---
+    // Track pointer type on canvas so touch taps never trigger desktop Pointer Lock
     this.dom.addEventListener('pointerdown', (e) => {
-      if (e.pointerType === 'touch' || e.button !== 0 || this.pointerLocked) return;
-      this.isMouseDragging = true;
-      this.mousePointerId = e.pointerId;
-      this.mouseLastX = e.clientX;
-      this.mouseLastY = e.clientY;
-      try {
-        this.dom.setPointerCapture(e.pointerId);
-      } catch {}
-      if (this.tourActive) this.setTourActive(false);
-      this.transition = null;
+      this._lastCanvasPointerType = e.pointerType || 'mouse';
     });
 
-    this.dom.addEventListener('pointermove', (e) => {
-      if (e.pointerType === 'touch' || !this.isMouseDragging || e.pointerId !== this.mousePointerId) return;
-      const dx = e.clientX - this.mouseLastX;
-      const dy = e.clientY - this.mouseLastY;
-      this.mouseLastX = e.clientX;
-      this.mouseLastY = e.clientY;
-      if (dx !== 0 || dy !== 0) this._manualLookTimer = this.motionConfig.manualLookSuppressSec;
-      this.yaw -= dx * 0.0032;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.0028, -1.35, 1.38);
-      this._applyOrientation();
+    // User gesture click directly on the canvas captures Pointer Lock (unlocked HUD buttons & popovers are never hijacked)
+    this.dom.addEventListener('click', (e) => {
+      if (e.button !== 0 || e.target !== this.dom) return;
+      if (this.pointerLocked) return;
+      if (document.body.classList.contains('mobile-mode')) return;
+      if (this._lastCanvasPointerType === 'touch' || performance.now() - this._lastTouchTime < 600) return;
+      const hp = document.getElementById('help-panel');
+      if (hp && !hp.hidden) return;
+      // If a HUD popover (Places / Menu) was open, dismiss it cleanly on first canvas click instead of unexpectedly locking
+      if (this.onBeforeCanvasLock()) return;
+      this.requestPointerLock();
     });
-
-    const endMouseDrag = (e) => {
-      if (e.pointerType === 'touch' || !this.isMouseDragging || e.pointerId !== this.mousePointerId) return;
-      this.isMouseDragging = false;
-      this.mousePointerId = null;
-      try {
-        this.dom.releasePointerCapture(e.pointerId);
-      } catch {}
-    };
-    this.dom.addEventListener('pointerup', endMouseDrag);
-    this.dom.addEventListener('pointercancel', endMouseDrag);
 
     // Optional desktop mouse drag on the virtual joystick when previewing mobile mode on PC
     if (this.joystickEl) {
@@ -736,6 +846,7 @@ export class ExplorerController {
 
     // --- 4. True Multi-Touch Mobile Engine (Simultaneous Bottom-Center Joystick + Outside-Ring Yaw/Pitch Look!) ---
     const onTouchStart = (e) => {
+      this._lastTouchTime = performance.now();
       const target = e.target;
       // Allow native clicks/scroll inside HUD buttons, help panel & preset drawer
       if (this._isInteractiveUiTarget(target)) return;
@@ -787,6 +898,7 @@ export class ExplorerController {
     };
 
     const onTouchEndOrCancel = (e) => {
+      this._lastTouchTime = performance.now();
       let handled = false;
       const remainingIds = new Set();
       for (let i = 0; i < e.touches.length; i++) remainingIds.add(e.touches[i].identifier);
@@ -844,6 +956,7 @@ export class ExplorerController {
 
   setFlyMode(enabled) {
     this._stripVisualOffset();
+    this._lastSpaceTapEndTime = 0;
     const nextFly = !!enabled;
     this.flyMode = nextFly;
     if (!nextFly) {
@@ -956,11 +1069,27 @@ export class ExplorerController {
     let moveF = this.joyY * joyCurved;
     let moveR = this.joyX * joyCurved;
     let moveY = 0;
+    if (this._spaceDown && this.keys.has('Space')) {
+      this._spaceHeldSec += clampedDt;
+    } else {
+      this._spaceHeldSec = 0;
+    }
+    const spaceAscendActive =
+      this.flyMode &&
+      this._spaceDown &&
+      this.keys.has('Space') &&
+      !this._spaceAscendBlocked &&
+      (this._spaceHeldSec * 1000 >= this.spaceAscendHoldDelayMs ||
+        performance.now() - this._spaceDownTime >= this.spaceAscendHoldDelayMs);
+    if (spaceAscendActive) {
+      this._spaceDidAscend = true;
+    }
+
     if (this.keys.has('KeyW') || this.keys.has('ArrowUp')) moveF += 1;
     if (this.keys.has('KeyS') || this.keys.has('ArrowDown')) moveF -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) moveR += 1;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) moveR -= 1;
-    if (this.keys.has('KeyE') || (this.flyMode && this.keys.has('Space'))) moveY += 1;
+    if (this.keys.has('KeyE') || spaceAscendActive) moveY += 1;
     if (this.keys.has('KeyQ') || (this.flyMode && this.keys.has('KeyC'))) moveY -= 1;
 
     // Normalize diagonal keyboard+joystick speed cleanly (preserving analog joystick magnitude < 1.0!)

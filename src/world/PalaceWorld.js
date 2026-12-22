@@ -848,7 +848,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     return true;
   };
 
-  onProgress(0.18, '正在构建高精银丝建筑原型（弧形斗拱、脊兽歇山亭、藻井龙亭、游廊、重檐殿）…');
+  onProgress(0.18, 'Building filigree architectural archetypes…');
 
   // Compile our rich library of distinct architectural archetypes (LOD0 full craft + LOD1 crisp distant silhouette!)
   const archHeroPavilion = buildHeroXieshanPavilion({ detailed: true, sculpture: 'none' });
@@ -896,7 +896,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   const archGableAlcove = buildLakesideGableAlcove({ width: 6.4, depth: 6.4, colH: 4.6, detailed: true });
   const archGableAlcoveLod1 = buildLakesideGableAlcove({ width: 6.4, depth: 6.4, colH: 4.6, detailed: false });
 
-  onProgress(0.38, '正在编排中轴宫阙、镜壁回廊、飞虹廊桥与多层台基…');
+  onProgress(0.38, 'Assembling axial halls, mirror cloisters & galleries…');
 
   // =========================================================================
   // PART 1: CURATED CENTRAL CEREMONIAL AXIS (z = +172 down to -460, y = 4 -> 54m)
@@ -3322,7 +3322,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     midCornerTowerList.length;
   stats.detailedStructures = stats.curatedHeroStructures + stats.midRingStructures;
 
-  onProgress(0.64, '正在铺展 15 类高密度起伏互锁外环宫阙与盘山高架云廊…');
+  onProgress(0.64, 'Placing outer palace terraces & mountain viaducts…');
 
   // =========================================================================
   // PART 3: DENSE 18-VARIANT INTERLOCKING OUTER CITY + CONTINUOUS MOUNTAIN VIADUCTS
@@ -3433,7 +3433,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   // =========================================================================
   // PART 4: CONTINUOUS UNDULATING SILVER-MIST MOUNTAIN BED & FOUR-WAY MIRROR BOUNDARIES
   // =========================================================================
-  onProgress(0.82, '正在建立四向远景镜界与云海银雾地形基底…');
+  onProgress(0.82, 'Constructing distant peaks & cloud horizon…');
 
   // Sculpted silver-slate undulating mountain base terrain folded symmetrically across ±1185m mirror boundaries!
   // Ensures ZERO mirrored horizon compounds are ever buried under un-mirrored mountain terrain!
