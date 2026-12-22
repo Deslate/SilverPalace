@@ -85,7 +85,7 @@
           type="button"
           aria-expanded="false"
           aria-controls="readme-panel"
-          title="Project README & visual inspirations (中文)"
+          title="Project overview, live render cover & visual inspirations"
         >
           About
         </button>
@@ -145,98 +145,111 @@
         </div>
       </section>
 
-      <!-- Chinese Project README & Visual Inspirations Modal -->
-      <div id="readme-panel" class="help-panel" role="dialog" aria-modal="true" aria-labelledby="readme-title" lang="zh-CN" hidden>
+      <!-- Project README, In-Engine Cover & Visual Inspirations Modal -->
+      <div id="readme-panel" class="help-panel" role="dialog" aria-modal="true" aria-labelledby="readme-title" hidden>
         <div class="help-card readme-card">
           <div class="help-head">
-            <span id="readme-title">项目说明 · Silver Palace</span>
-            <button id="btn-readme-close" class="help-close" type="button" aria-label="Close project README">✕</button>
+            <span id="readme-title">About · Silver Palace</span>
+            <button id="btn-readme-close" class="help-close" type="button" aria-label="Close project overview">✕</button>
           </div>
           <div class="readme-body">
+            <figure class="readme-cover">
+              <img
+                src="./assets/cover_silver_palace.webp"
+                alt="Real-time Three.js render of Silver Palace showing silver filigree architecture, ground reflections, and drifting clouds"
+                loading="lazy"
+                decoding="async"
+              />
+              <figcaption>
+                <span class="cover-badge">In-Engine Render</span>
+                <span>Actual real-time Three.js screenshot captured directly from this scene</span>
+              </figcaption>
+            </figure>
+
             <section class="readme-section">
-              <h3 class="readme-heading">缘起与初衷</h3>
+              <h3 class="readme-heading">Story &amp; Motivation</h3>
               <p>
-                这个项目的念头很简单：逛景点时被银丝镂空古建、镜面反射和云雾交织的氛围打动，回来后很想把脑海里的画面具像化，做成一个能走进去、飞起来四处逛逛的三维场景。
+                The idea started simply: during a scenic visit, I was struck by the atmosphere of openwork silver-filigree Chinese architecture, mirror reflections, and drifting mist, and wanted to bring that impression to life as an explorable 3D world you can walk and fly through.
               </p>
               <p>
-                同时，也借着这个过程做了一次面向该美术风格的 Three.js 工程实践。现在借助 AI 工具，大家用完全不同的代码也能很快做出各自心里的类似画面；把这份项目和实现思路整理出来，主要是为了交流与学习，希望能给未来想要 vibe coding 自己 dream scene 的朋友提供一点工程参考，减少让 AI 从零造轮子和反复摸索渲染优化的成本。
+                Along the way, it also became a practical Three.js engineering exercise for this visual style. In an era where AI makes it easy to recreate similar worlds with completely different code, I am sharing this project and its engineering notes for learning and discussion—hoping it gives others vibe coding their own dream scenes a concrete reference instead of having AI reinvent wheels or rediscover rendering optimizations from scratch.
               </p>
             </section>
 
             <section class="readme-section">
-              <h3 class="readme-heading">工程笔记速览</h3>
+              <h3 class="readme-heading">Three.js Engineering Highlights</h3>
               <ul class="readme-list">
-                <li><b>全程序化构建</b>：古建原型、镂空纹样贴图、银白 HDR 天空光与地形碰撞全部由代码生成，零外部模型/贴图包。</li>
-                <li><b>规模与性能平衡</b>：流式索引几何、InstancedMesh / BatchedMesh 分区裁剪、共面合并平面反射与硬件深度裁剪体积云。</li>
-                <li><b>跨端交互体验</b>：桌面 Pointer Lock 自由视角、步行零 Roll 步态、双击空格防误触飞行切换，以及手机竖屏双指独立触控。</li>
+                <li><b>100% Procedural Pipeline</b>: Architectural archetypes, openwork filigree textures, silver HDR sky IBL, and collision surfaces are generated in code with zero external model or texture packs.</li>
+                <li><b>Scale &amp; Performance Balance</b>: Indexed streaming geometry, <code>InstancedMesh</code> / <code>BatchedMesh</code> spatial culling, coplanar-merged planar reflections, and hardware-depth volumetric clouds.</li>
+                <li><b>Cross-Device Controls</b>: Desktop Pointer Lock free-look, zero-roll walking gait with Shift glide, debounced double-Space flight toggle, and simultaneous dual-touch mobile controls.</li>
               </ul>
             </section>
 
             <section class="readme-section">
-              <h3 class="readme-heading">视觉灵感参考</h3>
+              <h3 class="readme-heading">Visual Inspirations</h3>
               <figure class="readme-hero">
                 <img
                   src="./insperations/concept_celestial_palace.webp"
-                  alt="银丝宫阙整体氛围与倒影长廊概念参考"
+                  alt="Concept reference of a silver-filigree celestial palace and reflecting avenue"
                   loading="lazy"
                   decoding="async"
                 />
-                <figcaption>整体氛围与银丝宫阙构图概念参考</figcaption>
+                <figcaption>Concept reference — overall silver-filigree palace atmosphere &amp; composition</figcaption>
               </figure>
               <div class="readme-grid">
                 <figure class="readme-fig">
                   <img
                     src="./insperations/ref_wire_eaves.webp"
-                    alt="多层镂空银丝飞檐结构参考"
+                    alt="Reference photo of tiered openwork silver eaves"
                     loading="lazy"
                     decoding="async"
                   />
-                  <figcaption>多层镂空银丝飞檐</figcaption>
+                  <figcaption>Tiered openwork eaves</figcaption>
                 </figure>
                 <figure class="readme-fig">
                   <img
                     src="./insperations/ref_dragon_caisson.webp"
-                    alt="八角银丝盘龙藻井穹顶参考"
+                    alt="Reference photo of an octagonal silver-wire dragon caisson dome"
                     loading="lazy"
                     decoding="async"
                   />
-                  <figcaption>八角银丝盘龙藻井</figcaption>
+                  <figcaption>Octagonal dragon caisson</figcaption>
                 </figure>
                 <figure class="readme-fig">
                   <img
                     src="./insperations/ref_dougong_bracket.webp"
-                    alt="银丝斗拱与檐铃细节参考"
+                    alt="Reference photo of silver-wire dougong brackets and hanging bells"
                     loading="lazy"
                     decoding="async"
                   />
-                  <figcaption>银丝斗拱与檐铃</figcaption>
+                  <figcaption>Dougong brackets &amp; bells</figcaption>
                 </figure>
                 <figure class="readme-fig">
                   <img
                     src="./insperations/ref_roof_finials.webp"
-                    alt="镂空瓦当与脊兽屋面参考"
+                    alt="Reference photo of openwork silver tile-ends and ridge beasts"
                     loading="lazy"
                     decoding="async"
                   />
-                  <figcaption>镂空瓦当与脊兽</figcaption>
+                  <figcaption>Tile-ends &amp; ridge beasts</figcaption>
                 </figure>
                 <figure class="readme-fig">
                   <img
                     src="./insperations/ref_mirror_balustrade.webp"
-                    alt="银丝栏杆与镜面回廊反射参考"
+                    alt="Reference photo of silver balustrades and mirror wall reflections"
                     loading="lazy"
                     decoding="async"
                   />
-                  <figcaption>银丝栏杆与镜壁</figcaption>
+                  <figcaption>Balustrades &amp; mirror wall</figcaption>
                 </figure>
               </div>
               <div class="help-note readme-disclaimer">
-                说明：以上概念图与实景照片仅用于视觉灵感展示，均已做高压缩 WebP 处理并清除拍摄元数据，未作为 3D 运行时贴图或模型素材使用；相关图片权利仍归原作者 / 原拍摄者所有，不包含在项目代码的 MIT 许可范围内。
+                Notice: The concept artwork and reference photos above are shown solely for visual inspiration display (compressed to WebP with EXIF/GPS metadata removed) and are not used as 3D runtime textures or assets. Rights to these inspiration images remain with their respective creators/photographers and are excluded from the project's MIT code license.
               </div>
             </section>
 
             <div class="readme-foot">
-              本项目原创代码采用 MIT 协议开源，欢迎交流思路与工程经验；第三方依赖与详细记录见仓库 README.md 与 LICENSES.md。
+              Original project code is shared under the MIT License for learning and exchange. See README.md, LICENSE, and LICENSES.md for third-party dependency and image rights details.
             </div>
           </div>
         </div>

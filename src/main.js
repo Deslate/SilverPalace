@@ -88,7 +88,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c101 Default Mobile (c100 controls & English UI + Chinese README & WebP inspirations)',
+        label: 'c102 Default Mobile (unified English UI, real-scene cover & WebP inspirations)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -126,7 +126,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c101 Default Desktop (c100 controls & English UI + Chinese README & WebP inspirations)',
+        label: 'c102 Default Desktop (unified English UI, real-scene cover & WebP inspirations)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -896,8 +896,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c101',
-    perfProfile: `c101_${activePerfProfile.id}`,
+    version: 'c102',
+    perfProfile: `c102_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,

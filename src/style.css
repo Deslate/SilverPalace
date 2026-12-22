@@ -568,11 +568,10 @@ body.mobile-mode #pointer-lock-hint {
   background: rgba(226, 232, 240, 0.55);
 }
 
-/* Chinese Project README Modal */
+/* Project README & About Modal */
 .readme-card {
   width: min(640px, 94vw);
   max-height: 86dvh;
-  font-family: "PingFang SC", "Microsoft YaHei", "Inter", "Segoe UI", system-ui, sans-serif;
 }
 
 .readme-body {
@@ -581,9 +580,48 @@ body.mobile-mode #pointer-lock-hint {
   gap: 14px;
 }
 
+.readme-cover {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(140, 154, 170, 0.48);
+  background: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 8px 24px rgba(26, 36, 48, 0.08);
+}
+
+.readme-cover img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #dce1e7;
+}
+
+.readme-cover figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 10px;
+  font-size: 11px;
+  color: #465362;
+  text-align: center;
+}
+
+.cover-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(34, 44, 56, 0.86);
+  color: #f3f6fa;
+}
+
 .readme-section p {
   font-size: 12.5px;
-  line-height: 1.72;
+  line-height: 1.65;
   color: #33404f;
   margin-top: 6px;
 }
@@ -591,14 +629,22 @@ body.mobile-mode #pointer-lock-hint {
 .readme-heading {
   font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: #1f2935;
 }
 
 .readme-list {
   margin-top: 6px;
   font-size: 12px;
-  line-height: 1.65;
+  line-height: 1.6;
+}
+
+.readme-list code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: rgba(42, 54, 68, 0.08);
 }
 
 .readme-hero {
