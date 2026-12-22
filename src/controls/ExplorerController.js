@@ -504,7 +504,7 @@ export class ExplorerController {
   _isInteractiveUiTarget(target) {
     if (!target || typeof target.closest !== 'function') return false;
     return Boolean(
-      target.closest('button, a, input, select, textarea, #help-panel, #places-panel, #menu-panel, #hud-bottom, .hud-top-right, .hud-restore')
+      target.closest('button, a, input, select, textarea, #help-panel, #readme-panel, #places-panel, #menu-panel, #hud-bottom, .hud-top-right, .hud-restore')
     );
   }
 
@@ -809,6 +809,8 @@ export class ExplorerController {
       if (this._lastCanvasPointerType === 'touch' || performance.now() - this._lastTouchTime < 600) return;
       const hp = document.getElementById('help-panel');
       if (hp && !hp.hidden) return;
+      const rp = document.getElementById('readme-panel');
+      if (rp && !rp.hidden) return;
       // If a HUD popover (Places / Menu) was open, dismiss it cleanly on first canvas click instead of unexpectedly locking
       if (this.onBeforeCanvasLock()) return;
       this.requestPointerLock();

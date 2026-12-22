@@ -79,6 +79,16 @@
         >
           Menu
         </button>
+        <button
+          id="btn-readme"
+          class="hud-btn"
+          type="button"
+          aria-expanded="false"
+          aria-controls="readme-panel"
+          title="Project README & visual inspirations (中文)"
+        >
+          About
+        </button>
       </nav>
 
       <!-- Collapsible Landmarks Popover (Desktop & Mobile) -->
@@ -134,6 +144,103 @@
           </div>
         </div>
       </section>
+
+      <!-- Chinese Project README & Visual Inspirations Modal -->
+      <div id="readme-panel" class="help-panel" role="dialog" aria-modal="true" aria-labelledby="readme-title" lang="zh-CN" hidden>
+        <div class="help-card readme-card">
+          <div class="help-head">
+            <span id="readme-title">项目说明 · Silver Palace</span>
+            <button id="btn-readme-close" class="help-close" type="button" aria-label="Close project README">✕</button>
+          </div>
+          <div class="readme-body">
+            <section class="readme-section">
+              <h3 class="readme-heading">缘起与初衷</h3>
+              <p>
+                这个项目的念头很简单：逛景点时被银丝镂空古建、镜面反射和云雾交织的氛围打动，回来后很想把脑海里的画面具像化，做成一个能走进去、飞起来四处逛逛的三维场景。
+              </p>
+              <p>
+                同时，也借着这个过程做了一次面向该美术风格的 Three.js 工程实践。现在借助 AI 工具，大家用完全不同的代码也能很快做出各自心里的类似画面；把这份项目和实现思路整理出来，主要是为了交流与学习，希望能给未来想要 vibe coding 自己 dream scene 的朋友提供一点工程参考，减少让 AI 从零造轮子和反复摸索渲染优化的成本。
+              </p>
+            </section>
+
+            <section class="readme-section">
+              <h3 class="readme-heading">工程笔记速览</h3>
+              <ul class="readme-list">
+                <li><b>全程序化构建</b>：古建原型、镂空纹样贴图、银白 HDR 天空光与地形碰撞全部由代码生成，零外部模型/贴图包。</li>
+                <li><b>规模与性能平衡</b>：流式索引几何、InstancedMesh / BatchedMesh 分区裁剪、共面合并平面反射与硬件深度裁剪体积云。</li>
+                <li><b>跨端交互体验</b>：桌面 Pointer Lock 自由视角、步行零 Roll 步态、双击空格防误触飞行切换，以及手机竖屏双指独立触控。</li>
+              </ul>
+            </section>
+
+            <section class="readme-section">
+              <h3 class="readme-heading">视觉灵感参考</h3>
+              <figure class="readme-hero">
+                <img
+                  src="./insperations/concept_celestial_palace.webp"
+                  alt="银丝宫阙整体氛围与倒影长廊概念参考"
+                  loading="lazy"
+                  decoding="async"
+                />
+                <figcaption>整体氛围与银丝宫阙构图概念参考</figcaption>
+              </figure>
+              <div class="readme-grid">
+                <figure class="readme-fig">
+                  <img
+                    src="./insperations/ref_wire_eaves.webp"
+                    alt="多层镂空银丝飞檐结构参考"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <figcaption>多层镂空银丝飞檐</figcaption>
+                </figure>
+                <figure class="readme-fig">
+                  <img
+                    src="./insperations/ref_dragon_caisson.webp"
+                    alt="八角银丝盘龙藻井穹顶参考"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <figcaption>八角银丝盘龙藻井</figcaption>
+                </figure>
+                <figure class="readme-fig">
+                  <img
+                    src="./insperations/ref_dougong_bracket.webp"
+                    alt="银丝斗拱与檐铃细节参考"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <figcaption>银丝斗拱与檐铃</figcaption>
+                </figure>
+                <figure class="readme-fig">
+                  <img
+                    src="./insperations/ref_roof_finials.webp"
+                    alt="镂空瓦当与脊兽屋面参考"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <figcaption>镂空瓦当与脊兽</figcaption>
+                </figure>
+                <figure class="readme-fig">
+                  <img
+                    src="./insperations/ref_mirror_balustrade.webp"
+                    alt="银丝栏杆与镜面回廊反射参考"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                  <figcaption>银丝栏杆与镜壁</figcaption>
+                </figure>
+              </div>
+              <div class="help-note readme-disclaimer">
+                说明：以上概念图与实景照片仅用于视觉灵感展示，均已做高压缩 WebP 处理并清除拍摄元数据，未作为 3D 运行时贴图或模型素材使用；相关图片权利仍归原作者 / 原拍摄者所有，不包含在项目代码的 MIT 许可范围内。
+              </div>
+            </section>
+
+            <div class="readme-foot">
+              本项目原创代码采用 MIT 协议开源，欢迎交流思路与工程经验；第三方依赖与详细记录见仓库 README.md 与 LICENSES.md。
+            </div>
+          </div>
+        </div>
+      </div>
 
       <!-- Controls Guide Modal -->
       <div id="help-panel" class="help-panel" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>

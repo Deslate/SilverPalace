@@ -142,7 +142,7 @@ body.pointer-locked #scene-canvas {
   transition: opacity 0.25s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease;
 }
 
-body.app-ready:not(.mobile-mode):not(.ui-collapsed):not(.ui-capture-clean):not(.help-open) #pointer-lock-hint {
+body.app-ready:not(.mobile-mode):not(.ui-collapsed):not(.ui-capture-clean):not(.help-open):not(.readme-open) #pointer-lock-hint {
   opacity: 1;
 }
 
@@ -568,6 +568,118 @@ body.mobile-mode #pointer-lock-hint {
   background: rgba(226, 232, 240, 0.55);
 }
 
+/* Chinese Project README Modal */
+.readme-card {
+  width: min(640px, 94vw);
+  max-height: 86dvh;
+  font-family: "PingFang SC", "Microsoft YaHei", "Inter", "Segoe UI", system-ui, sans-serif;
+}
+
+.readme-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.readme-section p {
+  font-size: 12.5px;
+  line-height: 1.72;
+  color: #33404f;
+  margin-top: 6px;
+}
+
+.readme-heading {
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #1f2935;
+}
+
+.readme-list {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.readme-hero {
+  margin-top: 8px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(154, 166, 180, 0.42);
+  background: rgba(255, 255, 255, 0.72);
+}
+
+.readme-hero img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #dce1e7;
+}
+
+.readme-hero figcaption {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: #4b5867;
+  text-align: center;
+}
+
+.readme-grid {
+  margin-top: 8px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.readme-fig {
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid rgba(154, 166, 180, 0.38);
+  background: rgba(255, 255, 255, 0.72);
+  display: flex;
+  flex-direction: column;
+}
+
+.readme-fig img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: #dce1e7;
+}
+
+.readme-fig figcaption {
+  padding: 5px 7px;
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: #465362;
+  text-align: center;
+}
+
+.readme-disclaimer {
+  margin-top: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.readme-foot {
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 160, 176, 0.28);
+  font-size: 11px;
+  line-height: 1.55;
+  color: #5b6878;
+}
+
+@media (max-width: 640px) {
+  .readme-card {
+    padding: 15px 14px;
+  }
+  .readme-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+}
+
 /* Mobile Bottom-Center Virtual Movement Joystick */
 .mobile-joystick {
   position: fixed;
@@ -696,29 +808,29 @@ body.mobile-mode .coords-xyz {
 body.mobile-mode .hud-top-left {
   top: calc(10px + env(safe-area-inset-top));
   left: calc(10px + env(safe-area-inset-left));
-  max-width: 44vw;
-  padding: 6px 9px;
+  max-width: 39vw;
+  padding: 5px 8px;
 }
 
 body.mobile-mode .brand {
-  font-size: 10.5px;
-  letter-spacing: 0.14em;
+  font-size: 10px;
+  letter-spacing: 0.12em;
 }
 
 body.mobile-mode .coords {
-  font-size: 9.5px;
+  font-size: 9px;
 }
 
 body.mobile-mode .hud-top-right {
   top: calc(10px + env(safe-area-inset-top));
   right: calc(10px + env(safe-area-inset-right));
-  gap: 5px;
+  gap: 4px;
 }
 
 body.mobile-mode .hud-btn {
-  padding: 6px 9px;
-  font-size: 11px;
-  border-radius: 8px;
+  padding: 5.5px 7.5px;
+  font-size: 10.5px;
+  border-radius: 7.5px;
 }
 
 body.mobile-mode.panel-open .mobile-touch-hint {

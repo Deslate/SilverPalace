@@ -33,6 +33,9 @@ const btnQuality = document.getElementById('btn-quality');
 const btnHelp = document.getElementById('btn-help');
 const helpPanel = document.getElementById('help-panel');
 const btnHelpClose = document.getElementById('btn-help-close');
+const btnReadme = document.getElementById('btn-readme');
+const readmePanel = document.getElementById('readme-panel');
+const btnReadmeClose = document.getElementById('btn-readme-close');
 const btnHudToggle = document.getElementById('btn-hud-toggle');
 const btnHudRestore = document.getElementById('btn-hud-restore');
 const pointerLockHintEl = document.getElementById('pointer-lock-hint');
@@ -85,7 +88,7 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c100 Default Mobile (simplified English UI, dual-touch controls, balanced gait, sync ground reflections)',
+        label: 'c101 Default Mobile (c100 controls & English UI + Chinese README & WebP inspirations)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
         mainLod0Dist: 28,
@@ -123,7 +126,7 @@ const buildDefaultProfile = (isMob) =>
       }
     : {
         id: 'default_desktop',
-        label: 'c100 Default Desktop (Pointer Lock free-look, V UI toggle, double-Space flight, G lighting, simplified English UI)',
+        label: 'c101 Default Desktop (c100 controls & English UI + Chinese README & WebP inspirations)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
         mainLod0Dist: 38,
@@ -601,9 +604,30 @@ async function boot() {
     syncPointerLockHint();
   };
 
+  const setReadmeOpen = (open) => {
+    if (!readmePanel) return;
+    if (open) {
+      closePopovers();
+      if (helpPanel && !helpPanel.hidden) {
+        helpPanel.hidden = true;
+        document.body.classList.remove('help-open');
+        if (btnHelp) btnHelp.classList.remove('active');
+      }
+    }
+    readmePanel.hidden = !open;
+    document.body.classList.toggle('readme-open', open);
+    if (btnReadme) {
+      btnReadme.classList.toggle('active', open);
+      btnReadme.setAttribute('aria-expanded', String(open));
+    }
+  };
+
   const setHelpOpen = (open) => {
     if (!helpPanel) return;
-    if (open) closePopovers();
+    if (open) {
+      closePopovers();
+      setReadmeOpen(false);
+    }
     helpPanel.hidden = !open;
     document.body.classList.toggle('help-open', open);
     if (btnHelp) btnHelp.classList.toggle('active', open);
@@ -615,6 +639,7 @@ async function boot() {
     if (collapse) {
       closePopovers();
       setHelpOpen(false);
+      setReadmeOpen(false);
     }
   };
 
@@ -724,13 +749,22 @@ async function boot() {
       if (e.target === helpPanel) setHelpOpen(false);
     });
   }
+  if (btnReadme) btnReadme.addEventListener('click', (e) => { setReadmeOpen(readmePanel ? readmePanel.hidden : false); blurOnPointerClick(e); });
+  if (btnReadmeClose) btnReadmeClose.addEventListener('click', (e) => { setReadmeOpen(false); blurOnPointerClick(e); });
+  if (readmePanel) {
+    readmePanel.addEventListener('click', (e) => {
+      if (e.target === readmePanel) setReadmeOpen(false);
+    });
+  }
   window.addEventListener('keydown', (e) => {
     if (isEditableTarget(e.target)) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (!e.repeat && (e.key === '?' || (e.shiftKey && e.code === 'Slash'))) {
       setHelpOpen(helpPanel ? helpPanel.hidden : false);
     } else if (e.code === 'Escape') {
-      if (helpPanel && !helpPanel.hidden) {
+      if (readmePanel && !readmePanel.hidden) {
+        setReadmeOpen(false);
+      } else if (helpPanel && !helpPanel.hidden) {
         setHelpOpen(false);
       } else {
         closePopovers();
@@ -862,8 +896,8 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c100',
-    perfProfile: `c100_${activePerfProfile.id}`,
+    version: 'c101',
+    perfProfile: `c101_${activePerfProfile.id}`,
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
@@ -938,6 +972,7 @@ async function boot() {
       placesOpen: placesPanel ? !placesPanel.hidden : false,
       menuOpen: menuPanel ? !menuPanel.hidden : false,
       helpOpen: helpPanel ? !helpPanel.hidden : false,
+      readmeOpen: readmePanel ? !readmePanel.hidden : false,
       mobileMode: document.body.classList.contains('mobile-mode')
     }),
     setTaaEnabled: (enabled) => {
