@@ -633,7 +633,8 @@ export function createTiangongVolumetricClouds(
       precision highp sampler3D;
 
       in vec2 vUv;
-      out vec4 outColor;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outDist;
 
       uniform float uTime;
       uniform vec3 uSunDir;
@@ -728,6 +729,7 @@ export function createTiangongVolumetricClouds(
           vec3 scW = scH.xyz / max(abs(scH.w), 1e-6) * (scH.w < 0.0 ? -1.0 : 1.0);
           sceneDist = length(scW - uCamPos);
         }
+        float sceneDistNorm = min(sceneDist, 2000.0) * 0.0005;
 
         const float Y_MIN = -18.0;
         const float Y_MAX = 68.0;
@@ -735,7 +737,7 @@ export function createTiangongVolumetricClouds(
         float tEnd = min(sceneDist, 1520.0);
 
         if (abs(rd.y) < 1e-5) {
-          if (uCamPos.y < Y_MIN || uCamPos.y > Y_MAX) { outColor = vec4(0.0); return; }
+          if (uCamPos.y < Y_MIN || uCamPos.y > Y_MAX) { outColor = vec4(0.0); outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0); return; }
         } else {
           float ty0 = (Y_MIN - uCamPos.y) / rd.y;
           float ty1 = (Y_MAX - uCamPos.y) / rd.y;
@@ -747,13 +749,13 @@ export function createTiangongVolumetricClouds(
           float tx1 = ( 760.0 - uCamPos.x) / rd.x;
           tStart = max(tStart, min(tx0, tx1));
           tEnd   = min(tEnd,   max(tx0, tx1));
-        } else if (uCamPos.x < -760.0 || uCamPos.x > 760.0) { outColor = vec4(0.0); return; }
+        } else if (uCamPos.x < -760.0 || uCamPos.x > 760.0) { outColor = vec4(0.0); outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0); return; }
         if (abs(rd.z) > 1e-5) {
           float tz0 = (-1040.0 - uCamPos.z) / rd.z;
           float tz1 = (  360.0 - uCamPos.z) / rd.z;
           tStart = max(tStart, min(tz0, tz1));
           tEnd   = min(tEnd,   max(tz0, tz1));
-        } else if (uCamPos.z < -1040.0 || uCamPos.z > 360.0) { outColor = vec4(0.0); return; }
+        } else if (uCamPos.z < -1040.0 || uCamPos.z > 360.0) { outColor = vec4(0.0); outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0); return; }
 
         // c82 Exact Conservative Sloped Ceiling Hull Clip: y(t) <= uCloudHull.x + uCloudHull.y * z(t)
         // Eliminates 100% of wasted 18-step coarse heightmap fetches on sky & upper-building rays (0.000 MAE!)
@@ -761,7 +763,7 @@ export function createTiangongVolumetricClouds(
           float f0 = uCamPos.y - uCloudHull.x - uCloudHull.y * uCamPos.z;
           float df = rd.y - uCloudHull.y * rd.z;
           if (abs(df) < 1e-5) {
-            if (f0 > 0.0) { outColor = vec4(0.0); return; }
+            if (f0 > 0.0) { outColor = vec4(0.0); outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0); return; }
           } else {
             float tHull = -f0 / df;
             if (df > 0.0) tEnd = min(tEnd, tHull);
@@ -770,6 +772,7 @@ export function createTiangongVolumetricClouds(
         }
         if (tEnd <= tStart + 0.15) {
           outColor = vec4(0.0);
+          outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0);
           return;
         }
 
@@ -784,6 +787,7 @@ export function createTiangongVolumetricClouds(
             vec2 cuv = clamp((midXZ - uMapBounds.xy) * uMapBounds.zw, 0.001, 0.999);
             if (yMinSeg > texture(tMaxCeil, cuv).r) {
               outColor = vec4(0.0);
+              outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0);
               return;
             }
           } else if (segXZ <= 170.0) {
@@ -793,6 +797,7 @@ export function createTiangongVolumetricClouds(
             vec2 uvB = clamp((pB - uMapBounds.xy) * uMapBounds.zw, 0.001, 0.999);
             if (yMinSeg > max(texture(tMaxCeil, uvA).r, texture(tMaxCeil, uvB).r)) {
               outColor = vec4(0.0);
+              outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0);
               return;
             }
           }
@@ -800,10 +805,11 @@ export function createTiangongVolumetricClouds(
 
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 
-        // PHASE 1: Fast heightmap surface-finder (direct UV bounds + single .r channel check)
+        // PHASE 1: Fast heightmap surface-finder + c110 2-step bisection refinement (eliminates coarse aerial heightmap striping!)
         const int COARSE_STEPS = ${coarseSteps};
         float coarseDt = coarseSpan / float(COARSE_STEPS);
         float tHit = -1.0;
+        float tHitHi = -1.0;
         for (int i = 0; i < ${coarseSteps}; i++) {
           float tc = tStart + (float(i) + dither * 0.85) * coarseDt;
           vec3 wpc = uCamPos + rd * tc;
@@ -812,13 +818,28 @@ export function createTiangongVolumetricClouds(
             float topY = texture(tChannelTopMap, clamp(uv, 0.001, 0.999)).r;
             if (wpc.y <= topY + 1.0) {
               tHit = max(tStart, tc - coarseDt);
+              tHitHi = tc;
               break;
             }
           }
         }
         if (tHit < 0.0) {
           outColor = vec4(0.0);
+          outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0);
           return;
+        }
+        if (coarseDt > 6.0) {
+          float lo = tHit;
+          float hi = tHitHi;
+          for (int b = 0; b < 2; b++) {
+            float mid = 0.5 * (lo + hi);
+            vec3 wpm = uCamPos + rd * mid;
+            vec2 uvm = clamp((wpm.xz - uMapBounds.xy) * uMapBounds.zw, 0.001, 0.999);
+            float topM = texture(tChannelTopMap, uvm).r;
+            if (wpm.y <= topM + 1.0) hi = mid;
+            else lo = mid;
+          }
+          tHit = max(tStart, lo - 1.5);
         }
 
         // PHASE 2: Pre-Baked LUT 3D Cauliflower Volumetric Raymarch!
@@ -890,6 +911,7 @@ export function createTiangongVolumetricClouds(
         float totalAlpha = clamp((1.0 - transmittance) * nearFade * farFade, 0.0, 0.988);
         if (totalAlpha < 0.005) {
           outColor = vec4(0.0);
+          outDist = vec4(0.0, 0.0, sceneDistNorm, 0.0);
           return;
         }
 
@@ -898,6 +920,7 @@ export function createTiangongVolumetricClouds(
         finalCol = mix(finalCol, uFogHorizon, distMist);
 
         outColor = vec4(finalCol * totalAlpha, totalAlpha);
+        outDist = vec4((min(firstCloudDist, 2000.0) * 0.0005) * totalAlpha, totalAlpha, sceneDistNorm, totalAlpha);
       }
     `
   });
@@ -1168,7 +1191,8 @@ export function createTiangongVolumetricClouds(
       in vec3 vCenter;
       in vec3 vInvRad;
       in vec4 vMeta;
-      out vec4 outColor;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outDist;
 
       uniform float uTime;
       uniform vec3 uSunDir;
@@ -1259,6 +1283,8 @@ export function createTiangongVolumetricClouds(
         float lightStep1 = max(1.8, vMeta.z * 0.30);
         float lightStep2 = max(4.6, vMeta.z * 0.78);
         bool twoTapSun = midDist < 460.0;
+        float firstCloudDist = tNear;
+        bool gotFirst = false;
 
         for (int i = 0; i < 12; i++) {
           if (i >= stepCount) break;
@@ -1268,6 +1294,10 @@ export function createTiangongVolumetricClouds(
 
           float dens = sampleCloudDensity(wp, lp, drift3D);
           if (dens > 0.010) {
+            if (!gotFirst) {
+              firstCloudDist = t;
+              gotFirst = true;
+            }
             vec3 wpS1 = wp + uSunDir * lightStep1;
             float occ1 = sampleSunOcc(wpS1, (wpS1 - vCenter) * vInvRad, drift3D);
             float sunOptical = occ1 * 4.20;
@@ -1303,7 +1333,9 @@ export function createTiangongVolumetricClouds(
         float distMist = smoothstep(280.0, 1100.0, midDist) * 0.48;
         finalCol = mix(finalCol, uFogHorizon, distMist);
 
+        float sceneDistNorm = min(sceneDist, 2000.0) * 0.0005;
         outColor = vec4(finalCol * totalAlpha, totalAlpha);
+        outDist = vec4((min(firstCloudDist, 2000.0) * 0.0005) * totalAlpha, totalAlpha, sceneDistNorm * totalAlpha, totalAlpha);
       }
     `
   });
@@ -1409,7 +1441,8 @@ export function createTiangongVolumetricClouds(
       precision highp float;
       in vec3 vWp;
       in vec2 vUv;
-      out vec4 outColor;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outDist;
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uFogHorizon;
@@ -1445,7 +1478,7 @@ export function createTiangongVolumetricClouds(
     transparent: true,
     depthWrite: false,
     depthTest: true,
-    side: THREE.FrontSide,
+    side: THREE.BackSide,
     uniforms: {
       uTime: sharedUniforms.uTime,
       uSunDir: sharedUniforms.uSunDir,
@@ -1461,7 +1494,8 @@ export function createTiangongVolumetricClouds(
       in vec3 vCenter;
       in vec3 vInvRad;
       in vec4 vMeta;
-      out vec4 outColor;
+      layout(location = 0) out vec4 outColor;
+      layout(location = 1) out vec4 outDist;
 
       uniform float uTime;
       uniform vec3 uSunDir;
@@ -1471,7 +1505,8 @@ export function createTiangongVolumetricClouds(
       void main() {
         vec3 rayVec = vWorldExit - cameraPosition;
         float entryDist = length(rayVec);
-        if (vMeta.w < entryDist * 0.014) discard;
+        float sizeFade = smoothstep(0.008, 0.018, vMeta.w / max(entryDist, 1.0));
+        if (sizeFade < 0.01) discard;
         vec3 rd = rayVec / max(entryDist, 0.0001);
 
         vec3 roL = (cameraPosition - vCenter) * vInvRad;
@@ -1489,7 +1524,7 @@ export function createTiangongVolumetricClouds(
 
         float midDist = 0.5 * (tNear + tFar);
         float nearFade = smoothstep(4.0, 14.0, midDist);
-        float farFade = 1.0 - smoothstep(460.0, 960.0, midDist);
+        float farFade = 1.0 - smoothstep(580.0, 1280.0, midDist);
         if (nearFade * farFade < 0.01) discard;
 
         float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -1536,7 +1571,7 @@ export function createTiangongVolumetricClouds(
             }
           }
         }
-        float totalA = clamp((1.0 - trans) * nearFade * farFade * 0.90, 0.0, 0.90);
+        float totalA = clamp((1.0 - trans) * nearFade * farFade * sizeFade * 0.90, 0.0, 0.90);
         if (totalA < 0.008) discard;
         vec3 finalCol = accum / max(1.0 - trans, 0.001);
         finalCol = mix(finalCol, uFogHorizon, smoothstep(280.0, 1100.0, midDist) * 0.48);

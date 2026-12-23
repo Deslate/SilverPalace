@@ -39,12 +39,15 @@ export class VolumetricCloudPass extends Pass {
     this.cloudHeight = Math.max(1, Math.round(height * effScale));
 
     this.cloudRT = new THREE.WebGLRenderTarget(this.cloudWidth, this.cloudHeight, {
+      count: 2,
       type: THREE.HalfFloatType,
       minFilter: THREE.LinearFilter,
       magFilter: THREE.LinearFilter,
       depthBuffer: false,
       stencilBuffer: false
     });
+    this.cloudColorTexture = this.cloudRT.textures[0];
+    this.cloudDistTexture = this.cloudRT.textures[1];
 
     this._viewProj = new THREE.Matrix4();
     this._invViewProj = new THREE.Matrix4();
@@ -56,7 +59,7 @@ export class VolumetricCloudPass extends Pass {
       depthWrite: false,
       uniforms: {
         tScene: { value: null },
-        tCloud: { value: this.cloudRT.texture },
+        tCloud: { value: this.cloudColorTexture },
         tSceneDepth: { value: null },
         tAo: { value: null },
         uAoIntensity: { value: 0.0 },
@@ -90,10 +93,11 @@ export class VolumetricCloudPass extends Pass {
 
         void main() {
           vec4 sc = texture2D(tScene, vUv);
-          // c66 Zero-Copy Fused GTAO Multiply (replaces GTAOPass's 2 full-Retina Copy+Blend FBO passes with 1 single fetch!)
+          // c66/c110 Zero-Copy Fused Multi-Bounce GTAO Multiply (clamped power curve + crisp neutral silver crevice floor -> 0% dead black, 0 blue dye!)
           if (uAoIntensity > 0.001) {
-            vec3 ao = texture2D(tAo, vUv).rgb;
-            sc.rgb *= mix(vec3(1.0), ao, uAoIntensity);
+            float rawAo = clamp(texture2D(tAo, vUv).r, 0.0, 1.0);
+            float shapedAo = pow(rawAo, clamp(uAoIntensity, 0.1, 1.15));
+            sc.rgb *= mix(vec3(0.16, 0.168, 0.182), vec3(1.0), shapedAo);
           }
           if (uCloudWeight < 0.01) {
             gl_FragColor = sc;
@@ -243,7 +247,7 @@ export class VolumetricCloudPass extends Pass {
 
     // Stage 3: Depth-guided bilateral composite onto scene buffer
     this.compositeMat.uniforms.tScene.value = readBuffer.texture;
-    this.compositeMat.uniforms.tCloud.value = this.cloudRT.texture;
+    this.compositeMat.uniforms.tCloud.value = this.cloudColorTexture;
     this.compositeMat.uniforms.tSceneDepth.value = this.sceneDepthTexture;
     this.compositeMat.uniforms.uCamClip.value.set(this.camera.near, this.camera.far);
     renderer.setRenderTarget(this.renderToScreen ? null : writeBuffer);

@@ -1075,6 +1075,24 @@ export function emitXieshanRoof(
         0
       );
     }
+  } else {
+    // Lightweight 2-triangle DoubleSide gable infill for LOD1/midground roofs so gable ends never look hollow!
+    const gableHalfD = totalD * 0.26;
+    const gableH = topY - upperBreakY;
+    const triShape = new THREE.Shape();
+    triShape.moveTo(-gableHalfD, 0);
+    triShape.lineTo(gableHalfD, 0);
+    triShape.lineTo(0, gableH);
+    triShape.closePath();
+    const triGeom = new THREE.ShapeGeometry(triShape);
+    const tuv = triGeom.attributes.uv;
+    for (let i = 0; i < tuv.count; i++) {
+      tuv.setXY(i, tuv.getX(i) * 0.38, tuv.getY(i) * 0.38);
+    }
+    for (const sx of [-1, 1]) {
+      addLocalMat('wireRoofTile', triGeom, sx * gableW * 0.5, upperBreakY, 0, 0, sx > 0 ? Math.PI * 0.5 : -Math.PI * 0.5, 0);
+    }
+    triGeom.dispose();
   }
 
   // 6. Slender Hollow Wire-Mesh Tubular Tiles (纤细银丝筒瓦) + Laser-Cut Wadang & Dishui!

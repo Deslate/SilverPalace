@@ -30,7 +30,6 @@ const btnPlacesClose = document.getElementById('btn-places-close');
 const menuPanel = document.getElementById('menu-panel');
 const btnMenuClose = document.getElementById('btn-menu-close');
 const btnFog = document.getElementById('btn-fog');
-const btnQuality = document.getElementById('btn-quality');
 const btnHelp = document.getElementById('btn-help');
 const helpPanel = document.getElementById('help-panel');
 const btnHelpClose = document.getElementById('btn-help-close');
@@ -66,7 +65,8 @@ const syncMobileLayoutClass = () => {
 };
 const initialMobileMode = syncMobileLayoutClass();
 
-let ultraQuality = params.get('quality') !== 'standard';
+// c110 Always-on full Ultra lighting pipeline on both desktop and mobile (G toggle removed per user decision)
+const ultraQuality = true;
 if (params.get('ui') === '0') {
   document.body.classList.add('ui-collapsed', 'ui-capture-clean');
 }
@@ -90,13 +90,15 @@ const buildDefaultProfile = (isMob) =>
   isMob
     ? {
         id: 'default_mobile',
-        label: 'c103 Default Mobile (unified English UI, real-scene cover, WebP inspirations & acknowledgment)',
+        label: 'c105 Default Mobile (backface/LOD completeness + concept daylight & spatial depth)',
         shadowMapSize: 1536,
         shadowFrustumSize: 64,
-        mainLod0Dist: 28,
-        mainLodLookAhead: 12,
-        mirrorSheenLodDist: 10,
-        mirrorHeroLodDist: 6,
+        mainLod0Dist: 42,
+        mainLodLookAhead: 18,
+        mirrorSheenLodDist: 22,
+        mirrorHeroLodDist: 16,
+        mirrorSubLodDist: 10,
+        mirrorFullDetailMaxRank: 0,
         textureScale: 0.5,
         mirrorOptions: {
           maxPlanarSlots: 6,
@@ -107,10 +109,13 @@ const buildDefaultProfile = (isMob) =>
           sheenSamples: 2,
           heroSamples: 2,
           subSamples: 0,
-          distantReflectMaxRank: 0,
+          distantReflectMaxRank: 1,
           maxLivePassesPerFrame: 1,
           syncPrimaryGround: true,
           groundSyncMaxDist: 34,
+          syncPrimaryWall: true,
+          wallSyncMaxDist: 26,
+          maxExtraWallPasses: 1,
           wallPassWhenGroundSync: 'nearDirtyMobile'
         },
         cloudOptions: { coarseSteps: 16, fineNear: 14, fineMid: 9, fineFar: 6 },
@@ -120,21 +125,23 @@ const buildDefaultProfile = (isMob) =>
           gtaoSamples: 8,
           gtaoPdSamples: 6,
           gtaoCssScale: 0.52,
-          gtaoIntensity: 1.12,
+          gtaoIntensity: activeLookPreset.materials.gtaoIntensity,
           cloudCssScale: 0.75,
           bloomEnabled: true
         },
-        horizonMinCamY: 22
+        horizonMinCamY: null
       }
     : {
         id: 'default_desktop',
-        label: 'c103 Default Desktop (unified English UI, real-scene cover, WebP inspirations & acknowledgment)',
+        label: 'c105 Default Desktop (backface/LOD completeness + concept daylight & spatial depth)',
         shadowMapSize: 2048,
         shadowFrustumSize: 76,
-        mainLod0Dist: 38,
-        mainLodLookAhead: 16,
-        mirrorSheenLodDist: 10,
-        mirrorHeroLodDist: 6,
+        mainLod0Dist: 60,
+        mainLodLookAhead: 24,
+        mirrorSheenLodDist: 34,
+        mirrorHeroLodDist: 26,
+        mirrorSubLodDist: 20,
+        mirrorFullDetailMaxRank: 3,
         textureScale: 1.0,
         mirrorOptions: {
           maxPlanarSlots: 10,
@@ -145,10 +152,13 @@ const buildDefaultProfile = (isMob) =>
           sheenSamples: 2,
           heroSamples: 2,
           subSamples: 0,
-          distantReflectMaxRank: 1,
+          distantReflectMaxRank: 5,
           maxLivePassesPerFrame: 1,
           syncPrimaryGround: true,
           groundSyncMaxDist: 42,
+          syncPrimaryWall: true,
+          wallSyncMaxDist: 36,
+          maxExtraWallPasses: 1,
           wallPassWhenGroundSync: 'nearDirty'
         },
         cloudOptions: { coarseSteps: 18, fineNear: 15, fineMid: 10, fineFar: 7 },
@@ -158,11 +168,11 @@ const buildDefaultProfile = (isMob) =>
           gtaoSamples: 8,
           gtaoPdSamples: 7,
           gtaoCssScale: 0.52,
-          gtaoIntensity: 1.12,
+          gtaoIntensity: activeLookPreset.materials.gtaoIntensity,
           cloudCssScale: 0.85,
           bloomEnabled: true
         },
-        horizonMinCamY: 22
+        horizonMinCamY: null
       };
 
 const PERF_PROFILES = {
@@ -316,6 +326,11 @@ async function boot() {
     shadowFrustumSize: activePerfProfile.shadowFrustumSize,
     lookPreset: activeLookPreset
   });
+  // c111 CRITICAL FIX: enable Layer 4 on all scene lights so Layer-4 openwork silver wire roofs
+  // receive full direct sunlight, cast shadows & hemisphere skylight (fixing c110 unlit dark-gray roofs!)
+  lighting.hemi.layers.enable(4);
+  lighting.keyLight.layers.enable(4);
+  lighting.activeAccentLight.layers.enable(4);
   markStage('envAndSkyMs');
 
   const skyDome = createSilverSkyDome(sharedUniforms, renderer, activeLookPreset);
@@ -416,6 +431,19 @@ async function boot() {
   const world = await buildPalaceWorld(scene, materials, setProgress, sharedUniforms, activePerfProfile?.mirrorOptions || null, flushPhaseToGpu);
   phaseFlushRT.dispose();
   vboUploadMat.dispose();
+  // c110 Assign openwork transparent silver wire roofs/structures to Layer 4 so Main Pass composites
+  // bilateral volumetric clouds onto opaque sceneRT first, then renders Layer 4 wire roofs with exact
+  // hardware depth-test + true 3D front/back volumetric cloud occlusion! (Planar mirrors enable Layer 4 too.)
+  {
+    const wireMatSet = new Set([materials.wireRoofTile, materials.wireEaveSoffit, materials.wireStructure]);
+    for (const root of [world.worldGroup, world.midRingGroup, world.distantRealmGroup, world.horizonExtGroup]) {
+      root.traverse((obj) => {
+        if (obj.isMesh && wireMatSet.has(obj.material)) {
+          obj.layers.set(4);
+        }
+      });
+    }
+  }
   world.mirrorSystem.skyDome = skyDome;
   const mainProjScreen = new THREE.Matrix4();
   const mainFrustum = new THREE.Frustum();
@@ -432,21 +460,30 @@ async function boot() {
   const mainLod0Dist = activePerfProfile?.mainLod0Dist ?? 48;
   const mainLodLookAhead = activePerfProfile?.mainLodLookAhead ?? 20;
   const mirrorSheenLodDist = activePerfProfile?.mirrorSheenLodDist ?? 34;
-  const mirrorHeroLodDist = activePerfProfile?.mirrorHeroLodDist ?? 14;
+  const mirrorHeroLodDist = activePerfProfile?.mirrorHeroLodDist ?? 26;
+  const mirrorSubLodDist = activePerfProfile?.mirrorSubLodDist ?? 18;
+  const mirrorFullDetailMaxRank = activePerfProfile?.mirrorFullDetailMaxRank ?? 2;
   const mainLodRefPos = new THREE.Vector3();
   const mainLodCamFwd = new THREE.Vector3();
   const updateMainLodRef = () => {
     camera.getWorldDirection(mainLodCamFwd);
     mainLodRefPos.copy(camera.position).addScaledVector(mainLodCamFwd, mainLodLookAhead);
   };
-  // c71/c93 Mirror-Aware Spatial District HLOD + Forward-Biased Ahead-of-Camera LOD Promotion + 10m Hysteresis:
+  // c71/c93/c106 Mirror-Aware Spatial District HLOD + Multi-Rank Mirror Filigree Completeness + 14m Hysteresis:
   world.mirrorSystem.onBeforeMirrorRender = (planePos, group, rank, reflFrustum, mirrorPlane) => {
-    const mirrorLodDist = group.isSheenGlaze ? mirrorSheenLodDist : rank === 0 ? mirrorHeroLodDist : -1;
-    world.updateDistrictLOD(planePos, mirrorLodDist, reflFrustum, 0, mirrorPlane, true);
+    const mirrorLodDist = group.isSheenGlaze
+      ? mirrorSheenLodDist
+      : rank === 0
+      ? mirrorHeroLodDist
+      : rank <= mirrorFullDetailMaxRank
+      ? mirrorSubLodDist
+      : -1;
+    const hideTiny = !(group.isSheenGlaze || rank <= Math.min(2, mirrorFullDetailMaxRank));
+    world.updateDistrictLOD(planePos, mirrorLodDist, reflFrustum, 0, mirrorPlane, hideTiny);
   };
   world.mirrorSystem.onAfterMirrorsRender = () => {
     updateMainLodRef();
-    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false, -1, 10);
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, mainShadowKeepRadius, null, false, -1, 14);
   };
   markStage('buildPalaceWorldMs');
 
@@ -481,6 +518,20 @@ async function boot() {
   const post = createPostPipeline(renderer, scene, camera, {
     highQuality: ultraQuality,
     ...(activePerfProfile?.postOptions || {}),
+    onRenderWireLayer: (cloudColorTex, cloudDistTex) => {
+      const hasClouds = Boolean(cloudColorTex && cloudDistTex);
+      sharedUniforms.tCloudColor.value = hasClouds ? cloudColorTex : null;
+      sharedUniforms.tCloudDist.value = hasClouds ? cloudDistTex : null;
+      sharedUniforms.uCloudOccActive.value = hasClouds ? 1.0 : 0.0;
+      const prevMask = camera.layers.mask;
+      const prevBg = scene.background;
+      scene.background = null;
+      camera.layers.set(4);
+      renderer.render(scene, camera);
+      scene.background = prevBg;
+      camera.layers.mask = prevMask;
+      sharedUniforms.uCloudOccActive.value = 0.0;
+    },
     gtaoExcludeObjects: [
       skyDome,
       cloudSea,
@@ -596,11 +647,6 @@ async function boot() {
       btnLock.setAttribute('aria-pressed', String(controller.pointerLocked));
       btnLock.textContent = controller.pointerLocked ? 'Unlock' : 'Free Look';
     }
-    if (btnQuality) {
-      btnQuality.classList.toggle('active', ultraQuality);
-      btnQuality.setAttribute('aria-pressed', String(ultraQuality));
-      setMenuItemLabel(btnQuality, ultraQuality ? 'Lighting: Ultra' : 'Lighting: Standard');
-    }
     if (controller.pointerLocked) {
       closePopovers();
     }
@@ -650,12 +696,6 @@ async function boot() {
     setUiVisible(document.body.classList.contains('ui-collapsed'));
   };
 
-  const toggleQuality = () => {
-    ultraQuality = !ultraQuality;
-    post.setQuality(ultraQuality);
-    updateHudButtons();
-  };
-
   const isEditableTarget = (target) => {
     if (!target || target.nodeType !== 1) return false;
     const tag = target.tagName;
@@ -670,7 +710,6 @@ async function boot() {
   controller = new ExplorerController(camera, canvas, world.walk, {
     onStateChange: updateHudButtons,
     onToggleUi: toggleUiVisibility,
-    onToggleQuality: toggleQuality,
     onPointerLockError: showPointerLockErrorHint,
     onBeforeCanvasLock: closePopovers,
     joystickEl,
@@ -703,16 +742,18 @@ async function boot() {
   }
 
   const fogPresets = [
-    { label: 'Mist: Standard', distD: 0.00070, groundD: 0.0084, mistStr: 0.88 },
-    { label: 'Mist: Dense', distD: 0.00090, groundD: 0.0115, mistStr: 0.94 },
-    { label: 'Mist: Light', distD: 0.00046, groundD: 0.0044, mistStr: 0.68 }
+    { label: 'Mist: Standard', distD: 0.00215, distR: 0.00175, groundD: 0.0024, groundW: 0.54, mistStr: 0.58 },
+    { label: 'Mist: Dense', distD: 0.00290, distR: 0.00145, groundD: 0.0052, groundW: 0.65, mistStr: 0.78 },
+    { label: 'Mist: Light', distD: 0.00125, distR: 0.00190, groundD: 0.0014, groundW: 0.42, mistStr: 0.44 }
   ];
   let fogPresetIdx = 0;
   const applyFogPreset = (idx) => {
     fogPresetIdx = idx % fogPresets.length;
     const fp = fogPresets[fogPresetIdx];
     sharedUniforms.uFogDistDensity.value = fp.distD;
+    sharedUniforms.uFogDistRolloff.value = fp.distR;
     sharedUniforms.uGroundFogDensity.value = fp.groundD;
+    sharedUniforms.uGroundFogWeight.value = fp.groundW;
     sharedUniforms.uMistStrength.value = fp.mistStr;
     if (btnFog) {
       setMenuItemLabel(btnFog, fp.label);
@@ -775,12 +816,6 @@ async function boot() {
     }
   });
 
-  if (btnQuality) {
-    btnQuality.addEventListener('click', (e) => {
-      toggleQuality();
-      blurOnPointerClick(e);
-    });
-  }
   if (btnHudToggle) btnHudToggle.addEventListener('click', (e) => { setUiVisible(false); blurOnPointerClick(e); });
   if (btnHudRestore) btnHudRestore.addEventListener('click', (e) => { setUiVisible(true); blurOnPointerClick(e); });
 
@@ -885,13 +920,16 @@ async function boot() {
 
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
     updateMainLodRef();
-    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 14);
     world.updateMirrors(renderer, scene, camera, forceAllMirrors, shadowUpdated);
     if (post.taaPass?.setHorizontalReflectorRects) {
-      post.taaPass.setHorizontalReflectorRects(world.mirrorSystem.visibleHorizontalRects);
+      post.taaPass.setHorizontalReflectorRects(
+        world.mirrorSystem.visibleHorizontalRects,
+        world.mirrorSystem.visibleVerticalMirrors
+      );
     }
     updateSharedFogCamParams(sharedUniforms, camera.position.y);
-    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 6);
+    world.updateDistrictLOD(mainLodRefPos, mainLod0Dist, mainFrustum, 0, null, false, -1, 14);
     post.composer.render();
   }
 
@@ -899,8 +937,89 @@ async function boot() {
 
   window.__silverPalace = {
     ready: false,
-    version: 'c104',
-    perfProfile: `c104_${activePerfProfile.id}`,
+    version: 'c117',
+    perfProfile: `c117_${activePerfProfile.id}`,
+    setC117Tuning: ({
+      taaSpecPreserve,
+      wireSpecBoost,
+      specCapKnee,
+      bloomStrength,
+      bloomRadius,
+      bloomThreshold,
+      localEnabled,
+      localThreshold,
+      localContrastMin,
+      localBoost,
+      maxLocalEnergy,
+      mipWeights,
+      hiRollStart,
+      hiRollStrength
+    } = {}) => {
+      if (typeof taaSpecPreserve === 'number' && post.taaPass?.material?.uniforms?.uSpecPreserve) {
+        post.taaPass.material.uniforms.uSpecPreserve.value = taaSpecPreserve;
+      }
+      if (typeof wireSpecBoost === 'number') sharedUniforms.uWireSpecBoost.value = wireSpecBoost;
+      if (typeof specCapKnee === 'number') sharedUniforms.uSpecCapKnee.value = specCapKnee;
+      if (typeof hiRollStart === 'number' && post.gradePass?.uniforms?.uHiRollStart) {
+        post.gradePass.uniforms.uHiRollStart.value = hiRollStart;
+      }
+      if (typeof hiRollStrength === 'number' && post.gradePass?.uniforms?.uHiRollStrength) {
+        post.gradePass.uniforms.uHiRollStrength.value = hiRollStrength;
+      }
+      if (post.bloomPass) {
+        if (typeof bloomStrength === 'number') post.bloomPass.strength = bloomStrength;
+        if (typeof bloomRadius === 'number') post.bloomPass.radius = bloomRadius;
+        if (typeof bloomThreshold === 'number') post.bloomPass.threshold = bloomThreshold;
+        const hpU = post.bloomPass.highPassUniforms;
+        if (hpU) {
+          if (typeof localEnabled === 'number' && hpU.uLocalEnabled) hpU.uLocalEnabled.value = localEnabled;
+          if (typeof localThreshold === 'number' && hpU.uLocalThreshold) hpU.uLocalThreshold.value = localThreshold;
+          if (typeof localContrastMin === 'number' && hpU.uLocalContrastMin) hpU.uLocalContrastMin.value = localContrastMin;
+          if (typeof localBoost === 'number' && hpU.uLocalBoost) hpU.uLocalBoost.value = localBoost;
+          if (typeof maxLocalEnergy === 'number' && hpU.uMaxLocalEnergy) hpU.uMaxLocalEnergy.value = maxLocalEnergy;
+        }
+        if (Array.isArray(mipWeights) && post.bloomPass.bloomTintColors) {
+          for (let i = 0; i < post.bloomPass.bloomTintColors.length; i++) {
+            const w = mipWeights[i] ?? 1.0;
+            post.bloomPass.bloomTintColors[i].set(w, w, w);
+          }
+        }
+      }
+      post.taaPass.reset();
+      for (let i = 0; i < 6; i++) renderFrame(0.016, i === 0);
+    },
+    getC117Tuning: () => ({
+      taaSpecPreserve: post.taaPass?.material?.uniforms?.uSpecPreserve?.value ?? null,
+      wireSpecBoost: sharedUniforms.uWireSpecBoost.value,
+      specCapKnee: sharedUniforms.uSpecCapKnee.value,
+      bloomStrength: post.bloomPass?.strength ?? null,
+      bloomRadius: post.bloomPass?.radius ?? null,
+      bloomThreshold: post.bloomPass?.threshold ?? null,
+      localEnabled: post.bloomPass?.highPassUniforms?.uLocalEnabled?.value ?? null,
+      localThreshold: post.bloomPass?.highPassUniforms?.uLocalThreshold?.value ?? null,
+      localContrastMin: post.bloomPass?.highPassUniforms?.uLocalContrastMin?.value ?? null,
+      localBoost: post.bloomPass?.highPassUniforms?.uLocalBoost?.value ?? null,
+      maxLocalEnergy: post.bloomPass?.highPassUniforms?.uMaxLocalEnergy?.value ?? null,
+      mipWeights: post.bloomPass?.bloomTintColors ? post.bloomPass.bloomTintColors.map((c) => Number(c.x.toFixed(3))) : null
+    }),
+    getFogUniforms: () => ({
+      distStart: sharedUniforms.uFogDistStart.value,
+      distDensity: sharedUniforms.uFogDistDensity.value,
+      distRolloff: sharedUniforms.uFogDistRolloff.value,
+      groundDensity: sharedUniforms.uGroundFogDensity.value,
+      groundWeight: sharedUniforms.uGroundFogWeight.value,
+      mistStrength: sharedUniforms.uMistStrength.value
+    }),
+    setFogUniforms: ({ distStart, distDensity, distRolloff, groundDensity, groundWeight, mistStrength } = {}) => {
+      if (typeof distStart === 'number') sharedUniforms.uFogDistStart.value = distStart;
+      if (typeof distDensity === 'number') sharedUniforms.uFogDistDensity.value = distDensity;
+      if (typeof distRolloff === 'number') sharedUniforms.uFogDistRolloff.value = distRolloff;
+      if (typeof groundDensity === 'number') sharedUniforms.uGroundFogDensity.value = groundDensity;
+      if (typeof groundWeight === 'number') sharedUniforms.uGroundFogWeight.value = groundWeight;
+      if (typeof mistStrength === 'number') sharedUniforms.uMistStrength.value = mistStrength;
+      post.taaPass.reset();
+      renderFrame(0.016, true);
+    },
     abFlags: { rail: railParam, wireSinglePass },
     getHdrFormatInfo: () => resolvePackedHdrFormat(renderer),
     bootTimings,
@@ -966,7 +1085,6 @@ async function boot() {
       bloomEnabled: post.bloomPass.enabled,
       pointerLocked: controller.pointerLocked,
       flyMode: controller.flyMode,
-      qualityButtonText: btnQuality ? (btnQuality.querySelector('.menu-item-label')?.textContent || btnQuality.textContent) : null,
       fogButtonText: btnFog ? (btnFog.querySelector('.menu-item-label')?.textContent || btnFog.textContent) : null,
       tourButtonText: btnTour ? (btnTour.querySelector('.menu-item-label')?.textContent || btnTour.textContent) : null,
       lockButtonText: btnLock ? btnLock.textContent.trim() : null,
@@ -1271,12 +1389,14 @@ async function boot() {
     // Bind preWarmRT FIRST so compileAsync compiles the EXACT linear-RT shaders (zero duplicate ACES backbuffer shaders!)
     // across all CPU cores simultaneously before the 16x16 pre-warm VBO-upload render!
     renderer.setRenderTarget(preWarmRT);
+    camera.layers.enable(4);
     if (typeof renderer.compileAsync === 'function') {
       camera.layers.enable(2);
       await renderer.compileAsync(scene, camera);
       camera.layers.disable(2);
     }
     renderer.render(scene, camera);
+    camera.layers.disable(4);
     renderer.setRenderTarget(null);
     preWarmRT.dispose();
     for (let i = 0; i < savedCull.length; i++) savedCull[i].frustumCulled = true;

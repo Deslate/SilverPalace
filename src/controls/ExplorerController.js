@@ -184,7 +184,6 @@ export class ExplorerController {
     {
       onStateChange = () => {},
       onToggleUi = () => {},
-      onToggleQuality = () => {},
       onPointerLockError = () => {},
       onBeforeCanvasLock = () => false,
       joystickEl = null,
@@ -197,7 +196,6 @@ export class ExplorerController {
     this.walk = walkRegistry;
     this.onStateChange = onStateChange;
     this.onToggleUi = onToggleUi;
-    this.onToggleQuality = onToggleQuality;
     this.onPointerLockError = onPointerLockError;
     this.onBeforeCanvasLock = onBeforeCanvasLock;
     this.joystickEl = joystickEl;
@@ -714,8 +712,6 @@ export class ExplorerController {
           this.setFlyMode(!this.flyMode);
         } else if (code === 'KeyV' || code === 'KeyH') {
           this.onToggleUi();
-        } else if (code === 'KeyG') {
-          this.onToggleQuality();
         } else if (code === 'KeyR') {
           this.recoverToSafeGround();
         } else if (code === 'KeyL') {

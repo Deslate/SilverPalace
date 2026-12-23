@@ -118,22 +118,23 @@ export function createVolumetricCloudSea(sharedUniforms) {
   // so hardware Early-Z rejects ~90% of occluded under-plane pixels across MAIN + EVERY MIRROR pass (0.000 MAE)!
   const basePlane = new THREE.Mesh(
     new THREE.PlaneGeometry(4200, 4200),
-    new THREE.MeshBasicMaterial({ color: c.basePlane })
+    new THREE.MeshBasicMaterial({ color: c.basePlane, side: THREE.DoubleSide })
   );
   basePlane.rotation.x = -Math.PI * 0.5;
   basePlane.position.y = -5.5;
   basePlane.renderOrder = 5;
   group.add(basePlane);
 
-  // c72 Consolidated Cloud-Sea strata (10 -> 6 layers, -40% full-Retina 2xMSAA transparent overdraw!)
-  // Uses hollow RingGeometry(250, 2100) for outerOnly strata -> ZERO discard fragments over the 500m central palace!
+  // c72/c108 Consolidated 360-degree Cloud-Sea strata (6 layers, zero extra draws!):
+  // High-altitude outer mountain cloud rivers (y=64m, 96m) now wrap 360° via hollow RingGeometry(460, 2250)
+  // so East, West, South & North mountain flanks all weave organically through luminous cloud banks!
   const layers = [
-    { y: -2.2, scale: 0.0022, speed: 0.016, opacity: 0.84, seed: 1.1, outerOnly: 0.0 },
-    { y: 2.2, scale: 0.0032, speed: -0.014, opacity: 0.52, seed: 4.7, outerOnly: 1.0 },
-    { y: 15.0, scale: 0.0042, speed: 0.011, opacity: 0.36, seed: 15.8, outerOnly: 1.0 },
-    { y: 33.0, scale: 0.0029, speed: -0.008, opacity: 0.32, seed: 42.1, outerOnly: 1.0 },
-    { y: 74.0, scale: 0.0023, speed: 0.010, opacity: 0.42, seed: 82.1, outerOnly: 4.0 },
-    { y: 102.0, scale: 0.0021, speed: -0.009, opacity: 0.42, seed: 112.4, outerOnly: 4.0 }
+    { y: -2.2, scale: 0.0022, speed: 0.016, opacity: 0.86, seed: 1.1, outerOnly: 0.0 },
+    { y: 2.2, scale: 0.0032, speed: -0.014, opacity: 0.56, seed: 4.7, outerOnly: 1.0 },
+    { y: 15.0, scale: 0.0042, speed: 0.011, opacity: 0.40, seed: 15.8, outerOnly: 1.0 },
+    { y: 34.0, scale: 0.0029, speed: -0.008, opacity: 0.38, seed: 42.1, outerOnly: 1.0 },
+    { y: 64.0, scale: 0.0024, speed: 0.010, opacity: 0.56, seed: 82.1, outerOnly: 5.0 },
+    { y: 96.0, scale: 0.0021, speed: -0.009, opacity: 0.50, seed: 112.4, outerOnly: 5.0 }
   ];
 
   const geom = new THREE.PlaneGeometry(4200, 4200, 1, 1);
@@ -141,9 +142,9 @@ export function createVolumetricCloudSea(sharedUniforms) {
   // Hollow outer ring centered at (0, -140) matching coreDist > 260m -> eliminates 100% of central-palace discard pixels!
   const outerRingGeom = new THREE.RingGeometry(245, 2250, 32, 1);
   outerRingGeom.rotateX(-Math.PI * 0.5);
-  // Tightly bound far-north high-altitude cloud strata (z < -720) so they never waste full-screen discarded fragments!
-  const northGeom = new THREE.PlaneGeometry(4200, 1600, 1, 1);
-  northGeom.rotateX(-Math.PI * 0.5);
+  // 360-degree high-mountain cloud river ring (r=440..2250m) veiling outer mountain plinths on ALL 4 sides without touching core!
+  const highOuterRingGeom = new THREE.RingGeometry(440, 2250, 36, 1);
+  highOuterRingGeom.rotateX(-Math.PI * 0.5);
 
   for (const cfg of layers) {
     const mat = new THREE.ShaderMaterial({
@@ -189,7 +190,10 @@ export function createVolumetricCloudSea(sharedUniforms) {
           float nearFade = smoothstep(8.0, 36.0, camDist);
 
           float arcadeClear = 1.0;
-          if (uOuterOnly > 3.5) {
+          if (uOuterOnly > 4.5) {
+            float coreDist = length(vWp.xz - vec2(0.0, -140.0));
+            arcadeClear = smoothstep(460.0, 740.0, coreDist);
+          } else if (uOuterOnly > 3.5) {
             arcadeClear = smoothstep(-720.0, -900.0, vWp.z);
           } else if (uOuterOnly > 2.5) {
             float zBand = smoothstep(-455.0, -490.0, vWp.z) * smoothstep(-625.0, -585.0, vWp.z);
@@ -221,31 +225,29 @@ export function createVolumetricCloudSea(sharedUniforms) {
           float nSun = b1.b;
 
           float raw = n1 * 0.66 + n2 * 0.34;
-          float cloud = smoothstep(0.34, 0.82, raw);
+          float cloud = smoothstep(0.28, 0.78, raw);
           float alpha = cloud * maxAlpha;
           if (alpha < 0.005) discard;
 
           vec3 viewDir = camVec / max(camDist, 1e-4);
-          float billowLight = clamp(0.42 + (n1 - nSun) * 4.2 + smoothstep(0.46, 0.84, raw) * 0.34, 0.0, 1.0);
+          float billowLight = clamp(0.46 + (n1 - nSun) * 4.4 + smoothstep(0.42, 0.80, raw) * 0.36, 0.0, 1.0);
           float sdCloud = max(0.0, dot(viewDir, uSunDir));
-          float fwdScatter = sdCloud * sdCloud * sdCloud * 0.22;
+          float fwdScatter = sdCloud * sdCloud * sdCloud * 0.28;
           vec3 shadowCol = ${glslVec3(c.stratumShadow)};
           vec3 litCol = ${glslVec3(c.stratumLit)};
           vec3 col = mix(shadowCol, litCol, clamp(billowLight + fwdScatter, 0.0, 1.0));
-          col += ${glslVec3(c.fwdScatter)} * (fwdScatter * 0.28);
+          col += ${glslVec3(c.fwdScatter)} * (fwdScatter * 0.34);
           gl_FragColor = vec4(col, alpha);
         }
       `
     });
 
-    const isNorthBand = cfg.outerOnly > 3.5;
-    const isOuterRing = cfg.outerOnly > 0.5 && !isNorthBand;
-    const mesh = new THREE.Mesh(isNorthBand ? northGeom : isOuterRing ? outerRingGeom : geom, mat);
-    mesh.position.set(0, cfg.y, isNorthBand ? -1480 : isOuterRing ? -140 : 0);
+    const isHighRing = cfg.outerOnly > 4.5;
+    const isOuterRing = cfg.outerOnly > 0.5 && !isHighRing;
+    const mesh = new THREE.Mesh(isHighRing ? highOuterRingGeom : isOuterRing ? outerRingGeom : geom, mat);
+    mesh.position.set(0, cfg.y, (isHighRing || isOuterRing) ? -140 : 0);
     mesh.renderOrder = 2;
-    // c80: Far-north mountain cloud bands (z<-720m) sit on Layer 1 so MAIN & rank<=1 hero mirrors render them
-    // unchanged while rank>=2 secondary 512px mirrors (far=540m) skip 2 full-screen transparent layers!
-    if (isNorthBand) mesh.layers.set(1);
+    if (isHighRing) mesh.layers.set(1);
     group.add(mesh);
   }
 

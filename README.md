@@ -51,8 +51,8 @@ npm run build    # Production build to dist/
 npm run preview  # Local preview of dist/
 ```
 
-- **Desktop (Mouse & Keyboard)**: Click the canvas (or press `L`) to capture Pointer Lock and move the mouse freely without holding a button (`ESC` releases the cursor for UI controls). Use `WASD` / Arrow keys to walk, hold `Shift` for ocean-current glide, double-tap `Space` (or press `F`) to toggle Free Flight (hold `Space` or `E` to ascend, `Q` / `C` to descend), `G` to toggle Ultra / Standard lighting, `V` to hide/restore UI, `R` for nearest safe ground, and `?` for the controls guide.
-- **Mobile Portrait (Dual Touch)**: Use the bottom-center virtual joystick for 360° movement and drag anywhere outside the ring to rotate the view—both fingers work simultaneously. Use **Places** for landmarks, **Menu** for Tour / Mist / Lighting / UI, and **About** for the project overview and inspiration gallery.
+- **Desktop (Mouse & Keyboard)**: Click the canvas (or press `L`) to capture Pointer Lock and move the mouse freely without holding a button (`ESC` releases the cursor for UI controls). Use `WASD` / Arrow keys to walk, hold `Shift` for ocean-current glide, double-tap `Space` (or press `F`) to toggle Free Flight (hold `Space` or `E` to ascend, `Q` / `C` to descend), `V` to hide/restore UI, `R` for nearest safe ground, and `?` for the controls guide.
+- **Mobile Portrait (Dual Touch)**: Use the bottom-center virtual joystick for 360° movement and drag anywhere outside the ring to rotate the view—both fingers work simultaneously. Use **Places** for landmarks, **Menu** for Tour / Mist / UI, and **About** for the project overview and inspiration gallery.
 
 ## Open Sharing & Licensing
 

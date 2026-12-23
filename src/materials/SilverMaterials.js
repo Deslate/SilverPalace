@@ -127,11 +127,14 @@ export function createSharedAtmosphereUniforms(lookPreset = null) {
     uFogZenith: { value: new THREE.Color(lp.fog.zenith) },
     uMistColor: { value: new THREE.Color(lp.fog.mist) },
     uLookPreset: lp,
-    // 0..32m foreground crystal-crisp -> low-altitude ground-hugging mist separates courtyards -> layered Shanshui skyline!
+    // c112 Pure-Distance Aerial Fog + Low-Altitude Cloud-Mist:
+    // 0..32m foreground crystal-crisp -> pure-distance aerial scattering across ALL elevations + low-altitude canal mist
     uFogDistStart: { value: 32.0 },
-    uFogDistDensity: { value: 0.00058 },
+    uFogDistDensity: { value: 0.00215 },
+    uFogDistRolloff: { value: 0.00175 },
     uGroundFogDensity: { value: 0.0024 },
     uGroundFogFalloff: { value: 0.056 },
+    uGroundFogWeight: { value: 0.54 },
     uMistTopY: { value: 19.5 },
     uMistDepth: { value: 26.0 },
     uMistStrength: { value: 0.58 },
@@ -141,8 +144,15 @@ export function createSharedAtmosphereUniforms(lookPreset = null) {
     // Precomputed per-pass camera-elevation fog constants: (fogCamY, startDensity, aerialAtten, highVantage)
     // Eliminates exp() + 3x smoothstep() across ~30M fragments/frame with 0.000 visual difference!
     uFogCamParams: { value: new THREE.Vector4(6.0, 2.13, 1.0, 0.0) },
-    // c91 Physical-pixel reciprocal viewport size for instanced screen-space billboard motes
-    uInvViewport: { value: new THREE.Vector2(1 / 2880, 1 / 1720) }
+    // c91 Physical-pixel reciprocal viewport size for instanced screen-space billboard motes & c110 wire-cloud depth occlusion
+    uInvViewport: { value: new THREE.Vector2(1 / 2880, 1 / 1720) },
+    // c110 True-3D Volumetric Cloud Occlusion on Transparent Openwork Wire Roofs (Layer 4)
+    tCloudColor: { value: null },
+    tCloudDist: { value: null },
+    uCloudOccActive: { value: 0.0 },
+    // c117 Crisp Silver-Wire Specular Glint & Metallic Highlight Headroom (Cand D locked)
+    uWireSpecBoost: { value: 0.44 },
+    uSpecCapKnee: { value: 2.12 }
   };
 }
 
@@ -179,16 +189,16 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
   const wireModeId = wireMode === 'diamond' ? 2.0 : wireMode === 'tile' ? 1.0 : 0.0;
 
   const isLambert = Boolean(material.isMeshLambertMaterial);
-  // Exact Three.js WebGLRenderer.js:2696 behavior: when material.envMap === null && scene.environment !== null,
-  // Three.js sets envMapIntensity = scene.environmentIntensity (0.86) for ALL Standard & Lambert materials!
-  const envIntensityVal = 0.86;
+  // c107 Per-material physical IBL weight: lets structural satin silver, filigree, wire roofs & stone
+  // dial back unshadowed ambient reflection wash while mirrorChrome & brightSilver retain crisp gleam!
+  const envIntensityVal = options.envScale ?? 0.86;
 
   const lp = sharedUniforms.uLookPreset || resolveLookPreset();
   const ibl = lp.ibl;
   const fogCfg = lp.fog;
-  // c79/c83/c85-c93 Shader Consolidation + Grazing-Angle Anti-Aliased Courtyard Stone Seams & BlockVar:
+  // c79/c83/c85-c93/c110 Shader Consolidation + True-3D Wire-Cloud Depth Occlusion:
   material.customProgramCacheKey = () =>
-    `silver-ethereal-v39-${lp.id}-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
+    `silver-ethereal-v40-${lp.id}-${wireMode ? 'wire' : 'solid'}-${surfaceMode || 'std'}`;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = sharedUniforms.uTime;
@@ -203,14 +213,17 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
     shader.uniforms.uMistColor = sharedUniforms.uMistColor;
     shader.uniforms.uFogDistStart = sharedUniforms.uFogDistStart;
     shader.uniforms.uFogDistDensity = sharedUniforms.uFogDistDensity;
+    shader.uniforms.uFogDistRolloff = sharedUniforms.uFogDistRolloff;
     shader.uniforms.uGroundFogDensity = sharedUniforms.uGroundFogDensity;
     shader.uniforms.uGroundFogFalloff = sharedUniforms.uGroundFogFalloff;
+    shader.uniforms.uGroundFogWeight = sharedUniforms.uGroundFogWeight;
     shader.uniforms.uMistTopY = sharedUniforms.uMistTopY;
     shader.uniforms.uMistDepth = sharedUniforms.uMistDepth;
     shader.uniforms.uMistStrength = sharedUniforms.uMistStrength;
     shader.uniforms.uFogCamYOverride = sharedUniforms.uFogCamYOverride;
     shader.uniforms.uFogCamParams = sharedUniforms.uFogCamParams;
     shader.uniforms.uIsMirrorPass = sharedUniforms.uIsMirrorPass;
+    shader.uniforms.uSpecCapKnee = sharedUniforms.uSpecCapKnee;
 
     if (wireMode) {
       shader.uniforms.uWireMode = { value: wireModeId };
@@ -218,6 +231,11 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       shader.uniforms.uWireWidth = { value: wireWidth };
       shader.uniforms.uGrazingBoost = { value: grazingBoost };
       shader.uniforms.uBaseFill = { value: baseFill };
+      shader.uniforms.uInvViewport = sharedUniforms.uInvViewport;
+      shader.uniforms.tCloudColor = sharedUniforms.tCloudColor;
+      shader.uniforms.tCloudDist = sharedUniforms.tCloudDist;
+      shader.uniforms.uCloudOccActive = sharedUniforms.uCloudOccActive;
+      shader.uniforms.uWireSpecBoost = sharedUniforms.uWireSpecBoost;
     }
 
     // Vertex: pass world position, instancing-aware world normal, and standard UV
@@ -293,6 +311,11 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
         uniform float uWireWidth;
         uniform float uGrazingBoost;
         uniform float uBaseFill;
+        uniform vec2 uInvViewport;
+        uniform sampler2D tCloudColor;
+        uniform sampler2D tCloudDist;
+        uniform float uCloudOccActive;
+        uniform float uWireSpecBoost;
       `
       : '';
 
@@ -436,14 +459,17 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
        uniform vec3 uMistColor;
        uniform float uFogDistStart;
        uniform float uFogDistDensity;
+       uniform float uFogDistRolloff;
        uniform float uGroundFogDensity;
        uniform float uGroundFogFalloff;
+       uniform float uGroundFogWeight;
        uniform float uMistTopY;
        uniform float uMistDepth;
        uniform float uMistStrength;
        uniform float uFogCamYOverride;
        uniform vec4 uFogCamParams;
        uniform float uIsMirrorPass;
+       uniform float uSpecCapKnee;
        uniform float uSoftCapEnabled;
        ${gridHelperGlsl}
        ${wireUniformsGlsl}
@@ -485,22 +511,28 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                float slabAA = 1.0 - smoothstep(0.08, 0.36, max(slabFw.x, slabFw.y));
                vec2 slabUv = fract(slabPos);
                float seamDist = min(min(slabUv.x, 1.0 - slabUv.x), min(slabUv.y, 1.0 - slabUv.y));
-               float slabSeam = mix(1.0, mix(0.85, 1.0, smoothstep(0.008, 0.026, seamDist)), slabAA);
-               float blockVar = mix(1.0, mix(0.935, 1.065, spHash(floor(slabPos))), slabAA);
+               float slabSeam = mix(1.0, mix(0.81, 1.0, smoothstep(0.008, 0.026, seamDist)), slabAA);
+               float blockVar = mix(1.0, mix(0.925, 1.075, spHash(floor(slabPos))), slabAA);
                float patina = mix(0.85, 1.07, _spMacro * 0.65 + midPat * 0.35) * blockVar * slabSeam;
-               float puddle = smoothstep(0.50, 0.78, _spMacro);
+               float puddle = smoothstep(0.48, 0.76, _spMacro);
                floorShade = patina * mix(1.0, 0.80, puddle);
              }
              float wallWeight = 1.0;
              if (_spIsFloor < 0.98) {
                float wallCoord = (abs(wn.x) > abs(wn.z)) ? vSilverWorldPos.z : vSilverWorldPos.x;
-               vec2 wallCourse = fract(vec2(wallCoord * 0.38, vSilverWorldPos.y * 0.62));
-               float wJointH = smoothstep(0.014, 0.042, min(wallCourse.y, 1.0 - wallCourse.y));
-               float wJointV = smoothstep(0.010, 0.032, min(wallCourse.x, 1.0 - wallCourse.x));
-               float wallAshlar = mix(0.86, 1.0, min(wJointH, wJointV));
-               float wallBlockVar = mix(0.94, 1.05, spHash(floor(vec2(wallCoord * 0.38, vSilverWorldPos.y * 0.62))));
+               vec2 wallGrid = vec2(wallCoord * 0.38, vSilverWorldPos.y * 0.62);
+               vec2 wallFw = fwidth(wallGrid);
+               float wallAA = 1.0 - smoothstep(0.10, 0.42, max(wallFw.x, wallFw.y));
+               // Subtle running-bond stagger on alternating ashlar courses for authentic carved stone masonry!
+               float courseRow = floor(wallGrid.y);
+               vec2 wallStag = vec2(wallGrid.x + mod(courseRow, 2.0) * 0.5, wallGrid.y);
+               vec2 wallCourse = fract(wallStag);
+               float wJointH = smoothstep(0.014, 0.044, min(wallCourse.y, 1.0 - wallCourse.y));
+               float wJointV = smoothstep(0.010, 0.034, min(wallCourse.x, 1.0 - wallCourse.x));
+               float wallAshlar = mix(1.0, mix(0.80, 1.0, min(wJointH, wJointV)), wallAA);
+               float wallBlockVar = mix(1.0, mix(0.91, 1.08, spHash(floor(wallStag))), wallAA);
                float wallStreak = spFbm(vec2((vSilverWorldPos.x + vSilverWorldPos.z) * 0.24, vSilverWorldPos.y * 0.045));
-               wallWeight = mix(0.84, 1.05, wallStreak) * wallAshlar * wallBlockVar * mix(0.84, 1.03, smoothstep(-10.0, 22.0, vSilverWorldPos.y));
+               wallWeight = mix(0.83, 1.06, wallStreak) * wallAshlar * wallBlockVar * mix(0.82, 1.03, smoothstep(-10.0, 22.0, vSilverWorldPos.y));
              }
              diffuseColor.rgb *= mix(wallWeight, floorShade, _spIsFloor);
            }`
@@ -543,7 +575,10 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            if (_spIsFloor > 0.02) {
              float streak = spFbm(vec2(vSilverWorldPos.x * 0.14, vSilverWorldPos.z * 0.028));
              float puddle = smoothstep(0.42, 0.74, _spMacro * 0.68 + streak * 0.32) * _spIsFloor;
-             roughnessFactor *= mix(1.0, mix(0.78, 0.15, puddle), _spIsFloor);
+             roughnessFactor *= mix(1.0, mix(0.76, 0.14, puddle), _spIsFloor);
+           } else {
+             // Chiseled vertical silver-slate plinth walls stay authentically matte-satin stone (cleanly separated from metal!)
+             roughnessFactor = clamp(roughnessFactor * 2.45, 0.42, 0.78);
            }
            ${toksvigSnippet}`
         );
@@ -634,7 +669,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
           '#include <normal_fragment_maps>',
           `#if defined( USE_NORMALMAP_TANGENTSPACE )
              #ifndef USE_ALPHATEST
-               // c92 Zero-Diff NormalMap + TBN Skip: skips in mirror passes & on mirrorFrame (normalScale=0) in MAIN; 100% exact c90 at all MAIN distances!
+               // c92 Zero-Diff NormalMap + TBN Skip; c113 normalize packed brushed roughness around mean 65/255 (0.255)
+               // so brightSilver (0.16), brushedSilver (0.28) & darkPewter (0.39) preserve true distinct metallic finishes!
                if ( uIsMirrorPass < 0.5 && normalScale.x > 0.001 ) {
                  mat3 tbn = getTangentFrame( - vViewPosition, normal, vNormalMapUv );
                  #ifdef DOUBLE_SIDED
@@ -642,17 +678,15 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
                    tbn[1] *= faceDirection;
                  #endif
                  vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
-                 roughnessFactor *= _nmSample.a;
+                 roughnessFactor *= (_nmSample.a * 3.9216);
                  vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
                  mapN.xy *= normalScale;
                  normal = normalize( tbn * mapN );
-               } else {
-                 roughnessFactor *= 0.255;
                }
              #else
                {
                  vec4 _nmSample = texture2D( normalMap, vNormalMapUv );
-                 roughnessFactor *= _nmSample.a;
+                 roughnessFactor *= (_nmSample.a * 3.9216);
                  vec3 mapN = _nmSample.xyz * 2.0 - 1.0;
                  mapN.xy *= normalScale;
                  normal = normalize( tbn * mapN );
@@ -660,7 +694,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
              #endif
            #endif
            if (uMetalPatina > 0.5) {
-             roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.11, 0.18, 0.86);
+             roughnessFactor = clamp(roughnessFactor + (_mPat - 0.5) * 0.09, 0.09, 0.86);
            }
            ${toksvigSnippet}`
         );
@@ -741,8 +775,10 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
       shader.fragmentShader = shader.fragmentShader.replace(
         '#include <alphamap_fragment>',
         `#include <alphamap_fragment>
+         float _spWireStrand = 0.0;
          {
            ${patternExpr}
+           _spWireStrand = wireMask;
            vec3 viewDirW = normalize(cameraPosition - vSilverWorldPos);
            vec3 worldNorm = normalize(vSilverWorldNorm);
            float ndotv = abs(dot(worldNorm, viewDirW));
@@ -751,8 +787,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            float grazing = gr0 * sqrt(max(gr0, 0.0));
            float coverage = clamp(wireMask + uBaseFill + grazing * uGrazingBoost * (0.45 + 0.55 * wireMask), 0.0, 1.0);
            diffuseColor.a *= coverage;
-           // Luminous airy .925 sterling-silver wire-mesh lace (concept_user_20261219.png + ref11/ref15 — delicate bright silver threads, zero dark charcoal bands!)
-           diffuseColor.rgb *= mix(0.68, 1.22, wireMask * 0.72 + grazing * 0.28);
+           // Luminous airy .925 sterling-silver wire-mesh lace (delicate gleaming spun-silver threads vs airy gaps!)
+           diffuseColor.rgb *= mix(0.70, 1.30, wireMask * 0.74 + grazing * 0.26);
          }`
       );
     }
@@ -1058,7 +1094,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 _frN = normalize(vSilverWorldNorm);
            vec3 _frR = reflect(rayDir, _frN);
            float _frSky = clamp(_frR.y * 0.5 + 0.5, 0.0, 1.0);
-           vec3 _frEnv = mix(vec3(0.28, 0.34, 0.43), vec3(0.80, 0.87, 0.96), _frSky);
+           vec3 _frEnv = mix(vec3(0.36, 0.365, 0.38), vec3(0.85, 0.87, 0.90), _frSky);
            float _frSunDot = max(0.0, dot(_frR, uSunDir));
            float _frSun2 = _frSunDot * _frSunDot;
            float _frSun = _frSun2 * _frSun2 * _frSun2 * _frSun2;
@@ -1069,7 +1105,7 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 _frN = normalize(vSilverWorldNorm);
            vec3 _frR = reflect(rayDir, _frN);
            float _frSky = clamp(_frR.y * 0.5 + 0.5, 0.0, 1.0);
-           vec3 _frEnv = mix(vec3(0.28, 0.34, 0.43), vec3(0.80, 0.87, 0.96), _frSky);
+           vec3 _frEnv = mix(vec3(0.36, 0.365, 0.38), vec3(0.85, 0.87, 0.90), _frSky);
            float _frSunDot = max(0.0, dot(_frR, uSunDir));
            float _frSun2 = _frSunDot * _frSunDot;
            float _frSun = _frSun2 * _frSun2 * _frSun2 * _frSun2;
@@ -1078,13 +1114,32 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
          }`
              : ''
          }
+         ${
+           wireMode
+             ? `// c117 Physical sun-grazing cylindrical spun-silver wire-strand specular catch (strictly sunlit wire strands, zero shadowed eaves!)
+         if (uWireSpecBoost > 0.001 && dist < 240.0) {
+           vec3 _wN = normalize(vSilverWorldNorm);
+           vec3 _wH = normalize(uSunDir - rayDir);
+           float _wNH = abs(dot(_wN, _wH));
+           float _wNH2 = _wNH * _wNH;
+           float _wNH4 = _wNH2 * _wNH2;
+           float _wNH8 = _wNH4 * _wNH4;
+           float _wNH16 = _wNH8 * _wNH8;
+           float _wSpec = _wNH16 * _wNH8;
+           float _wLit = smoothstep(0.26, 0.72, dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+           float _wFade = 1.0 - smoothstep(105.0, 235.0, dist);
+           gl_FragColor.rgb += vec3(1.04, 1.02, 0.99) * (_wSpec * _spWireStrand * _wLit * _wFade * uWireSpecBoost);
+         }`
+             : ''
+         }
          // Motion-stable smooth specular highlight knee (exact Pade tanh approximation -> saves 2 exp() per pixel!)
          if (uSoftCapEnabled > 0.5) {
+           float _capKnee = ${wireMode || surfaceMode === 'metal' ? 'uSpecCapKnee' : '1.75'};
            float maxChan = max(gl_FragColor.r, max(gl_FragColor.g, gl_FragColor.b));
-           if (maxChan > 1.75) {
-             float uT = min((maxChan - 1.75) * 0.869565, 3.0);
+           if (maxChan > _capKnee) {
+             float uT = min((maxChan - _capKnee) * 0.869565, 3.0);
              float uT2 = uT * uT;
-             float softCap = 1.75 + 0.55 * (uT * (27.0 + uT2) / (27.0 + 9.0 * uT2));
+             float softCap = _capKnee + ${wireMode || surfaceMode === 'metal' ? '0.62' : '0.55'} * (uT * (27.0 + uT2) / (27.0 + 9.0 * uT2));
              gl_FragColor.rgb *= (softCap / maxChan);
            }
          }
@@ -1097,8 +1152,8 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            vec3 wNormRim = normalize(vSilverWorldNorm);
            float rf0 = 1.0 - clamp(abs(dot(wNormRim, -rayDir)), 0.0, 1.0);
            float rimF = rf0 * rf0 * sqrt(max(rf0, 0.0));
-           float rimBoost = rimF * (0.042 + 0.25 * _rimSun25) * (1.0 - smoothstep(160.0, 460.0, dist));
-           vec3 rimTone = mix(vec3(0.92, 0.97, 1.05), ${glslVec3(ibl.sunLobeTint)}, _rimSun25);
+           float rimBoost = rimF * (${wireMode ? '0.058 + 0.32 * _rimSun25' : '0.042 + 0.25 * _rimSun25'}) * (1.0 - smoothstep(160.0, 460.0, dist));
+           vec3 rimTone = mix(vec3(0.98, 0.99, 1.01), ${glslVec3(ibl.sunLobeTint)}, _rimSun25);
            gl_FragColor.rgb += rimTone * rimBoost;
          }`
              : ''
@@ -1149,18 +1204,25 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            float groundFog = clamp(max(valleyFog * 0.66, interBuildingFog * 0.74), 0.0, 0.76);
 
            float peakRise = smoothstep(22.0, 92.0, vSilverWorldPos.y);
-           float farFog = 0.0;
-           if (dist > 66.0) {
-             float farDist = dist - 66.0;
-             float altClear = 1.0 - clamp((vSilverWorldPos.y - 24.0) / 170.0, 0.0, 0.42) - highVantage * peakRise * 0.28;
-             float farX = farDist * uFogDistDensity * max(altClear, 0.36);
-             farFog = 1.0 - exp(-farX * (0.94 + 0.08 * min(farX, 3.0)));
+           // c112 Pure-Distance Aerial Perspective (height-independent atmospheric scattering across ALL elevations):
+           // Starts cleanly beyond crisp 0..32m foreground with a smooth onset ramp and sub-linear far rolloff,
+           // so mid-range towers (120..220m) share credible atmospheric depth with ground architecture while
+           // distant mountain palaces (500..1300m) retain readable Shanshui silhouettes without milky whiteout.
+           float distFog = 0.0;
+           if (dist > uFogDistStart) {
+             float pureDist = dist - uFogDistStart;
+             float distOnset = smoothstep(uFogDistStart, uFogDistStart + 42.0, dist);
+             float effPureDist = pureDist / (1.0 + pureDist * uFogDistRolloff);
+             float distX = effPureDist * uFogDistDensity * (0.35 + 0.65 * distOnset);
+             distFog = 1.0 - exp(-distX);
            }
 
            float valleySubmerge = smoothstep(30.0, 4.0, vSilverWorldPos.y) * highVantage;
            float skyPeakVis = smoothstep(28.0, 96.0, vSilverWorldPos.y);
-           float maxFogCap = mix(0.80, 0.64, max(highVantage * peakRise, skyPeakVis * 0.85));
-           float totalFog = clamp(1.0 - (1.0 - groundFog * (0.70 + valleySubmerge * 0.14)) * (1.0 - farFog), 0.0, maxFogCap);
+           // Smooth asymptotic cap preserves distant Shanshui palace silhouettes (never abruptly vanishes!)
+           float maxFogCap = mix(0.85, 0.78, max(highVantage * peakRise, skyPeakVis * 0.85));
+           float effGroundFog = groundFog * clamp(uGroundFogWeight + valleySubmerge * 0.20, 0.0, 0.84);
+           float totalFog = clamp(1.0 - (1.0 - effGroundFog) * (1.0 - distFog), 0.0, maxFogCap);
 
            float fogRayY = (uFogCamYOverride > -1e8) ? (dy / max(dist, 0.001)) : rayDir.y;
            float elevBlend = clamp(fogRayY * 1.35 + 0.14, 0.0, 1.0);
@@ -1172,6 +1234,30 @@ export function injectEtherealFog(material, sharedUniforms, options = {}) {
            depthTint = mix(depthTint, ${glslVec3(fogCfg.sunScatter)}, sunAlign25 * 0.46 * smoothstep(46.0, 260.0, dist));
 
            gl_FragColor.rgb = mix(gl_FragColor.rgb, depthTint, totalFog);
+         }
+         ${
+           wireMode
+             ? `// c110 True-3D Spatial Depth Occlusion between Openwork Wire Roofs & Volumetric Clouds:
+         // Layer 4 wire roofs render AFTER bilateral cloud composite into sceneRT (with exact opaque depth test!).
+         // - When wireDist < cloudFrontDist (wire roof IN FRONT of cloud): behindCloud = 0 -> crisp silver wires
+         //   blend cleanly over the cloud while openwork lattice gaps reveal 100% of the cloud behind!
+         // - When wireDist > cloudFrontDist (cloud IN FRONT of wire roof): wire alpha attenuates by (1 - cloudAlpha)
+         //   while algebraically preserving foreground cloud radiance C = clCol.rgb!
+         if (uCloudOccActive > 0.5 && uIsMirrorPass < 0.5) {
+           vec2 _cUv = clamp(gl_FragCoord.xy * uInvViewport, vec2(0.001), vec2(0.999));
+           vec2 _cMeta = texture2D(tCloudDist, _cUv).rg;
+           if (_cMeta.g > 0.004) {
+             float _cloudFrontDist = (_cMeta.r / max(_cMeta.g, 1e-4)) * 2000.0;
+             float _behindCloud = smoothstep(_cloudFrontDist - 2.5, _cloudFrontDist + 5.5, dist);
+             if (_behindCloud > 0.001) {
+               vec3 _clPremul = texture2D(tCloudColor, _cUv).rgb;
+               float _cA = clamp(_cMeta.g, 0.0, 0.985) * _behindCloud;
+               gl_FragColor.rgb += _clPremul * _behindCloud;
+               gl_FragColor.a *= (1.0 - _cA);
+             }
+           }
+         }`
+             : ''
          }
        }`
     );
@@ -1195,119 +1281,122 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   whiteMap1x1.colorSpace = THREE.SRGBColorSpace;
   whiteMap1x1.needsUpdate = true;
 
-  // 1. Authentic forged bead-blasted .925 sterling silver (rich directional specular rim vs satin shadow core, ZERO fake zebra stripes!)
+  const lp = sharedUniforms.uLookPreset || resolveLookPreset();
+  const mc = lp.materials;
+
+  // 1. Forged bead-blasted .925 satin sterling silver (controlled satin-metallic diffuse + crisp specular rim -> clear warm-lit vs cool-shadow volume!)
   const brushedSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xd0d1d0),
-      metalness: 0.82,
-      roughness: 0.30,
+      color: new THREE.Color(mc.brushed.color),
+      metalness: mc.brushed.metalness,
+      roughness: mc.brushed.roughness,
       normalMap: tex.brushed.normalMap,
-      normalScale: new THREE.Vector2(0.24, 0.24),
+      normalScale: new THREE.Vector2(0.28, 0.28),
       envMapIntensity: 1.12
     }),
     sharedUniforms,
-    { surfaceMode: 'metal' }
+    { surfaceMode: 'metal', envScale: mc.brushed.envScale }
   );
 
-  // 2. Refined burnished .925 sterling-silver trim (Dougong rims, lotus capitals, orb finials, Paifang medallions!)
+  // 2. Refined burnished .925 sterling-silver trim (Dougong rims, lotus capitals, orb finials, ridge crests — stays crisply metallic!)
   const brightSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xe0e1e0),
-      metalness: 0.88,
-      roughness: 0.19,
+      color: new THREE.Color(mc.bright.color),
+      metalness: mc.bright.metalness,
+      roughness: mc.bright.roughness,
       normalMap: tex.brushed.normalMap,
-      normalScale: new THREE.Vector2(0.18, 0.18),
+      normalScale: new THREE.Vector2(0.20, 0.20),
       envMapIntensity: 1.16
     }),
     sharedUniforms,
-    { surfaceMode: 'metal' }
+    { surfaceMode: 'metal', envScale: mc.bright.envScale }
   );
 
-  // 3. Sculptural mirror-polished silver alloy (shares metal program via uMetalPatina=0 -> -2 heavy PBR shader compiles!)
+  // 3. Sculptural mirror-polished silver alloy (pure chrome specular preserved at 0.94 metalness!)
   const mirrorChrome = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xe0e1df),
-      metalness: 0.94,
-      roughness: 0.11,
+      color: new THREE.Color(mc.chrome.color),
+      metalness: mc.chrome.metalness,
+      roughness: mc.chrome.roughness,
       normalMap: tex.brushed.normalMap,
       normalScale: new THREE.Vector2(0.08, 0.08),
       envMapIntensity: 1.24
     }),
     sharedUniforms,
-    { surfaceMode: 'metal', metalPatina: 0.0 }
+    { surfaceMode: 'metal', metalPatina: 0.0, envScale: mc.chrome.envScale }
   );
 
-  // 3a. Smooth polished silvered-glass fallback for peripheral mirrors beyond the 16+1 live planar RT slots
+  // 3a. Smooth polished silvered-sky glass fallback for peripheral & sibling mirrors (roughness 0.16 avoids dark horizon occlusion band!)
   const mirrorGlassFallback = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xe6e8ea),
-      metalness: 0.96,
-      roughness: 0.04,
-      envMapIntensity: 1.20
+      color: new THREE.Color(0xe4eef9),
+      metalness: 0.86,
+      roughness: 0.16,
+      envMapIntensity: 1.22
     }),
-    sharedUniforms
+    sharedUniforms,
+    { envScale: 0.92 }
   );
 
-  // 3c. c77 Zero-Texture / Zero-TBN LOD1 Silver (>36m & distant reflected districts):
-  // Shares exact compiled WebGL2 program with mirrorGlassFallback (0 extra cold-boot shader compiles!),
-  // eliminating 2x 1024px 8x-aniso texture fetches + dFdx/dFdy TBN + 2x uWeatherLUT on all LOD1 & mirror LOD1 pixels!
+  // 3c. c77 Zero-Texture / Zero-TBN LOD1 Silver (>36m & distant reflected districts — matched to brushedSilver direct-light response!)
   const lod1Silver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xd6d7d7),
-      metalness: 0.85,
-      roughness: 0.27,
+      color: new THREE.Color(mc.lod1.color),
+      metalness: mc.lod1.metalness,
+      roughness: mc.lod1.roughness,
       envMapIntensity: 1.14
     }),
-    sharedUniforms
+    sharedUniforms,
+    { envScale: mc.lod1.envScale }
   );
 
   // 3b. Luminous brushed pearl-silver sculpture alloy (shares metal program via uMetalPatina=0!)
   const satinLotusSilver = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xe2e2e0),
-      metalness: 0.56,
-      roughness: 0.34,
+      color: new THREE.Color(0xe6e5e3),
+      metalness: 0.52,
+      roughness: 0.35,
       normalMap: tex.brushed.normalMap,
-      normalScale: new THREE.Vector2(0.18, 0.18),
+      normalScale: new THREE.Vector2(0.22, 0.22),
       envMapIntensity: 1.00
     }),
     sharedUniforms,
-    { surfaceMode: 'metal', metalPatina: 0.0 }
+    { surfaceMode: 'metal', metalPatina: 0.0, envScale: mc.brushed.envScale }
   );
 
-  // 4. Sculptural neutral oxidized antique sterling-pewter accents (warm neutral pewter, ZERO steel blue!)
+  // 4. Sculptural oxidized antique sterling-pewter accents (grounds architectural collars, reveals & balustrade seams!)
   const darkPewter = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0x85878b),
-      metalness: 0.74,
-      roughness: 0.38,
+      color: new THREE.Color(mc.pewter.color),
+      metalness: mc.pewter.metalness,
+      roughness: mc.pewter.roughness,
       normalMap: tex.brushed.normalMap,
-      normalScale: new THREE.Vector2(0.28, 0.28),
+      normalScale: new THREE.Vector2(0.30, 0.30),
       envMapIntensity: 0.96
     }),
     sharedUniforms,
-    { surfaceMode: 'metal' }
+    { surfaceMode: 'metal', envScale: mc.pewter.envScale }
   );
 
-  // 5. Neutral Warm Honed Silver-Marble Courtyard Paving (ref3/ref8 & concept_user_20261219.png!)
+  // 5. Honed Silver-Marble Courtyard Paving (crisp neutral-silver marble -> shadows stay silver-gray, not denim-blue!)
   const terraceStone = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0x9fa2a6),
+      color: new THREE.Color(0xa6a8ac),
       map: tex.stone.map,
       normalMap: tex.stone.normalMap,
-      normalScale: new THREE.Vector2(0.42, 0.42),
+      normalScale: new THREE.Vector2(0.50, 0.50),
       metalness: 0.18,
-      roughness: 0.26,
-      envMapIntensity: 0.90
+      roughness: 0.25,
+      envMapIntensity: 0.94
     }),
     sharedUniforms,
-    { surfaceMode: 'stone' }
+    { surfaceMode: 'stone', envScale: mc.stone.terraceEnv }
   );
 
-  // 5b. Neutral Honed Silver-Slate Wet Mirror-Stone Paving for the South Grand Reflection Avenue (ZERO steel-blue cast!)
+  // 5b. Honed Silver-Slate Wet Mirror-Stone Paving for the South Grand Reflection Avenue
   const avenueWetSlate = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0x6e7074),
+      color: new THREE.Color(0x727478),
       map: tex.stone.map,
       normalMap: tex.stone.normalMap,
       normalScale: new THREE.Vector2(0.30, 0.30),
@@ -1316,54 +1405,53 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       envMapIntensity: 0.30
     }),
     sharedUniforms,
-    { surfaceMode: 'stone' }
+    { surfaceMode: 'stone', envScale: 0.42 }
   );
   const plinthSlate = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xa8a8aa),
+      color: new THREE.Color(0xa4a6aa),
       map: whiteMap1x1,
       normalMap: tex.stone.normalMap,
-      normalScale: new THREE.Vector2(0.44, 0.44),
+      normalScale: new THREE.Vector2(0.48, 0.48),
       metalness: 0.10,
       roughness: 0.58,
       envMapIntensity: 0.72
     }),
     sharedUniforms,
-    { surfaceMode: 'stone' }
+    { surfaceMode: 'stone', envScale: mc.stone.plinthEnv }
   );
 
-  // 6a. Weathered outer-mountain silver-granite terrace foundation (c70: lightweight MeshLambertMaterial eliminates GGX+PMREM+2x1024 maps at 100-1800m!)
+  // 6a. Weathered outer-mountain silver-granite terrace foundation
   const outerPlinthSlate = injectEtherealFog(
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(0x888a8e)
+      color: new THREE.Color(0x909194)
     }),
     sharedUniforms,
-    { surfaceMode: 'farPlinth' }
+    { surfaceMode: 'farPlinth', envScale: mc.stone.farEnv }
   );
 
-  // 6b. Neutral Misty Silver-Quartz Mountain Cliff Terrain
+  // 6b. Neutral Misty Silver-Quartz Mountain Cliff Terrain (DoubleSide prevents underside terrain cutout during low cliff-edge flight)
   const mountainRockMat = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xbcbfc2),
+      color: new THREE.Color(0xbcbfc4),
       map: tex.rock.map,
       normalMap: tex.rock.normalMap,
       normalScale: new THREE.Vector2(1.02, 1.02),
       metalness: 0.06,
       roughness: 0.88,
+      side: THREE.DoubleSide,
       envMapIntensity: 0.64
     }),
     sharedUniforms,
-    { surfaceMode: 'rock' }
+    { surfaceMode: 'rock', envScale: mc.stone.rockEnv }
   );
 
-  // 7. Airy Fine-Spun Luminous .925 Sterling-Silver Wire-Mesh Roof Tiles (concept_user_20261219.png bright silver lace, zero charcoal heaviness!)
-  // c81 forceSinglePass: true eliminates Three.js's 2-pass Back(#define FLIP_SIDED)+Front render on transparent DoubleSide sheets:
-  // halves ALL WireMesh_Trans draws & vertex/triangle work across MAIN + ALL MIRROR passes & eliminates 2 heavy 2,116-line PBR compiles!
+  // 7. Airy Fine-Spun Luminous .925 Sterling-Silver Wire-Mesh Roof Tiles (responds clearly to sunlit vs shaded roof pitches!)
   const wireRoofTile = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xb0b5bd),
-      metalness: 0.78,
-      roughness: 0.31,
+      color: new THREE.Color(mc.wire.color),
+      metalness: mc.wire.metalness,
+      roughness: mc.wire.roughness,
       side: THREE.DoubleSide,
       forceSinglePass: wireSinglePass,
       transparent: true,
@@ -1372,15 +1460,15 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       envMapIntensity: 1.04
     }),
     sharedUniforms,
-    { wireMode: 'tile', wireScaleU: 16.0, wireScaleV: 22.0, wireWidth: 0.135, grazingBoost: 0.42, baseFill: 0.018 }
+    { wireMode: 'tile', wireScaleU: 16.0, wireScaleV: 22.0, wireWidth: 0.135, grazingBoost: 0.42, baseFill: 0.018, envScale: mc.wire.envScale }
   );
 
   // 8. Airy Multi-Layer Diagonal Eave Soffit Silver Mesh
   const wireEaveSoffit = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xa6abb4),
-      metalness: 0.78,
-      roughness: 0.32,
+      color: new THREE.Color(0xb4b7bc),
+      metalness: mc.wire.metalness,
+      roughness: mc.wire.roughness + 0.01,
       side: THREE.DoubleSide,
       forceSinglePass: wireSinglePass,
       transparent: true,
@@ -1389,15 +1477,15 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       envMapIntensity: 1.04
     }),
     sharedUniforms,
-    { wireMode: 'diamond', wireScaleU: 22.0, wireScaleV: 22.0, wireWidth: 0.122, grazingBoost: 0.38, baseFill: 0.020 }
+    { wireMode: 'diamond', wireScaleU: 22.0, wireScaleV: 22.0, wireWidth: 0.122, grazingBoost: 0.38, baseFill: 0.020, envScale: mc.wire.envScale }
   );
 
   // 9. Airy Upper-Story Silver Wire-Mesh Columns, Ridge Walls & Dougong Web Infill
   const wireStructure = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xb2b6be),
-      metalness: 0.78,
-      roughness: 0.31,
+      color: new THREE.Color(mc.wire.color),
+      metalness: mc.wire.metalness,
+      roughness: mc.wire.roughness,
       side: THREE.DoubleSide,
       forceSinglePass: wireSinglePass,
       transparent: true,
@@ -1406,38 +1494,38 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       envMapIntensity: 1.02
     }),
     sharedUniforms,
-    { wireMode: 'square', wireScaleU: 14.0, wireScaleV: 20.0, wireWidth: 0.128, grazingBoost: 0.40, baseFill: 0.022 }
+    { wireMode: 'square', wireScaleU: 14.0, wireScaleV: 20.0, wireWidth: 0.128, grazingBoost: 0.40, baseFill: 0.022, envScale: mc.wire.envScale }
   );
 
-  // 10. Opaque crisp analytical far-LOD metallic filigree roof (c70: MeshLambertMaterial + analytical sky-bounce replaces GGX+PMREM on 1.5M+ distant tris!)
+  // 10. Opaque crisp analytical far-LOD metallic filigree roof
   const farRoofSilver = injectEtherealFog(
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(0xc4c7cc),
+      color: new THREE.Color(0xcac9c7),
       side: THREE.DoubleSide
     }),
     sharedUniforms,
-    { surfaceMode: 'farRoof' }
+    { surfaceMode: 'farRoof', envScale: mc.stone.farEnv }
   );
 
   const farRoofDark = injectEtherealFog(
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(0xafb3ba),
+      color: new THREE.Color(0xb7b7b7),
       side: THREE.DoubleSide
     }),
     sharedUniforms,
-    { surfaceMode: 'farRoof' }
+    { surfaceMode: 'farRoof', envScale: mc.stone.farEnv }
   );
 
   const farRoofMist = injectEtherealFog(
     new THREE.MeshLambertMaterial({
-      color: new THREE.Color(0xcdd0d4),
+      color: new THREE.Color(0xd3d2d1),
       side: THREE.DoubleSide
     }),
     sharedUniforms,
-    { surfaceMode: 'farRoof' }
+    { surfaceMode: 'farRoof', envScale: mc.stone.farEnv }
   );
 
-  // 10b. Unified 1-draw vertex-colored distant/horizon mountain palace compound material (roofs + silver columns + plinths -> 3x fewer distant draws!)
+  // 10b. Unified 1-draw vertex-colored distant/horizon mountain palace compound material
   const farDistantCompound = injectEtherealFog(
     new THREE.MeshLambertMaterial({
       color: new THREE.Color(0xffffff),
@@ -1445,11 +1533,11 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
       side: THREE.DoubleSide
     }),
     sharedUniforms,
-    { surfaceMode: 'farCompound' }
+    { surfaceMode: 'farCompound', envScale: mc.stone.farEnv }
   );
 
-  // 11. 3D-Beveled Hand-Chased .925 Neutral Sterling-Silver Filigree Plates (c71: alpha packed directly into map.a -> -12 textures & -28 MB VRAM!)
-  const makeFiligreeMat = (texOrPair, tint = 0xd6d6d4, envScale = 1.06, rough = 0.28) => {
+  // 11. 3D-Beveled Hand-Chased .925 Sterling-Silver Filigree Plates (crisp direct-light bevel relief + silver sheen!)
+  const makeFiligreeMat = (texOrPair, tint = 0xd8dce2, envScale = 1.06, rough = 0.28) => {
     const isPair = texOrPair && typeof texOrPair === 'object' && ('alphaMap' in texOrPair || 'packedAlpha' in texOrPair);
     const alphaMap = isPair ? (texOrPair.packedAlpha ? null : texOrPair.alphaMap) : texOrPair;
     const normalMap = isPair ? texOrPair.normalMap : tex.brushed.normalMap;
@@ -1463,16 +1551,16 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     const matOpts = {
       color: new THREE.Color(tint),
       map: patinaMap,
-      metalness: 0.76,
-      roughness: rough + 0.06,
+      metalness: mc.filigree.metalness,
+      roughness: rough + mc.filigree.roughnessAdd,
       normalMap,
-      normalScale: isPair ? new THREE.Vector2(1.18, 1.18) : new THREE.Vector2(0.24, 0.24),
+      normalScale: isPair ? new THREE.Vector2(mc.filigree.normalScale, mc.filigree.normalScale) : new THREE.Vector2(0.28, 0.28),
       alphaTest: 0.26,
       side: THREE.DoubleSide,
       envMapIntensity: envScale
     };
     if (alphaMap) matOpts.alphaMap = alphaMap;
-    return injectEtherealFog(new THREE.MeshStandardMaterial(matOpts), sharedUniforms, { surfaceMode: 'metal' });
+    return injectEtherealFog(new THREE.MeshStandardMaterial(matOpts), sharedUniforms, { surfaceMode: 'metal', envScale: mc.filigree.envScale });
   };
 
   const wadangMat = makeFiligreeMat(tex.wadang, 0xd8d8d6, 1.04, 0.28);
@@ -1501,19 +1589,20 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
     sharedUniforms
   );
 
-  // Carved neutral silver-marble Imperial Danbi stair ramp medallion (丹陛御路浮雕 — warm ash-silver marble relief!)
+  // Carved neutral silver-marble Imperial Danbi stair ramp medallion (DoubleSide prevents single-plane ramp from vanishing from underside!)
   const imperialRampMat = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xc2c2c0),
+      color: new THREE.Color(0xc7c6c5),
       map: tex.imperialRamp.map,
       normalMap: tex.imperialRamp.normalMap,
       normalScale: new THREE.Vector2(1.95, 1.95),
       metalness: 0.06,
       roughness: 0.84,
+      side: THREE.DoubleSide,
       envMapIntensity: 0.36
     }),
     sharedUniforms,
-    { surfaceMode: 'stone' }
+    { surfaceMode: 'stone', envScale: mc.stone.rampEnv }
   );
 
   // Serene neutral silver-slate shallow reflecting pool basin lining
@@ -1565,7 +1654,7 @@ export function createSilverMaterialKit(sharedUniforms, { anisotropy = 8, textur
   // 14. Reflective architectural glass-mirror frame trim (shares metal program via uMetalPatina=0 & zero normalScale -> -1 heavy PBR compile!)
   const mirrorFrame = injectEtherealFog(
     new THREE.MeshStandardMaterial({
-      color: new THREE.Color(0xb8c2ce),
+      color: new THREE.Color(0xc2c3c5),
       metalness: 0.78,
       roughness: 0.34,
       normalMap: tex.brushed.normalMap,

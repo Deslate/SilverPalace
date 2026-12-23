@@ -103,12 +103,28 @@ export function emitTerracePlinth(col, cx, baseY, cz, width, depth, height = 2.0
     return;
   }
 
+  // c111 Zero-Coplanar Elevated Sky-Walkway / Thin Deck & Low Plinth Geometry:
+  // Previously, when bodyH <= 3.6 (including 0.55m elevated 2nd-story sky-walkways!), plinthSlate and
+  // outerPlinthSlate both had their bottom face at exact y = baseY (0.000mm coplanar!), causing jagged
+  // dark z-fighting strips across the entire bridge underside. Separate all vertical layers strictly!
+  if (height <= 1.2) {
+    const slabH = Math.min(0.22, height * 0.42);
+    const soffitH = Math.max(0.12, height - slabH);
+    col.addBox(detailed ? 'terraceStone' : 'outerPlinthSlate', width, slabH, depth, cx, top - slabH * 0.5, cz, 0, 0, 0, 0.28);
+    // Projecting bright-silver edge fascia cleanly tucked between top and underside (zero coplanar top/bottom!)
+    col.addBox(detailed ? 'brightSilver' : 'brushedSilver', width + 0.68, Math.min(0.16, height * 0.30), depth + 0.68, cx, top - slabH - 0.04, cz, 0, 0, 0, 0.35);
+    col.addBox(detailed ? 'plinthSlate' : 'outerPlinthSlate', width + 0.28, soffitH, depth + 0.28, cx, baseY + soffitH * 0.5, cz, 0, 0, 0, 0.22);
+    return;
+  }
+
   col.addBox(detailed ? 'terraceStone' : 'outerPlinthSlate', width, 0.24, depth, cx, top - 0.12, cz, 0, 0, 0, 0.28);
   col.addBox(detailed ? 'brightSilver' : 'brushedSilver', width + 0.85, 0.18, depth + 0.85, cx, top - 0.3, cz, 0, 0, 0, 0.35);
 
   if (bodyH <= 3.6) {
-    col.addBox(detailed ? 'plinthSlate' : 'outerPlinthSlate', width + 0.35, bodyH, depth + 0.35, cx, baseY + bodyH * 0.5, cz, 0, 0, 0, 0.22);
-    col.addBox('outerPlinthSlate', width + 0.95, 0.32, depth + 0.95, cx, baseY + 0.16, cz, 0, 0, 0, 0.25);
+    const stepH = Math.min(0.32, bodyH * 0.45);
+    const upperH = Math.max(0.08, bodyH - stepH);
+    col.addBox(detailed ? 'plinthSlate' : 'outerPlinthSlate', width + 0.35, upperH, depth + 0.35, cx, baseY + stepH + upperH * 0.5, cz, 0, 0, 0, 0.22);
+    col.addBox(detailed ? 'plinthSlate' : 'outerPlinthSlate', width + 0.95, stepH, depth + 0.95, cx, baseY + stepH * 0.5, cz, 0, 0, 0, 0.25);
     return;
   }
 
@@ -122,14 +138,13 @@ export function emitTerracePlinth(col, cx, baseY, cz, width, depth, height = 2.0
     const tw = width + 0.35 + widen;
     const td = depth + 0.35 + widen;
 
-    // Sculpted silver-slate imperial retaining walls (terraceStone -> plinthSlate -> outerPlinthSlate)
-    // so bright-silver cornices, pilasters & Xumizuo cartouches pop cleanly with zero chalk-white flat slabs!
+    // c113: Restore genuine carved silver-slate ashlar stonework (plinthSlate PBR) on ALL tiers of
+    // near/mid-range hero bastions (detailed=true), while keeping distant mountain compounds (detailed=false)
+    // on lightweight farPlinth / mountainRockMat with zero extra geometry or draw calls!
     const wallMatKey = detailed
       ? t === 0
         ? 'terraceStone'
-        : t === 1
-          ? 'plinthSlate'
-          : 'outerPlinthSlate'
+        : 'plinthSlate'
       : t === 0
         ? 'plinthSlate'
         : 'mountainRockMat';
@@ -372,10 +387,10 @@ export function buildGrandImperialHall({ bays = 5, plinthH = 3.4, detailed = tru
     emitChuihuaPendant(col, 2.4, lowerColH - 0.25, hz + 0.35, 1.75, 1.05);
   }
 
-  // Lower skirt eave roof (重檐下檐) wrapping around upper hall core
+  // Lower skirt eave roof (重檐下檐) wrapping cleanly below upper gallery deck (upperY = lowerColH + 2.85 -> zero roof-through-glass intersection!)
   emitXieshanRoof(col, 0, lowerColH + 0.85, 0, width + 1.2, depth + 1.2, {
     eaveOverhang: 2.35,
-    ridgeHeight: 3.1,
+    ridgeHeight: 1.98,
     cornerLift: 0.92,
     tileSpacing: 0.52,
     detailed,
@@ -764,9 +779,10 @@ export function buildCeremonialPaifangGate({ detailed = true, lotusCrown = false
   col.addPlane('portalArchMat', 10.2, 2.55, 0, 6.95, 0, 0, 0, 0);
 
   // Iconic concept_user_20261219.png Central Open-Air Silver Lotus-Diamond Medallion suspended below main lintel against sky!
+  // Kept in both LOD0 and LOD1 (just 2 planes = 4 tris!) so receding gates along the avenue never drop their focal medallion!
+  col.addPlane('paifangMedallionMat', 3.25, 3.25, 0, 7.18, 0.24, 0, 0, 0);
+  col.addPlane('paifangMedallionMat', 3.25, 3.25, 0, 7.18, -0.24, 0, Math.PI, 0);
   if (detailed) {
-    col.addPlane('paifangMedallionMat', 3.25, 3.25, 0, 7.18, 0.24, 0, 0, 0);
-    col.addPlane('paifangMedallionMat', 3.25, 3.25, 0, 7.18, -0.24, 0, Math.PI, 0);
     emitChuihuaPendant(col, -3.35, 8.05, 0.26, 1.85, 1.0);
     emitChuihuaPendant(col, 3.35, 8.05, 0.26, 1.85, 1.0);
     // Crisp silhouetted hanging wind-chime bells dangling cleanly below the central arch spandrel (concept_user_20261219.png & ref14.jpg signature!)

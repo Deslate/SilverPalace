@@ -72,9 +72,14 @@ export class TemporalAAPass extends Pass {
           ]
         },
         uHorizRectY: { value: new Float32Array(4) },
+        uVertMirrorCount: { value: 0 },
+        uVertPlane: { value: [new THREE.Vector4(0, 0, 1, 0), new THREE.Vector4(0, 0, 1, 0)] },
+        uVertMin: { value: [new THREE.Vector3(), new THREE.Vector3()] },
+        uVertMax: { value: [new THREE.Vector3(), new THREE.Vector3()] },
         uReset: { value: 1.0 },
         uBlendMin: { value: 0.12 },
-        uBlendMax: { value: 0.28 }
+        uBlendMax: { value: 0.28 },
+        uSpecPreserve: { value: 0.90 }
       },
       vertexShader: /* glsl */ `
         varying vec2 vUv;
@@ -102,9 +107,14 @@ export class TemporalAAPass extends Pass {
         uniform int uHorizRectCount;
         uniform vec4 uHorizRectXZ[4];
         uniform float uHorizRectY[4];
+        uniform int uVertMirrorCount;
+        uniform vec4 uVertPlane[2];
+        uniform vec3 uVertMin[2];
+        uniform vec3 uVertMax[2];
         uniform float uReset;
         uniform float uBlendMin;
         uniform float uBlendMax;
+        uniform float uSpecPreserve;
         varying vec2 vUv;
 
         float linearizeDepth(float d) {
@@ -201,34 +211,30 @@ export class TemporalAAPass extends Pass {
               }
             } else {
               if (uAoIntensity > 0.001) {
-                aoMul = mix(vec3(1.0), texture2D(tAo, vUv).rgb, uAoIntensity);
+                // c110 Physical multi-bounce GTAO: clamped power curve + crisp neutral silver crevice bounce floor (0% dead black, 0 blue dye!).
+                float rawAo = clamp(texture2D(tAo, vUv).r, 0.0, 1.0);
+                float shapedAo = pow(rawAo, clamp(uAoIntensity, 0.1, 1.15));
+                aoMul = mix(vec3(0.16, 0.168, 0.182), vec3(1.0), shapedAo);
                 currRgb *= aoMul;
               }
               if (uCloudWeight > 0.01) {
                 vec4 clC = texture2D(tCloud, vUv);
                 if (clC.a >= 0.0005) {
                   vec4 cl = clC;
-                  // c92 Depth-Edge-Gated Bilateral Cloud Upsample: skips 4x full-Retina tDepth + 4x tCloud + 4x exp()
-                  // on ~92-96% of smooth interior cloud pixels while keeping crisp bilateral edge protection on all silhouettes!
+                  vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;
+                  vec2 o1 = vec2(-0.85,  0.85) * uCloudTexel;
+                  vec2 o2 = vec2( 0.85, -0.85) * uCloudTexel;
+                  vec2 o3 = vec2(-0.85, -0.85) * uCloudTexel;
                   if ((maxDepth - minDepth) > 0.00004) {
                     float zC = linearizeDepth(centerDepth);
                     float depthTol = max(zC * 0.055, 1.8);
-                    vec4 clSum = clC;
-                    float wSum = 1.0;
-                    vec2 o0 = vec2( 0.85,  0.85) * uCloudTexel;
-                    vec2 o1 = vec2(-0.85,  0.85) * uCloudTexel;
-                    vec2 o2 = vec2( 0.85, -0.85) * uCloudTexel;
-                    vec2 o3 = vec2(-0.85, -0.85) * uCloudTexel;
                     float w0 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o0).x) - zC) / depthTol);
                     float w1 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o1).x) - zC) / depthTol);
                     float w2 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o2).x) - zC) / depthTol);
                     float w3 = 0.72 * exp(-abs(linearizeDepth(texture2D(tDepth, vUv + o3).x) - zC) / depthTol);
-                    clSum += texture2D(tCloud, vUv + o0) * w0;
-                    clSum += texture2D(tCloud, vUv + o1) * w1;
-                    clSum += texture2D(tCloud, vUv + o2) * w2;
-                    clSum += texture2D(tCloud, vUv + o3) * w3;
-                    wSum += w0 + w1 + w2 + w3;
-                    cl = clSum / wSum;
+                    cl = (clC + texture2D(tCloud, vUv + o0) * w0 + texture2D(tCloud, vUv + o1) * w1 + texture2D(tCloud, vUv + o2) * w2 + texture2D(tCloud, vUv + o3) * w3) / (1.0 + w0 + w1 + w2 + w3);
+                  } else {
+                    cl = (clC + (texture2D(tCloud, vUv + o0) + texture2D(tCloud, vUv + o1) + texture2D(tCloud, vUv + o2) + texture2D(tCloud, vUv + o3)) * 0.72) / 3.88;
                   }
                   clInvA = clamp(1.0 - cl.a, 0.0, 1.0);
                   clAdd = cl.rgb;
@@ -271,58 +277,100 @@ export class TemporalAAPass extends Pass {
           vec3 boxMax = mu + gamma * sigma;
 
           // Zero-fetch isolated 1px specular firefly & fine-wire edge-shimmer stabilizer in Karis perceptual luma space
+          // c117: Temporal-corroborated silver-wire specular preservation — persistent real silver highlights confirmed by
+          // reprojected history keep their crisp metallic HDR peaks into Bloom, while uncorroborated 1-frame aliasing
+          // fireflies and dark jagged edges stay 100% clamped identically to c113!
           float nbMaxL = max(max(sN.x, sS.x), max(sE.x, sW.x));
           float nbMinL = min(min(sN.x, sS.x), min(sE.x, sW.x));
           float spikeHi = smoothstep(0.055, 0.18, currYcc.x - nbMaxL);
           float spikeLo = smoothstep(0.055, 0.18, nbMinL - currYcc.x);
-          float spikeW = max(spikeHi, spikeLo) * 0.82;
           float localRange = nbMaxL - nbMinL;
           float edgeDamp = smoothstep(0.24, 0.56, localRange) * smoothstep(0.03, 0.13, abs(currYcc.x - (nbMaxL + nbMinL) * 0.5));
-          if (spikeW > 0.001 || edgeDamp > 0.001) {
-            if (spikeW > 0.001) {
+
+          // c71/c92 1-Tap Hardware Bilinear History Fetch (skip history fetch + YCoCg blend completely on reset/disoccluded edges -> 0.000 MAE!)
+          if (validHist < 0.5) {
+            float spikeW0 = max(spikeHi, spikeLo) * 0.82;
+            if (spikeW0 > 0.001) {
               vec3 nbMinC = min(min(nN, nS), min(nE, nW));
               vec3 nbMaxC = max(max(nN, nS), max(nE, nW));
-              currRgb = mix(currRgb, clamp(currRgb, nbMinC, nbMaxC), spikeW);
+              currRgb = mix(currRgb, clamp(currRgb, nbMinC, nbMaxC), spikeW0);
             }
             if (edgeDamp > 0.001) {
               vec3 nbAvgC = (nN + nS + nE + nW) * 0.25;
               currRgb = mix(currRgb, nbAvgC, edgeDamp * 0.28);
             }
-            currYcc = rgbToYCoCg(tonemapWeight(currRgb));
-          }
-
-          // c71/c92 1-Tap Hardware Bilinear History Fetch (skip history fetch + YCoCg blend completely on reset/disoccluded edges -> 0.000 MAE!)
-          if (validHist < 0.5) {
             gl_FragColor = vec4(currRgb, 1.0);
             return;
           }
           vec3 histRgb = max(texture2D(tHistory, safePrevUv).rgb, vec3(0.0));
           vec3 histYcc = rgbToYCoCg(tonemapWeight(histRgb));
+          float velPx = length((safePrevUv - vUv) * uResolution);
+
+          float specKeep = 0.0;
+          if (uSpecPreserve > 0.001) {
+            float histBright = smoothstep(0.025, 0.13, histYcc.x - nbMaxL * 0.90);
+            float motionCalm = 1.0 - smoothstep(0.8, 3.6, velPx);
+            specKeep = uSpecPreserve * histBright * mix(0.42, 1.0, motionCalm);
+          }
+          float spikeHiEff = spikeHi * (1.0 - specKeep * 0.86);
+          float spikeW = max(spikeHiEff, spikeLo) * 0.82;
+          float edgeDampEff = currYcc.x > nbMaxL * 0.92 ? edgeDamp * (1.0 - specKeep * 0.52) : edgeDamp;
+          if (spikeW > 0.001 || edgeDampEff > 0.001) {
+            if (spikeW > 0.001) {
+              vec3 nbMinC = min(min(nN, nS), min(nE, nW));
+              vec3 nbMaxC = max(max(nN, nS), max(nE, nW));
+              currRgb = mix(currRgb, clamp(currRgb, nbMinC, nbMaxC), spikeW);
+            }
+            if (edgeDampEff > 0.001) {
+              vec3 nbAvgC = (nN + nS + nE + nW) * 0.25;
+              currRgb = mix(currRgb, nbAvgC, edgeDampEff * 0.28);
+            }
+            currYcc = rgbToYCoCg(tonemapWeight(currRgb));
+          }
+
+          // Preserve corroborated bright silver specular ceiling in variance box so history reinforces persistent glints
+          if (specKeep > 0.001) {
+            boxMax.x = max(boxMax.x, mix(boxMax.x, currYcc.x, specKeep * 0.72));
+          }
 
           // Clamp reprojected history into current neighborhood variance box
           vec3 clampedHistYcc = clamp(histYcc, boxMin, boxMax);
 
           // Velocity-adaptive blend factor: slightly higher current weight during rapid sweeps to preserve crispness
-          float velPx = length((safePrevUv - vUv) * uResolution);
           float alpha = mix(uBlendMin, uBlendMax, clamp(velPx / 10.0, 0.0, 1.0));
 
-          // c94 Reflection-Safe TAA Bypass on Moving Horizontal Reflective Ground / Water Pools:
-          // Floor surface depth (2-10m) disagrees with virtual reflected scene depth (20-100m) during camera motion;
-          // bypassing temporal history on visible horizontal reflective rects eliminates surface-depth reflection drag/tearing
-          // while keeping 100% full TAA stabilization on pillars, eaves, silver filigree & stationary frames!
-          if (uHorizRectCount > 0 && (uCamTransFactor > 0.001 || velPx > 1.2)) {
+          // c94/c111 Reflection-Safe TAA Bypass on Moving Reflective Ground/Water Pools AND Near Vertical Mirror Walls:
+          // Mirror surface depth (2-20m) disagrees with virtual reflected scene depth (20-120m) during camera motion;
+          // bypassing temporal history on visible reflective surfaces eliminates reflection ghosting/drag while keeping
+          // 100% full TAA stabilization on architecture & stationary frames!
+          if ((uHorizRectCount > 0 || uVertMirrorCount > 0) && (uCamTransFactor > 0.001 || velPx > 1.2)) {
             vec4 wp4 = uCurrInvViewProj * vec4(vUv * 2.0 - 1.0, centerDepth * 2.0 - 1.0, 1.0);
             vec3 wp = wp4.xyz / max(abs(wp4.w), 1e-6);
-            float isHorizRefl = 0.0;
+            float isReflSurf = 0.0;
             for (int k = 0; k < 4; k++) {
               if (k >= uHorizRectCount) break;
               vec4 r = uHorizRectXZ[k];
               if (abs(wp.y - uHorizRectY[k]) < 0.24 && wp.x >= r.x && wp.x <= r.y && wp.z >= r.z && wp.z <= r.w) {
-                isHorizRefl = 1.0;
+                isReflSurf = 1.0;
                 break;
               }
             }
-            if (isHorizRefl > 0.5) {
+            if (isReflSurf < 0.5) {
+              for (int k = 0; k < 2; k++) {
+                if (k >= uVertMirrorCount) break;
+                vec4 pl = uVertPlane[k];
+                vec3 vmin = uVertMin[k];
+                vec3 vmax = uVertMax[k];
+                if (abs(dot(wp, pl.xyz) + pl.w) < 0.28 &&
+                    wp.x >= vmin.x && wp.x <= vmax.x &&
+                    wp.y >= vmin.y && wp.y <= vmax.y &&
+                    wp.z >= vmin.z && wp.z <= vmax.z) {
+                  isReflSurf = 1.0;
+                  break;
+                }
+              }
+            }
+            if (isReflSurf > 0.5) {
               float reflBypass = max(uCamTransFactor, smoothstep(1.2, 5.0, velPx));
               alpha = mix(alpha, 1.0, reflBypass);
             }
@@ -371,20 +419,35 @@ export class TemporalAAPass extends Pass {
     this.material.uniforms.uFusedComp.value = 0.0;
   }
 
-  setHorizontalReflectorRects(rects) {
+  setHorizontalReflectorRects(rects, vertMirrors = null) {
     const u = this.material.uniforms;
     if (!this.reflBypassEnabled || !rects || rects.length === 0) {
       u.uHorizRectCount.value = 0;
-      return;
+    } else {
+      const n = Math.min(4, rects.length);
+      u.uHorizRectCount.value = n;
+      const xzArr = u.uHorizRectXZ.value;
+      const yArr = u.uHorizRectY.value;
+      for (let i = 0; i < n; i++) {
+        const r = rects[i];
+        xzArr[i].set(r.minX, r.maxX, r.minZ, r.maxZ);
+        yArr[i] = r.y;
+      }
     }
-    const n = Math.min(4, rects.length);
-    u.uHorizRectCount.value = n;
-    const xzArr = u.uHorizRectXZ.value;
-    const yArr = u.uHorizRectY.value;
-    for (let i = 0; i < n; i++) {
-      const r = rects[i];
-      xzArr[i].set(r.minX, r.maxX, r.minZ, r.maxZ);
-      yArr[i] = r.y;
+    if (!this.reflBypassEnabled || !vertMirrors || vertMirrors.length === 0) {
+      u.uVertMirrorCount.value = 0;
+    } else {
+      const vn = Math.min(2, vertMirrors.length);
+      u.uVertMirrorCount.value = vn;
+      const plArr = u.uVertPlane.value;
+      const minArr = u.uVertMin.value;
+      const maxArr = u.uVertMax.value;
+      for (let i = 0; i < vn; i++) {
+        const m = vertMirrors[i];
+        plArr[i].set(m.nx, m.ny, m.nz, m.planeD);
+        minArr[i].set(m.minX, m.minY, m.minZ);
+        maxArr[i].set(m.maxX, m.maxY, m.maxZ);
+      }
     }
   }
 

@@ -257,9 +257,10 @@ function createNativeInstancedGroup(
       let matKey = useFarRoofMat && (key === 'wireRoofTile' || key === 'wireEaveSoffit') ? farRoofKey : key;
       if (mergeFarMaterials) {
         if (matKey === 'terraceStone' || matKey === 'plinthSlate') matKey = 'outerPlinthSlate';
-        else if (
-          matKey === 'wireStructure' ||
-          matKey === 'chiwenMat' ||
+        else if (matKey === 'wireStructure' || matKey === 'chiwenMat') {
+          // Keep open-plane filigree/ridge geometry DoubleSide via lightweight farRoofKey so it never vanishes from behind!
+          matKey = farRoofKey;
+        } else if (
           matKey === 'mirrorChrome' ||
           matKey === 'carvedMarble' ||
           matKey === 'silverGold' ||
@@ -628,8 +629,8 @@ function createArchitecturalMirror(
   // Batch static architectural backing/core, beveled multi-pane mullions, frame bars, dark-pewter gasket reveals & optional transom lattice!
   const mCol = new GeometryCollector();
   if (doubleSided) {
-    // Slim central structural opaque core between exterior & interior mirror glass panes (zero light leak!)
-    mCol.addBox('darkPewter', w + 0.10, h + 0.10, 0.06, 0, 0, 0);
+    // Slim central structural opaque core between exterior & interior mirror glass panes (luminous brushed silver -> zero dark slate bleed!)
+    mCol.addBox('brushedSilver', w + 0.08, h + 0.08, 0.06, 0, 0, 0);
   } else {
     mCol.addBox('brushedSilver', w + 0.24, h + 0.24, 0.14, 0, 0, -0.06);
     mCol.addPlane('beamFriezeMat', w - 0.3, h - 0.3, 0, 0, -0.145, 0, Math.PI, 0);
@@ -3086,8 +3087,21 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
         for (const [k, g] of e.compiledMap.entries()) {
           let mk = k;
           if (mk === 'terraceStone' || mk === 'plinthSlate') mk = 'outerPlinthSlate';
-          else if (mk === 'wireEaveSoffit') mk = 'wireRoofTile';
-          else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate' && mk !== 'silverBlossomMat') mk = 'lod1Silver';
+          else if (mk === 'wireEaveSoffit' || mk === 'wireStructure') {
+            // Preserve DoubleSide openwork silver lattice on LOD1 gables, ridges & transoms (prevents backface vanishing & solid-slab artifacts!)
+            mk = 'wireRoofTile';
+          } else if (
+            mk === 'portalArchMat' ||
+            mk === 'chiwenMat' ||
+            mk === 'beamFriezeMat' ||
+            mk === 'fretworkMat' ||
+            mk === 'paifangMedallionMat'
+          ) {
+            // Keep DoubleSide cut-out filigree arches & ornaments double-sided in LOD1 (never remap to FrontSide lod1Silver!)
+            mk = k;
+          } else if (mk !== 'wireRoofTile' && mk !== 'outerPlinthSlate' && mk !== 'silverBlossomMat') {
+            mk = 'lod1Silver';
+          }
           if (materials[mk]) col.add(mk, g, dummy.matrix);
         }
       }
@@ -3120,8 +3134,13 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
       const sub = pair.transforms.filter((t) => classifyDistrict(t) === di);
       if (sub.length === 0) continue;
       for (const t of sub) {
-        box.expandByPoint(new THREE.Vector3(t.x - 16, t.y - 4, t.z - 16));
-        box.expandByPoint(new THREE.Vector3(t.x + 16, t.y + 24, t.z + 16));
+        const sXZ = Math.max(t.sx ?? t.s ?? 1, t.sz ?? t.s ?? 1);
+        const sY = t.sy ?? t.s ?? 1;
+        const padXZ = Math.max(26, 22 * sXZ);
+        const padYMin = Math.max(24, 22 * sY);
+        const padYMax = Math.max(44, 36 * sY);
+        box.expandByPoint(new THREE.Vector3(t.x - padXZ, t.y - padYMin, t.z - padXZ));
+        box.expandByPoint(new THREE.Vector3(t.x + padXZ, t.y + padYMax, t.z + padXZ));
       }
       if (pair.isShadowProp) dShadowPropEntries.push({ compiledMap: pair.lod0, transforms: sub });
       else dLod0Entries.push({ compiledMap: pair.lod0, transforms: sub });
@@ -3259,7 +3278,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
     { compiledMap: archPagoda3Mid, transforms: midPagoda3List, useFarRoofMat: true, farRoofKey: 'farRoofSilver' },
     { compiledMap: archCornerTowerMid, transforms: midCornerTowerList, useFarRoofMat: true, farRoofKey: 'farRoofSilver' }
   ];
-  createBoxCulledBatchCells(midBatchEntries, midRingGroup, makeOuter4Classifier(-220, 235), 4, 28, 56, 48, 'midRing');
+  createBoxCulledBatchCells(midBatchEntries, midRingGroup, makeOuter4Classifier(-220, 235), 4, 38, 64, 62, 'midRing');
   scene.add(midRingGroup);
 
   // Release CPU arrays of shared InstancedMesh geometries after GPU upload; dispose unused intermediate archetypes!
@@ -3427,7 +3446,7 @@ export async function buildPalaceWorld(scene, materials, onProgress = () => {}, 
   // 3 clean non-overlapping Z bands (FarNorth z<-240, Mid -240..245, South z>245) x 19 single-draw Lambert InstancedMeshes!
   // Always <= 38 draws (down from 57), and culls BOTH South & MidBand (only 19 draws!) from imperial_hall / north tour!
   const distant3Classifier = (t) => (t.z < -240 ? 0 : t.z > 245 ? 1 : 2);
-  createBoxCulledBatchCells(distantBatchEntries, distantRealmGroup, distant3Classifier, 3, 36, 62, 55, 'distant');
+  createBoxCulledBatchCells(distantBatchEntries, distantRealmGroup, distant3Classifier, 3, 46, 70, 68, 'distant');
   stats.outerViaductSegments = viaductTransforms.length;
 
   // =========================================================================
