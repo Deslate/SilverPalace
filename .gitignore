@@ -3,6 +3,7 @@ dist/
 captures/
 _baselines/
 /.flops/
+/_captures/
 /_archive_legacy/
 /_tools/
 
