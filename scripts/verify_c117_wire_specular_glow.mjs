@@ -12,8 +12,7 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 fs.mkdirSync(FRAMES_113, { recursive: true });
 fs.mkdirSync(FRAMES_117, { recursive: true });
 
-const pwUrl = process.env.PLAYWRIGHT_PATH ? pathToFileURL(process.env.PLAYWRIGHT_PATH).href : 'playwright';
-const { chromium } = await import(pwUrl);
+import { chromium } from './_resolve_playwright.mjs';
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',

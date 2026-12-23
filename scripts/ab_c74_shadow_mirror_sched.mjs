@@ -2,7 +2,7 @@ import { createServer } from 'http';
 import { readFileSync, existsSync, statSync, mkdirSync, writeFileSync } from 'fs';
 import { extname, join, resolve } from 'path';
 import { execSync } from 'child_process';
-import { chromium } from 'file:///D:/Projects/SilverArcade_20261216/web/node_modules/playwright/index.mjs';
+import { chromium } from './_resolve_playwright.mjs';
 
 const ROOT = resolve('D:/Projects/SilverPalace_Celestial_c67_20261220');
 const OUT_DIR = join(ROOT, '_captures', 'c74_ab_sched');

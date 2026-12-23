@@ -1,4 +1,4 @@
-import { chromium } from 'file:///D:/Projects/SilverArcade_20261216/web/node_modules/playwright/index.mjs';
+import { chromium } from './_resolve_playwright.mjs';
 import http from 'http';
 import fs from 'fs';
 import path from 'path';

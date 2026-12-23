@@ -1,7 +1,7 @@
 import http from 'http';
 import fs from 'fs';
 import path from 'path';
-import { chromium } from 'file:///D:/Projects/SilverArcade_20261216/web/node_modules/playwright/index.mjs';
+import { chromium } from './_resolve_playwright.mjs';
 
 const DIST_DIR = path.resolve('D:/Projects/SilverPalace_Celestial_c67_20261220/dist');
 const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';

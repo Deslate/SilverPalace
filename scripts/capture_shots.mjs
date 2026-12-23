@@ -1,9 +1,10 @@
-import { chromium } from 'file:///D:/Projects/SilverArcade_20261216/web/node_modules/playwright/index.mjs';
+import { fileURLToPath } from 'node:url';
+import { chromium } from './_resolve_playwright.mjs';
 import { spawn } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 
-const projectDir = 'D:/Projects/SilverPalace_Celestial_20261219';
+const projectDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tag = process.argv[2] || 'pass1';
 const outDir = path.join(projectDir, 'captures', tag);
 fs.mkdirSync(outDir, { recursive: true });
@@ -33,7 +34,7 @@ try {
   await waitForServer('http://127.0.0.1:5318/');
   const browser = await chromium.launch({
     headless: true,
-    executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' }),
     args: [
       '--use-gl=angle',
       '--use-angle=d3d11',
